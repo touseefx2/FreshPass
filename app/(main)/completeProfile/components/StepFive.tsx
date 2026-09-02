@@ -47,7 +47,7 @@ const createStyles = (theme: Theme) =>
     },
     titleSec: {
       marginTop: moderateHeightScale(8),
-      gap: 5,
+      gap: moderateHeightScale(5),
     },
     title: {
       fontSize: fontSize.size24,

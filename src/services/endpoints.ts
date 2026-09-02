@@ -23,9 +23,10 @@ export const staffEndpoints = {
     return `/api/staff`;
   },
   leaves: `/api/leaves`,
-  leavesList: (params: { date: string }) => {
+  leavesList: (params: { start_date: string; end_date: string }) => {
     const queryParams = new URLSearchParams();
-    queryParams.append("date", params.date);
+    queryParams.append("start_date", params.start_date);
+    queryParams.append("end_date", params.end_date);
 
     return `/api/leaves?${queryParams.toString()}`;
   },
@@ -78,6 +79,7 @@ export const businessEndpoints = {
     direction: string = "asc",
   ) =>
     `/api/subscription-plans?plan_type=${planType}&status=${status}&sort=${sort}&direction=${direction}`,
+  trialStatus: `/api/business/trial-status`,
   additionalServices: (type: "customer" | "business" = "business") =>
     `/api/additional-services?type=${type}`,
   subscribe: (planId: number) => `/api/subscription-plans/${planId}/subscribe`,
@@ -115,6 +117,7 @@ export const userEndpoints = {
  * Stripe payment endpoints
  */
 export const stripeEndpoints = {
+  config: `/api/config/stripe`,
   paymentSheet: `/api/payment-sheet`,
   paymentSheetAiTools: `/api/payment-sheet/ai-tools`,
   profile: `/api/staff/details`,
@@ -126,6 +129,7 @@ export const stripeEndpoints = {
 export const iapEndpoints = {
   verifyAi: `/api/iap/apple/verify`,
   verifyBusinessSubscription: `/api/iap/apple/verify/business-subscription`,
+  accountToken: `/api/iap/apple/account-token`,
 };
 
 /**
@@ -150,6 +154,8 @@ export const appointmentsEndpoints = {
     page?: number;
     from_date?: string;
     to_date?: string;
+    appointment_from_date?: string;
+    appointment_to_date?: string;
     staff_id?: number;
     appointment_type?: string;
   }) => {
@@ -164,6 +170,10 @@ export const appointmentsEndpoints = {
     if (params?.page) queryParams.append("page", params.page.toString());
     if (params?.from_date) queryParams.append("from_date", params.from_date);
     if (params?.to_date) queryParams.append("to_date", params.to_date);
+    if (params?.appointment_from_date)
+      queryParams.append("appointment_from_date", params.appointment_from_date);
+    if (params?.appointment_to_date)
+      queryParams.append("appointment_to_date", params.appointment_to_date);
     if (params?.staff_id)
       queryParams.append("staff_id", params.staff_id.toString());
     if (params?.appointment_type)
@@ -271,8 +281,6 @@ export const socialMediaEndpoints = {
 export const hairTryonEndpoints = {
   generateWithReplicate: `/api/hair_tryon/generate_with_replicate`,
   hairPipeline: `/api/hair_tryon/hair_pipeline`,
-  hairPipelineStatus: (jobId: string) =>
-    `/api/hair_tryon/hair_pipeline/status/${jobId}`,
 };
 
 /**
@@ -333,6 +341,39 @@ export const aiTransactionsEndpoints = {
     const query = queryParams.toString();
     return `/api/ai/transactions${query ? `?${query}` : ""}`;
   },
+};
+
+/**
+ * Business customers endpoints
+ */
+export const customersEndpoints = {
+  list: (params?: {
+    search?: string;
+    subscription_state?: string;
+    sort?: string;
+    direction?: "asc" | "desc";
+    page?: number;
+    per_page?: number;
+    from_date?: string;
+    to_date?: string;
+  }) => {
+    const queryParams = new URLSearchParams();
+    if (params?.search) queryParams.append("search", params.search);
+    if (params?.subscription_state) {
+      queryParams.append("subscription_state", params.subscription_state);
+    }
+    if (params?.sort) queryParams.append("sort", params.sort);
+    if (params?.direction) queryParams.append("direction", params.direction);
+    if (params?.page != null) queryParams.append("page", params.page.toString());
+    if (params?.per_page != null) {
+      queryParams.append("per_page", params.per_page.toString());
+    }
+    if (params?.from_date) queryParams.append("from_date", params.from_date);
+    if (params?.to_date) queryParams.append("to_date", params.to_date);
+    const query = queryParams.toString();
+    return `/api/customers${query ? `?${query}` : ""}`;
+  },
+  detail: (id: string | number) => `/api/customers/${id}`,
 };
 
 /**

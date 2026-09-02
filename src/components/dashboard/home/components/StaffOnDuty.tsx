@@ -1,4 +1,4 @@
-import React, { useMemo, useEffect } from "react";
+import React, { useMemo, useEffect, useState } from "react";
 import {
   StyleSheet,
   Text,
@@ -8,7 +8,7 @@ import {
   Image,
 } from "react-native";
 import { useRouter } from "expo-router";
-import { useTheme } from "@/src/hooks/hooks";
+import { useTheme, useAppDispatch, useAppSelector } from "@/src/hooks/hooks";
 import { useTranslation } from "react-i18next";
 import { Theme } from "@/src/theme/colors";
 import { fontSize, fonts } from "@/src/theme/fonts";
@@ -20,6 +20,13 @@ import {
 } from "@/src/theme/dimensions";
 import { Feather } from "@expo/vector-icons";
 import { Skeleton } from "@/src/components/skeletons";
+import {
+  canAddStaffMembers,
+  isSoloSubscription,
+} from "@/src/state/slices/userSlice";
+import { setBusinessPlansModalVisible } from "@/src/state/slices/generalSlice";
+import BuyBusinessPlanModal from "@/src/components/BuyBusinessPlanModal";
+import UpgradeToBusinessModal from "@/src/components/UpgradeToBusinessModal";
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
@@ -150,12 +157,35 @@ export default function StaffOnDuty({ data, callApi }: StaffOnDutyProps) {
   const { colors } = useTheme();
   const { t } = useTranslation();
   const router = useRouter();
+  const dispatch = useAppDispatch();
   const theme = colors as Theme;
   const styles = useMemo(() => createStyles(theme), [colors]);
+  const businessStatus = useAppSelector((state) => state.user.businessStatus);
+  const canAddStaff = canAddStaffMembers(businessStatus);
+  const isSoloPlan = isSoloSubscription(businessStatus);
+  const [buyPlanModalVisible, setBuyPlanModalVisible] = useState(false);
+  const [upgradeModalVisible, setUpgradeModalVisible] = useState(false);
 
   useEffect(() => {
     callApi();
   }, []);
+
+  const handleAddStaffPress = () => {
+    if (isSoloPlan) {
+      setUpgradeModalVisible(true);
+      return;
+    }
+    if (!canAddStaff) {
+      setBuyPlanModalVisible(true);
+      return;
+    }
+    router.push("/(main)/addStaff");
+  };
+
+  const handleViewPlans = () => {
+    setBuyPlanModalVisible(false);
+    dispatch(setBusinessPlansModalVisible(true));
+  };
 
   return (
     <View style={styles.staffContainer}>
@@ -163,7 +193,7 @@ export default function StaffOnDuty({ data, callApi }: StaffOnDutyProps) {
         <Text style={styles.sectionTitle}>{t("staffOnDuty")}</Text>
         <TouchableOpacity
           activeOpacity={0.7}
-          onPress={() => router.push("/(main)/addStaff")}
+          onPress={handleAddStaffPress}
           style={styles.addStaffCircle}
         >
           <Feather
@@ -230,6 +260,17 @@ export default function StaffOnDuty({ data, callApi }: StaffOnDutyProps) {
           ))}
         </ScrollView>
       )}
+
+      <BuyBusinessPlanModal
+        visible={buyPlanModalVisible}
+        onClose={() => setBuyPlanModalVisible(false)}
+        onViewPlans={handleViewPlans}
+      />
+
+      <UpgradeToBusinessModal
+        visible={upgradeModalVisible}
+        onClose={() => setUpgradeModalVisible(false)}
+      />
     </View>
   );
 }

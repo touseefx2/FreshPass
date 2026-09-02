@@ -42,13 +42,17 @@ import Button from "@/src/components/button";
 import CancelBookingBottomSheet from "@/src/components/CancelBookingBottomSheet";
 import RetryButton from "@/src/components/retryButton";
 import { ApiService } from "@/src/services/api";
+import Logger from "@/src/services/logger";
 import {
   appointmentsEndpoints,
   reviewsEndpoints,
   chatEndpoints,
 } from "@/src/services/endpoints";
 import { useStripe } from "@stripe/stripe-react-native";
-import { fetchAppointmentPaymentSheetParams } from "@/src/services/stripeService";
+import {
+  fetchAppointmentPaymentSheetParams,
+  useStripeAccount,
+} from "@/src/services/stripeService";
 import {
   PersonIcon,
   MapPinIcon,
@@ -1021,7 +1025,7 @@ export default function bookingDetailsById() {
     }
   };
 
-  const getStatusLabel = (status: BookingStatus) => {
+  const getStatusLabel = (status: BookingStatus, customerName?: string) => {
     switch (status) {
       case "ongoing":
         return "On going";
@@ -1030,6 +1034,9 @@ export default function bookingDetailsById() {
       case "complete":
         return "Complete";
       case "cancelled":
+        if (userRole === "staff" || userRole === "business") {
+          return `${customerName || "Customer"} canceled`;
+        }
         return "You canceled";
       case "expired":
         return "Expired";
@@ -1119,7 +1126,7 @@ export default function bookingDetailsById() {
     : undefined;
 
   const handleContactPress = () => {
-    console.log("booking", booking);
+    Logger.log("booking", booking);
     const ownerId =
       userRole === "customer" ? booking?.owner?.id : (booking?.userId ?? null);
 
@@ -1392,65 +1399,74 @@ export default function bookingDetailsById() {
         customerSessionClientSecret,
         ephemeralKey,
         customer,
+        connectedAccountId,
       } = await fetchAppointmentPaymentSheetParams(appointmentId);
       dispatch(setActionLoader(false));
       await new Promise((resolve) => setTimeout(resolve, 1000));
-      const paymentConfig: any = {
-        merchantDisplayName: "Fresh Pass",
-        customerId: customer,
-        allowsDelayedPaymentMethods: true,
-        defaultBillingDetails: {
-          name: user.name || undefined,
-          email: user.email || undefined,
-        },
-        customFlow: false,
-      };
 
-      if (customerSessionClientSecret) {
-        paymentConfig.customerSessionClientSecret = customerSessionClientSecret;
-      } else if (ephemeralKey) {
-        paymentConfig.customerEphemeralKeySecret = ephemeralKey;
-      } else {
-        throw new Error(
-          "Either customerSessionClientSecret or ephemeralKey must be provided",
-        );
-      }
+      try {
+        await useStripeAccount(connectedAccountId);
 
-      if (paymentIntent && paymentIntent.trim() !== "") {
-        paymentConfig.paymentIntentClientSecret = paymentIntent;
-      } else if (setupIntent && setupIntent.trim() !== "") {
-        paymentConfig.setupIntentClientSecret = setupIntent;
-      } else {
-        throw new Error(
-          "Either Payment Intent or Setup Intent must be provided",
-        );
-      }
+        const paymentConfig: any = {
+          merchantDisplayName: "Fresh Pass",
+          customerId: customer,
+          allowsDelayedPaymentMethods: true,
+          defaultBillingDetails: {
+            name: user.name || undefined,
+            email: user.email || undefined,
+          },
+          customFlow: false,
+        };
 
-      const { error: initError } = await initPaymentSheet(paymentConfig);
-      if (initError) {
-        throw new Error(initError.message || "Failed to initialize payment");
-      }
-
-      const { error: presentError } = await presentPaymentSheet();
-      if (presentError) {
-        if (!presentError.code?.includes("Canceled")) {
-          showBanner(
-            "Payment Failed",
-            presentError.message || "Payment could not be completed",
-            "error",
-            4000,
+        if (customerSessionClientSecret) {
+          paymentConfig.customerSessionClientSecret =
+            customerSessionClientSecret;
+        } else if (ephemeralKey) {
+          paymentConfig.customerEphemeralKeySecret = ephemeralKey;
+        } else {
+          throw new Error(
+            "Either customerSessionClientSecret or ephemeralKey must be provided",
           );
         }
-        return;
-      }
 
-      showBanner(
-        t("success"),
-        "Payment successful! Your booking is confirmed.",
-        "success",
-        3000,
-      );
-      await fetchBookingDetails();
+        if (paymentIntent && paymentIntent.trim() !== "") {
+          paymentConfig.paymentIntentClientSecret = paymentIntent;
+        } else if (setupIntent && setupIntent.trim() !== "") {
+          paymentConfig.setupIntentClientSecret = setupIntent;
+        } else {
+          throw new Error(
+            "Either Payment Intent or Setup Intent must be provided",
+          );
+        }
+
+        const { error: initError } = await initPaymentSheet(paymentConfig);
+        if (initError) {
+          throw new Error(initError.message || "Failed to initialize payment");
+        }
+
+        const { error: presentError } = await presentPaymentSheet();
+        if (presentError) {
+          if (!presentError.code?.includes("Canceled")) {
+            showBanner(
+              "Payment Failed",
+              presentError.message || "Payment could not be completed",
+              "error",
+              4000,
+            );
+          }
+          return;
+        }
+
+        showBanner(
+          t("success"),
+          "Payment successful! Your booking is confirmed.",
+          "success",
+          3000,
+        );
+        await fetchBookingDetails();
+      } finally {
+        await useStripeAccount(null);
+      }
     } catch (err: any) {
       let errorMessage = "Failed to process payment";
       if (err.data?.message) {
@@ -1512,7 +1528,7 @@ export default function bookingDetailsById() {
                       getStatusTextStyle(booking.status),
                     ]}
                   >
-                    {getStatusLabel(booking.status)}
+                    {getStatusLabel(booking.status, booking.user)}
                   </Text>
                 </View>
               </View>

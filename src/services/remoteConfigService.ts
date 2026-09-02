@@ -1,0 +1,190 @@
+import { Platform } from "react-native";
+import Constants from "expo-constants";
+import * as Application from "expo-application";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { getFirebaseProjectConfig } from "@/src/config/firebaseNative";
+import Logger from "@/src/services/logger";
+
+const INSTANCE_ID_KEY = "@freshpass/firebase_rc_instance_id";
+const PURCHASE_RC_CACHE = "@freshpass/purchase_remote_config";
+
+/** Firebase Remote Config parameter keys shared across features */
+export const REMOTE_CONFIG_KEYS = {
+  trialDays: "trial_days",
+} as const;
+
+export type PurchaseRemoteConfig = {
+  trialDays: string;
+};
+
+const PURCHASE_CONFIG_MISSING_ERROR =
+  "Failed to start payment. Purchase configuration is missing. Please try again later.";
+
+let purchaseConfigMemoryCache: PurchaseRemoteConfig | null = null;
+
+export type RemoteConfigEntries = Record<string, { value?: string } | string>;
+
+export function getAppVersionForRemoteConfig(): string {
+  return (
+    Application.nativeApplicationVersion ||
+    Constants.expoConfig?.version ||
+    "0.0.0"
+  );
+}
+
+export function readRemoteConfigEntry(
+  entries: RemoteConfigEntries | undefined,
+  key: string,
+): string | undefined {
+  if (!entries) return undefined;
+  const raw = entries[key];
+  if (raw == null) return undefined;
+  if (typeof raw === "string") return raw;
+  return raw.value;
+}
+
+async function getAppInstanceId(): Promise<string> {
+  const existing = await AsyncStorage.getItem(INSTANCE_ID_KEY);
+  if (existing) return existing;
+
+  const id = `fp_${Date.now().toString(36)}_${Math.random()
+    .toString(36)
+    .slice(2, 12)}`;
+  await AsyncStorage.setItem(INSTANCE_ID_KEY, id);
+  return id;
+}
+
+export async function fetchRemoteConfigEntries(): Promise<RemoteConfigEntries> {
+  const { projectId, apiKey, appId } = getFirebaseProjectConfig();
+  const appInstanceId = await getAppInstanceId();
+  const currentVersion = getAppVersionForRemoteConfig();
+
+  const url = `https://firebaseremoteconfig.googleapis.com/v1/projects/${projectId}/namespaces/firebase:fetch?key=${apiKey}`;
+
+  const response = await fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({
+      appId,
+      appInstanceId,
+      appInstanceIdToken: "",
+      languageCode: "en-US",
+      platformVersion: String(Platform.Version),
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+      appVersion: currentVersion,
+      packageName: "com.freshpass",
+      sdkVersion: "22.1.0",
+    }),
+  });
+
+  if (!response.ok) {
+    const body = await response.text();
+    throw new Error(
+      `Remote Config fetch failed (${response.status}): ${body}`,
+    );
+  }
+
+  const data = (await response.json()) as {
+    entries?: RemoteConfigEntries;
+    state?: string;
+  };
+
+  if (data.state === "NO_TEMPLATE") {
+    Logger.warn(
+      "[RemoteConfig] Template not published yet — using defaults",
+    );
+    return {};
+  }
+
+  return data.entries || {};
+}
+
+function parseCachedPurchaseConfig(
+  raw: string | null,
+): PurchaseRemoteConfig | null {
+  if (!raw?.trim()) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<PurchaseRemoteConfig>;
+    return toPurchaseConfig(parsed);
+  } catch {
+    return null;
+  }
+}
+
+/** Always builds a config object — empty strings are valid "latest" RC values. */
+function toPurchaseConfig(
+  partial: Partial<PurchaseRemoteConfig>,
+): PurchaseRemoteConfig {
+  return {
+    trialDays: partial.trialDays?.trim() ?? "",
+  };
+}
+
+function purchaseConfigFromEntries(
+  entries: RemoteConfigEntries,
+): PurchaseRemoteConfig {
+  return toPurchaseConfig({
+    trialDays: readRemoteConfigEntry(entries, REMOTE_CONFIG_KEYS.trialDays),
+  });
+}
+
+/**
+ * Trial days from Firebase Remote Config.
+ * Order: memory (unless forceRefresh) → Remote Config (always override cache,
+ * including empty strings) → AsyncStorage only if fetch fails → throw.
+ */
+export async function resolvePurchaseRemoteConfig(options?: {
+  forceRefresh?: boolean;
+}): Promise<PurchaseRemoteConfig> {
+  const forceRefresh = options?.forceRefresh === true;
+
+  if (!forceRefresh && purchaseConfigMemoryCache) {
+    return purchaseConfigMemoryCache;
+  }
+
+  try {
+    const entries = await fetchRemoteConfigEntries();
+    const fromRemote = purchaseConfigFromEntries(entries);
+
+    // Whatever RC returns (including "") overrides local cache.
+    purchaseConfigMemoryCache = fromRemote;
+    await AsyncStorage.setItem(PURCHASE_RC_CACHE, JSON.stringify(fromRemote));
+    Logger.log("[PurchaseRC] Using Remote Config purchase values", fromRemote);
+    return fromRemote;
+  } catch (error) {
+    Logger.warn("[PurchaseRC] Remote Config fetch failed:", error);
+  }
+
+  try {
+    const cached = parseCachedPurchaseConfig(
+      await AsyncStorage.getItem(PURCHASE_RC_CACHE),
+    );
+    if (cached) {
+      purchaseConfigMemoryCache = cached;
+      Logger.log("[PurchaseRC] Using cached purchase values", cached);
+      return cached;
+    }
+  } catch {
+    // ignore cache read errors
+  }
+
+  Logger.warn("[PurchaseRC] ❌ No purchase config from Remote Config or cache");
+  throw new Error(PURCHASE_CONFIG_MISSING_ERROR);
+}
+
+/** App open: always fetch Remote Config and override local cache with latest. */
+export async function prefetchPurchaseRemoteConfig(): Promise<void> {
+  try {
+    await resolvePurchaseRemoteConfig({ forceRefresh: true });
+  } catch {
+    // Missing config surfaces as an error on purchase / trial UI
+  }
+}
+
+export async function resolveTrialDays(): Promise<string> {
+  const config = await resolvePurchaseRemoteConfig();
+  return config.trialDays;
+}

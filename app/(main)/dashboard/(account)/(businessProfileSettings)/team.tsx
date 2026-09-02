@@ -19,14 +19,19 @@ import {
 } from "@/src/theme/dimensions";
 import StackHeader from "@/src/components/StackHeader";
 import FloatingInput from "@/src/components/floatingInput";
-import Button from "@/src/components/button";
+import BuyBusinessPlanModal from "@/src/components/BuyBusinessPlanModal";
+import UpgradeToBusinessModal from "@/src/components/UpgradeToBusinessModal";
 import { Skeleton } from "@/src/components/skeletons";
 import {
   addStaffInvitation,
   setStaffInvitationEmail,
   setStaffInvitations,
 } from "@/src/state/slices/completeProfileSlice";
-import { setActionLoader } from "@/src/state/slices/generalSlice";
+import { setActionLoader, setBusinessPlansModalVisible } from "@/src/state/slices/generalSlice";
+import {
+  canAddStaffMembers,
+  isSoloSubscription,
+} from "@/src/state/slices/userSlice";
 import { ApiService } from "@/src/services/api";
 import Logger from "@/src/services/logger";
 import { businessEndpoints, staffEndpoints } from "@/src/services/endpoints";
@@ -184,10 +189,15 @@ export default function ManageTeamScreen() {
   const { staffInvitationEmail } = useAppSelector(
     (state) => state.completeProfile,
   );
+  const businessStatus = useAppSelector((state) => state.user.businessStatus);
+  const canAddStaff = canAddStaffMembers(businessStatus);
+  const isSoloPlan = isSoloSubscription(businessStatus);
 
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [emailError, setEmailError] = useState<string | null>(null);
+  const [buyPlanModalVisible, setBuyPlanModalVisible] = useState(false);
+  const [upgradeModalVisible, setUpgradeModalVisible] = useState(false);
 
   const canInvite = React.useMemo(() => {
     if (!staffInvitationEmail.trim()) {
@@ -240,7 +250,11 @@ export default function ManageTeamScreen() {
   useFocusEffect(
     useCallback(() => {
       fetchTeam();
-    }, []),
+      return () => {
+        dispatch(setStaffInvitationEmail(""));
+        setEmailError(null);
+      };
+    }, [dispatch]),
   );
 
   const handleClearEmail = () => {
@@ -249,6 +263,16 @@ export default function ManageTeamScreen() {
   };
 
   const handleInvite = async () => {
+    if (isSoloPlan) {
+      setUpgradeModalVisible(true);
+      return;
+    }
+
+    if (!canAddStaff) {
+      setBuyPlanModalVisible(true);
+      return;
+    }
+
     if (!staffInvitationEmail.trim()) {
       return;
     }
@@ -392,6 +416,20 @@ export default function ManageTeamScreen() {
           </>
         )}
       </ScrollView>
+
+      <BuyBusinessPlanModal
+        visible={buyPlanModalVisible}
+        onClose={() => setBuyPlanModalVisible(false)}
+        onViewPlans={() => {
+          setBuyPlanModalVisible(false);
+          dispatch(setBusinessPlansModalVisible(true));
+        }}
+      />
+
+      <UpgradeToBusinessModal
+        visible={upgradeModalVisible}
+        onClose={() => setUpgradeModalVisible(false)}
+      />
     </SafeAreaView>
   );
 }

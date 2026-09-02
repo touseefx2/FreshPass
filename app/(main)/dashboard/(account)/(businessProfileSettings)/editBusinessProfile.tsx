@@ -38,6 +38,7 @@ import {
 } from "react-native-safe-area-context";
 import { ApiService } from "@/src/services/api";
 import { businessEndpoints } from "@/src/services/endpoints";
+import { prepareImageForUpload } from "@/src/utils/prepareImageForUpload";
 import { useNotificationContext } from "@/src/contexts/NotificationContext";
 import { useRouter, useLocalSearchParams } from "expo-router";
 import { MaterialIcons } from "@expo/vector-icons";
@@ -55,6 +56,7 @@ import {
   CountryItem,
   Style as CountryPickerStyle,
 } from "react-native-country-codes-picker";
+import CountryPickerItem from "@/src/components/countryPickerItem";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 
 const createStyles = (theme: Theme) =>
@@ -719,24 +721,11 @@ export default function EditBusinessProfileScreen() {
           logoImageUri.startsWith("content://") ||
           logoImageUri.startsWith("ph://")
         ) {
-          // It's a local file, append it
-          const fileExtension =
-            logoImageUri.split(".").pop()?.toLowerCase() || "jpg";
-          const fileName = `business_logo.${fileExtension}`;
-          const mimeType =
-            fileExtension === "jpg" || fileExtension === "jpeg"
-              ? "image/jpeg"
-              : fileExtension === "png"
-              ? "image/png"
-              : fileExtension === "webp"
-              ? "image/webp"
-              : "image/jpeg";
-
-          formData.append("image", {
-            uri: logoImageUri,
-            type: mimeType,
-            name: fileName,
-          } as any);
+          const prepared = await prepareImageForUpload(
+            logoImageUri,
+            "business_logo",
+          );
+          formData.append("image", prepared as any);
         }
         // If it's a remote URL and hasn't changed, we don't need to send it
       }
@@ -907,6 +896,7 @@ export default function EditBusinessProfileScreen() {
             popularCountries={["US", "NG", "GB", "CA", "PK", "IN"]}
             enableModalAvoiding
             lang="en"
+            itemTemplate={CountryPickerItem}
           />
         </View>
 

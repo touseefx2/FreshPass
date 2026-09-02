@@ -15,7 +15,7 @@ import SortByBottomSheet, {
   SORT_OPTIONS,
   type SortByOption,
 } from "./SortByBottomSheet";
-import { ApiService } from "@/src/services/api";
+import { ApiService, isRequestCanceled } from "@/src/services/api";
 import Logger from "@/src/services/logger";
 import { businessEndpoints } from "@/src/services/endpoints";
 import {
@@ -40,7 +40,10 @@ import {
   setSearchState,
   clearSearchState,
   setCurrentLocation,
+  setAiService,
+  setTryOnPurchaseSuccessSource,
 } from "@/src/state/slices/generalSlice";
+import type { AdditionalServiceItem } from "@/src/state/slices/generalSlice";
 import TryOnBanner from "./TryOnBanner";
 import * as Location from "expo-location";
 import { tryGetPosition } from "@/src/constant/functions";
@@ -114,7 +117,9 @@ export default function ExploreScreen() {
   const isCusotmerandGuest = user.isGuest || user.userRole === "customer";
 
   const hairTryOnService =
-    aiService?.find((s) => s.name === "AI Hair Try-On") ?? null;
+    aiService?.find((s) => s.name === "AI Hair Try-On") ??
+    aiService?.find((s) => /hair\s*try/i.test(s.name ?? "")) ??
+    null;
   const showTryOnBanner =
     (aiQuota === 0 || aiQuota == null) &&
     !!hairTryOnService &&
@@ -128,8 +133,37 @@ export default function ExploreScreen() {
     isCusotmerandGuest;
 
   useEffect(() => {
+    if (!isCusotmerandGuest) return;
+
+    let cancelled = false;
+
+    const fetchCustomerAiServices = async () => {
+      try {
+        const response = await ApiService.get<{
+          success: boolean;
+          message: string;
+          data: AdditionalServiceItem[];
+        }>(businessEndpoints.additionalServices("customer"));
+        if (cancelled) return;
+        if (response.success && response.data) {
+          dispatch(setAiService(response.data));
+        }
+      } catch (error) {
+        Logger.error("Fetch customer additional services error:", error);
+      }
+    };
+
+    void fetchCustomerAiServices();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [dispatch, isCusotmerandGuest]);
+
+  useEffect(() => {
     if (showTryOnModal && hairTryOnService) {
       dispatch(setIsFirstShowTryOn(true));
+      dispatch(setTryOnPurchaseSuccessSource("explore"));
       router.push({
         pathname: "/(main)/tryOnPurchase",
         params: { serviceId: String(hairTryOnService.id), screen: "explore" },
@@ -270,6 +304,7 @@ export default function ExploreScreen() {
         setServiceTemplates(response.data);
       }
     } catch (error) {
+      if (isRequestCanceled(error)) return;
       Logger.error("Failed to fetch service templates:", error);
     }
   };
@@ -343,6 +378,7 @@ export default function ExploreScreen() {
         setVerifiedSalonsDeals(mappedSalons);
       }
     } catch (error) {
+      if (isRequestCanceled(error)) return;
       Logger.error("Failed to fetch businesses:", error);
       verifiedSalonsDeals.length <= 0 && setDealsError(true);
     } finally {
@@ -391,7 +427,7 @@ export default function ExploreScreen() {
         url = `${url}?${params.join("&")}`;
       }
 
-      console.log("--------->url : ", url);
+      Logger.log("--------->url : ", url);
 
       const response = await ApiService.get<{
         success: boolean;
@@ -502,6 +538,7 @@ export default function ExploreScreen() {
         setVerifiedSalons(mappedSalons);
       }
     } catch (error) {
+      if (isRequestCanceled(error)) return;
       Logger.error("Failed to fetch businesses:", error);
       verifiedSalons.length <= 0 && setBusinessesError(true);
     } finally {

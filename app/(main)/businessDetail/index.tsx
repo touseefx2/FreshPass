@@ -62,20 +62,62 @@ import {
 import InclusionsModal from "@/src/components/inclusionsModal";
 import Button from "@/src/components/button";
 import { ApiService, checkInternetConnection } from "@/src/services/api";
+import Logger from "@/src/services/logger";
 import { businessEndpoints, reviewsEndpoints } from "@/src/services/endpoints";
 import RetryButton from "@/src/components/retryButton";
+import { formatLeaveRangeDisplay } from "@/src/utils/leaveDateTime";
 import ExploreSegmentToggle, {
   type ExploreSegmentValue,
 } from "../dashboard/(explore)/ExploreSegmentToggle";
-import { SafeAreaView } from "react-native-safe-area-context";
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
+import { BlurView } from "expo-blur";
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get("window");
+const VIEWER_BANNER_CONTENT_HEIGHT = moderateHeightScale(28);
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
       backgroundColor: theme.background,
+    },
+    viewerModeBanner: {
+      position: "absolute",
+      top: 0,
+      left: 0,
+      right: 0,
+      zIndex: 20,
+      overflow: "hidden",
+      paddingHorizontal: moderateWidthScale(16),
+      paddingBottom: moderateHeightScale(6),
+    },
+    viewerModeBannerBlur: {
+      ...StyleSheet.absoluteFillObject,
+    },
+    viewerModeBannerOverlay: {
+      ...StyleSheet.absoluteFillObject,
+      backgroundColor: theme.lightGreen5,
+    },
+    viewerModeBannerContent: {
+      minHeight: VIEWER_BANNER_CONTENT_HEIGHT,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: moderateWidthScale(12),
+    },
+    viewerModeBannerText: {
+      flex: 1,
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontMedium,
+      color: theme.white,
+    },
+    viewerModeExitText: {
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontBold,
+      color: theme.green,
     },
     header: {
       flexDirection: "row",
@@ -1242,52 +1284,6 @@ const createStyles = (theme: Theme) =>
     },
   });
 
-const UTC_OPTIONS: Intl.DateTimeFormatOptions = {
-  timeZone: "UTC",
-};
-
-const currentYear = () => new Date().getFullYear();
-
-function formatLeaveDateTimeUTC(isoString: string): string {
-  try {
-    const d = new Date(isoString);
-    const showYear = d.getUTCFullYear() !== currentYear();
-    const dateStr = d.toLocaleDateString("en-US", {
-      ...UTC_OPTIONS,
-      day: "numeric",
-      month: "short",
-      ...(showYear ? { year: "numeric" } : {}),
-    });
-    const timeStr = d.toLocaleTimeString("en-US", {
-      ...UTC_OPTIONS,
-      hour: "numeric",
-      minute: "2-digit",
-      hour12: true,
-    });
-    return `${dateStr}, ${timeStr}`;
-  } catch {
-    return "--";
-  }
-}
-
-function formatLeaveDateOnlyUTC(
-  isoString: string,
-  alwaysShowYear = false,
-): string {
-  try {
-    const d = new Date(isoString);
-    const showYear = alwaysShowYear || d.getUTCFullYear() !== currentYear();
-    return d.toLocaleDateString("en-US", {
-      ...UTC_OPTIONS,
-      day: "numeric",
-      month: "short",
-      ...(showYear ? { year: "numeric" } : {}),
-    });
-  } catch {
-    return "--";
-  }
-}
-
 export default function BusinessDetailScreen() {
   const { colors } = useTheme();
   const { t } = useTranslation();
@@ -1295,6 +1291,7 @@ export default function BusinessDetailScreen() {
   const styles = useMemo(() => createStyles(theme), [colors]);
   const router = useRouter();
   const dispatch = useAppDispatch();
+  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ business_id?: string }>();
   const [activeTab, setActiveTab] = useState<
     "Details" | "Service" | "Ratings" | "Staff"
@@ -1324,12 +1321,16 @@ export default function BusinessDetailScreen() {
   const [selectedReview, setSelectedReview] = useState<any | null>(null);
   const user = useAppSelector((state: any) => state.user);
   const isGuest = user.isGuest;
+  const isOwnerPreviewMode =
+    user.userRole === "business" &&
+    !!user.business_id &&
+    !!params.business_id &&
+    user.business_id.toString() === params.business_id.toString();
   const isBusinessOwnerView =
-    (user.userRole === "business" &&
-      user.business_id &&
-      params.business_id &&
-      user.business_id?.toString() === params.business_id?.toString()) ||
-    user.userRole === "staff";
+    isOwnerPreviewMode || user.userRole === "staff";
+  const viewerBannerOffset = isOwnerPreviewMode
+    ? insets.top + VIEWER_BANNER_CONTENT_HEIGHT + moderateHeightScale(6)
+    : 0;
 
   // Refs for scroll positions
   const scrollViewRef = useRef<ScrollView>(null);
@@ -1353,6 +1354,12 @@ export default function BusinessDetailScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [businessData, setBusinessData] = useState<any>(null);
+  const [subscriptionPlanType, setSubscriptionPlanType] = useState<
+    "Solo" | "Business" | null
+  >(null);
+  const [subscriptionStatus, setSubscriptionStatus] = useState<
+    "active" | "inactive"
+  >("inactive");
 
   const [serviceTemplates, setServiceTemplates] = useState<
     Array<{
@@ -1393,11 +1400,22 @@ export default function BusinessDetailScreen() {
         message: string;
         data: {
           business: any;
+          subscription_plan_type?: "Solo" | "Business" | null;
+          subscription_status?: "active" | "inactive";
         };
       }>(businessEndpoints.businessDetails(params.business_id));
 
       if (response.success && response.data?.business) {
         setBusinessData(response.data.business);
+        const planType = response.data.subscription_plan_type ?? null;
+        setSubscriptionPlanType(
+          planType === "Solo" || planType === "Business" ? planType : null,
+        );
+        setSubscriptionStatus(
+          response.data.subscription_status === "active"
+            ? "active"
+            : "inactive",
+        );
         setIsFavorited(
           typeof response.data.business.is_favorited === "boolean"
             ? response.data.business.is_favorited
@@ -1519,8 +1537,7 @@ export default function BusinessDetailScreen() {
           setServiceTemplates(response.data);
         }
       } catch (e) {
-        // eslint-disable-next-line no-console
-        console.error("Failed to fetch service templates:", e);
+        Logger.error("Failed to fetch service templates:", e);
       }
     };
 
@@ -2401,8 +2418,14 @@ export default function BusinessDetailScreen() {
                   <View style={styles.contactActionsRow}>
                     {businessData?.owner?.id != null && (
                       <TouchableOpacity
-                        style={styles.chatIconButton}
-                        onPress={handleChatPress}
+                        style={[
+                          styles.chatIconButton,
+                          isOwnerPreviewMode && styles.disabledAction,
+                        ]}
+                        onPress={
+                          isOwnerPreviewMode ? undefined : handleChatPress
+                        }
+                        disabled={isOwnerPreviewMode}
                       >
                         <ChatIcon
                           width={widthScale(17)}
@@ -2412,8 +2435,14 @@ export default function BusinessDetailScreen() {
                       </TouchableOpacity>
                     )}
                     <TouchableOpacity
-                      style={styles.callNowButton}
-                      onPress={handleCallNow}
+                      style={[
+                        styles.callNowButton,
+                        isOwnerPreviewMode && styles.disabledAction,
+                      ]}
+                      onPress={
+                        isOwnerPreviewMode ? undefined : handleCallNow
+                      }
+                      disabled={isOwnerPreviewMode}
                     >
                       <Ionicons
                         name="call"
@@ -2472,8 +2501,14 @@ export default function BusinessDetailScreen() {
                   <View style={styles.contactPhoneRow}>
                     <Text style={styles.phoneText}>{ownerPhone}</Text>
                     <TouchableOpacity
-                      style={styles.callNowButton}
-                      onPress={handleCallNow}
+                      style={[
+                        styles.callNowButton,
+                        isOwnerPreviewMode && styles.disabledAction,
+                      ]}
+                      onPress={
+                        isOwnerPreviewMode ? undefined : handleCallNow
+                      }
+                      disabled={isOwnerPreviewMode}
                     >
                       <Ionicons
                         name="call"
@@ -2579,9 +2614,7 @@ export default function BusinessDetailScreen() {
                         : t("close") || "Close"}
                     </Text>
                     <Text style={styles.hoursTime}>
-                      {leave.type === "leave"
-                        ? formatLeaveDateOnlyUTC(leave.start_time, true)
-                        : `${formatLeaveDateTimeUTC(leave.start_time)} – ${formatLeaveDateTimeUTC(leave.end_time)}`}
+                      {formatLeaveRangeDisplay(leave)}
                     </Text>
                   </View>
                 ))}
@@ -3149,6 +3182,8 @@ export default function BusinessDetailScreen() {
                                     staffMembers: staffMembersData,
                                     businessId: params.business_id || "",
                                     businessHours: businessHoursData,
+                                    subscriptionPlanType,
+                                    subscriptionStatus,
                                   };
                                   dispatch(
                                     setBusinessDataAction(businessPayload),
@@ -3499,8 +3534,12 @@ export default function BusinessDetailScreen() {
                 borderTopWidth: moderateWidthScale(1),
                 marginTop: moderateHeightScale(24),
               },
+              isOwnerPreviewMode && styles.disabledAction,
             ]}
-            onPress={handlePrivacyPolicyPress}
+            onPress={
+              isOwnerPreviewMode ? undefined : handlePrivacyPolicyPress
+            }
+            disabled={isOwnerPreviewMode}
           >
             <Text style={styles.policyItemText}>
               {t("paymentCancelationPolicy")}
@@ -3514,8 +3553,14 @@ export default function BusinessDetailScreen() {
 
           {/* Report */}
           <TouchableOpacity
-            onPress={handlePrivacyPolicyPress}
-            style={styles.policyItem}
+            onPress={
+              isOwnerPreviewMode ? undefined : handlePrivacyPolicyPress
+            }
+            disabled={isOwnerPreviewMode}
+            style={[
+              styles.policyItem,
+              isOwnerPreviewMode && styles.disabledAction,
+            ]}
           >
             <Text style={styles.policyItemText}>{t("report")}</Text>
             <ChevronRightIconBusinessDetail
@@ -3529,8 +3574,52 @@ export default function BusinessDetailScreen() {
     );
   };
 
+  const renderViewerModeBanner = () => {
+    if (!isOwnerPreviewMode) {
+      return null;
+    }
+
+    return (
+      <View
+        style={[
+          styles.viewerModeBanner,
+          { paddingTop: insets.top + moderateHeightScale(2) },
+        ]}
+        pointerEvents="box-none"
+      >
+        {Platform.OS === "ios" ? (
+          <BlurView
+            intensity={18}
+            tint="dark"
+            style={styles.viewerModeBannerBlur}
+          />
+        ) : null}
+        <View style={styles.viewerModeBannerOverlay} />
+        <View style={styles.viewerModeBannerContent}>
+          <Text style={styles.viewerModeBannerText} numberOfLines={1}>
+            {t("viewingAsViewer")}
+          </Text>
+          <TouchableOpacity
+            onPress={() => router.back()}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          >
+            <Text style={styles.viewerModeExitText}>{t("exitViewAs")}</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  };
+
   const renderTopHeader = (actionsEnabled: boolean) => (
-    <View style={styles.header}>
+    <View
+      style={[
+        styles.header,
+        isOwnerPreviewMode && {
+          top: viewerBannerOffset,
+          paddingTop: moderateHeightScale(10),
+        },
+      ]}
+    >
       <View style={styles.headerLeft}>
         <TouchableOpacity
           style={styles.iconButton}
@@ -3598,6 +3687,7 @@ export default function BusinessDetailScreen() {
     return (
       <View style={styles.container}>
         <StatusBar barStyle="light-content" />
+        {renderViewerModeBanner()}
         {renderTopHeader(false)}
         <View style={styles.loadingContent}>
           <ActivityIndicator size="large" color={theme.buttonBack} />
@@ -3611,6 +3701,7 @@ export default function BusinessDetailScreen() {
     return (
       <View style={styles.container}>
         <StatusBar barStyle="light-content" />
+        {renderViewerModeBanner()}
         {renderTopHeader(false)}
         <View style={styles.errorContent}>
           <Text
@@ -3637,6 +3728,7 @@ export default function BusinessDetailScreen() {
         barStyle={"light-content"}
         translucent={true}
       />
+      {renderViewerModeBanner()}
       <ScrollView
         ref={scrollViewRef}
         showsVerticalScrollIndicator={false}

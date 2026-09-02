@@ -1,11 +1,19 @@
-import React, { useMemo, useState, useCallback } from "react";
-import { StyleSheet, ScrollView, View, Text, Alert } from "react-native";
+import React, { useMemo, useState, useCallback, useRef } from "react";
+import {
+  StyleSheet,
+  ScrollView,
+  View,
+  Text,
+  Alert,
+  Linking,
+} from "react-native";
 import { useTheme, useAppDispatch } from "@/src/hooks/hooks";
 import { Theme } from "@/src/theme/colors";
 import { fontSize, fonts } from "@/src/theme/fonts";
 import {
   moderateHeightScale,
   moderateWidthScale,
+  iconScale,
 } from "@/src/theme/dimensions";
 import StackHeader from "@/src/components/StackHeader";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -21,12 +29,34 @@ import { LinearGradient } from "expo-linear-gradient";
 import BusinessPlansModal from "@/src/components/businessPlansModal";
 import { setActionLoader } from "@/src/state/slices/generalSlice";
 import { useTranslation } from "react-i18next";
+import dayjs from "dayjs";
+import customParseFormat from "dayjs/plugin/customParseFormat";
+import {
+  getSubscriptionDateDisplay,
+  isStripeCancelled,
+  isSubscriptionTrialing,
+  pickAccessibleSubscription,
+} from "@/src/utils/subscriptionLifecycle";
+
+dayjs.extend(customParseFormat);
+
+interface AdditionalService {
+  id: number;
+  name: string;
+  price: string;
+  ai_requests?: number | null;
+  type: string | null;
+  active: boolean;
+}
 
 interface SubscriptionData {
   id: number;
   subscriptionPlanId: number;
   subscriptionPlan: string;
   subscriptionPlanPrice: string;
+  additionalServicesTotal?: number;
+  totalPrice?: number;
+  additionalServices?: AdditionalService[];
   subscriptionPlanType: string;
   subscriptionPlanDescription: string;
   userId: number;
@@ -37,11 +67,14 @@ interface SubscriptionData {
   visits: any;
   status: string;
   stripeStatus: string;
+  hasAccess?: boolean;
+  hasEnded?: boolean;
+  trialStartsAt: string | null;
   trialEndsAt: string | null;
   endsAt: string | null;
   paymentDate: string | null;
-  nextPaymentDate: string;
-  remainingDays: number;
+  nextPaymentDate: string | null;
+  remainingDays: number | null;
   stripePaymentIntentId: string;
   stripePaymentUrl: string;
   cardLastFour: string | null;
@@ -49,6 +82,7 @@ interface SubscriptionData {
   createdAt: string;
   deleted_at: string | null;
   appointments: any[];
+  hasTrialAvailable?: boolean;
 }
 
 interface SubscriptionResponse {
@@ -310,22 +344,118 @@ const createStyles = (theme: Theme) =>
       marginHorizontal: moderateWidthScale(20),
       marginVertical: moderateHeightScale(32),
     },
+    cancelHintText: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontRegular,
+      color: theme.lightGreen,
+      textAlign: "center",
+      lineHeight: fontSize.size18,
+      marginBottom: moderateHeightScale(12),
+    },
     emptyContainer: {
       flex: 1,
-      justifyContent: "center",
-      alignItems: "center",
-      paddingVertical: moderateHeightScale(60),
+      justifyContent: "flex-start",
       paddingHorizontal: moderateWidthScale(20),
+      paddingTop: moderateHeightScale(20),
+      paddingBottom: moderateHeightScale(8),
+      gap: moderateHeightScale(20),
     },
-    emptyIcon: {
-      marginBottom: moderateHeightScale(20),
+    emptyIntroCard: {
+      backgroundColor: theme.lightGreen05,
+      borderRadius: moderateWidthScale(16),
+      paddingHorizontal: moderateWidthScale(18),
+      paddingVertical: moderateHeightScale(20),
+      borderLeftWidth: 4,
+      borderLeftColor: theme.buttonBack,
     },
-    emptyText: {
-      fontSize: fontSize.size16,
+    emptyIntroTop: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(14),
+      marginBottom: moderateHeightScale(14),
+    },
+    emptyIntroTextWrap: {
+      flex: 1,
+    },
+    emptyIconWrap: {
+      width: moderateWidthScale(52),
+      height: moderateWidthScale(52),
+      borderRadius: moderateWidthScale(26),
+      backgroundColor: theme.white,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    emptyEyebrow: {
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontMedium,
+      color: theme.lightGreen,
+      marginBottom: moderateHeightScale(4),
+      letterSpacing: 0.4,
+      textTransform: "uppercase",
+    },
+    emptyTitle: {
+      fontSize: fontSize.size20,
+      fontFamily: fonts.fontBold,
+      color: theme.darkGreen,
+    },
+    emptySubtitle: {
+      fontSize: fontSize.size14,
       fontFamily: fonts.fontRegular,
-      color: theme.text,
+      color: theme.lightGreen,
+      lineHeight: fontSize.size20,
+    },
+    emptyBenefitsCard: {
+      backgroundColor: theme.white,
+      borderRadius: moderateWidthScale(16),
+      paddingHorizontal: moderateWidthScale(16),
+      paddingVertical: moderateHeightScale(6),
+      shadowColor: theme.shadow,
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.06,
+      shadowRadius: 8,
+      elevation: 2,
+    },
+    emptyBenefitRow: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      gap: moderateWidthScale(12),
+      paddingVertical: moderateHeightScale(14),
+    },
+    emptyBenefitIconWrap: {
+      width: moderateWidthScale(34),
+      height: moderateWidthScale(34),
+      borderRadius: moderateWidthScale(10),
+      backgroundColor: theme.lightGreen05,
+      alignItems: "center",
+      justifyContent: "center",
+      marginTop: moderateHeightScale(1),
+    },
+    emptyBenefitCopy: {
+      flex: 1,
+      gap: moderateHeightScale(2),
+    },
+    emptyBenefitTitle: {
+      fontSize: fontSize.size14,
+      fontFamily: fonts.fontBold,
+      color: theme.darkGreen,
+    },
+    emptyBenefitText: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontRegular,
+      color: theme.lightGreen,
+      lineHeight: fontSize.size18,
+    },
+    emptyBenefitDivider: {
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: theme.borderLight,
+    },
+    emptyFooterHint: {
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontRegular,
+      color: theme.lightGreen,
       textAlign: "center",
-      marginBottom: moderateHeightScale(8),
+      marginTop: moderateHeightScale(10),
+      lineHeight: fontSize.size16,
     },
     emptySubtext: {
       fontSize: fontSize.size14,
@@ -446,6 +576,38 @@ const createStyles = (theme: Theme) =>
       alignItems: "center",
       justifyContent: "center",
     },
+    addOnDivider: {
+      height: 1,
+      backgroundColor: theme.white15,
+      marginTop: moderateHeightScale(16),
+      marginBottom: moderateHeightScale(16),
+    },
+    addOnSectionTitle: {
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontBold,
+      color: theme.white80,
+      marginBottom: moderateHeightScale(12),
+      letterSpacing: 0.5,
+      textTransform: "uppercase",
+    },
+    addOnRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      marginBottom: moderateHeightScale(8),
+    },
+    addOnName: {
+      fontSize: fontSize.size15,
+      fontFamily: fonts.fontMedium,
+      color: theme.white,
+      flex: 1,
+      marginRight: moderateWidthScale(12),
+    },
+    addOnPrice: {
+      fontSize: fontSize.size15,
+      fontFamily: fonts.fontBold,
+      color: theme.white,
+    },
   });
 
 export default function SubscriptionScreen() {
@@ -467,66 +629,169 @@ export default function SubscriptionScreen() {
   const [businessPlansModalVisible, setBusinessPlansModalVisible] =
     useState(false);
 
-  const isTrialing =
-    subscription?.status === "active" &&
-    subscription?.stripeStatus === "trialing";
-  const isActive =
-    subscription?.status === "active" &&
-    subscription?.stripeStatus === "active";
+  const isCancelled = isStripeCancelled(subscription?.stripeStatus);
+  const isTrialing = subscription
+    ? isSubscriptionTrialing(subscription)
+    : false;
   const isApplePayment =
     subscription?.paymentProvider?.toLowerCase() === "apple";
+  const canCancel =
+    !!subscription && !isApplePayment && !isCancelled && !subscription.hasEnded;
+  const showAppleCancelHelp =
+    !!subscription && isApplePayment && !isCancelled && !subscription.hasEnded;
+  const dateDisplay = subscription
+    ? getSubscriptionDateDisplay(subscription)
+    : null;
 
-  const fetchSubscription = async () => {
-    setLoading(true);
-    setError(null);
-    setApiError(false);
-    try {
-      const response = await ApiService.get<SubscriptionResponse>(
-        businessEndpoints.subscriptions("active", "business"),
-      );
+  const fetchSeqRef = useRef(0);
+  const refetchingAfterPurchaseRef = useRef(false);
 
-      if (
-        response.success &&
-        response.data?.data &&
-        Array.isArray(response.data.data) &&
-        response.data.data.length > 0
-      ) {
-        const firstSubscription = response.data.data[0];
-        setSubscription(firstSubscription);
-        setError(null);
-        setApiError(false);
-      } else {
-        // Empty response - not an error, just no subscription
+  const fetchSubscription = useCallback(
+    async (options?: { retries?: number }) => {
+      const retries = options?.retries ?? 0;
+      const seq = ++fetchSeqRef.current;
+      setLoading(true);
+      setError(null);
+      setApiError(false);
+      try {
+        // `status=active` can still include ended rows until the daily close job
+        // runs. Entitlement is decided by hasAccess, not the stored status.
+        for (let attempt = 0; attempt <= retries; attempt++) {
+          const response = await ApiService.get<SubscriptionResponse>(
+            businessEndpoints.subscriptions("active", "business"),
+          );
+
+          if (seq !== fetchSeqRef.current) return;
+
+          const rows = Array.isArray(response.data?.data)
+            ? response.data.data
+            : [];
+          const accessible = pickAccessibleSubscription(rows);
+
+          if (response.success && accessible) {
+            setSubscription(accessible);
+            setError(null);
+            setApiError(false);
+            return;
+          }
+
+          if (attempt < retries) {
+            await new Promise((resolve) => setTimeout(resolve, 1500));
+            if (seq !== fetchSeqRef.current) return;
+          }
+        }
+
         setSubscription(null);
         setError(null);
         setApiError(false);
+      } catch (err: any) {
+        if (seq !== fetchSeqRef.current) return;
+        setError(err.message || t("failedToLoadSubscription"));
+        setApiError(true);
+        showBanner(
+          t("error"),
+          err.message || t("failedToLoadSubscription"),
+          "error",
+          2500,
+        );
+      } finally {
+        if (seq === fetchSeqRef.current) {
+          setLoading(false);
+        }
+      }
+    },
+    [showBanner, t],
+  );
+
+  const handlePlanPurchaseSuccess = useCallback(() => {
+    refetchingAfterPurchaseRef.current = true;
+    void fetchSubscription({ retries: 3 }).finally(() => {
+      refetchingAfterPurchaseRef.current = false;
+    });
+  }, [fetchSubscription]);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (refetchingAfterPurchaseRef.current) return;
+      fetchSubscription();
+    }, [fetchSubscription]),
+  );
+
+  const cancelCurrentSubscription = async () => {
+    if (!subscription) return;
+
+    setCancelling(true);
+    dispatch(setActionLoader(true));
+    try {
+      const response = await ApiService.patch<{
+        success: boolean;
+        message: string;
+      }>(businessEndpoints.cancelSubscription(subscription.id), {});
+
+      if (response.success) {
+        showBanner(
+          t("success"),
+          response.message ||
+            (isTrialing
+              ? t("trialCancelledSuccessfully")
+              : t("subscriptionCancelledSuccessfully")),
+          "success",
+          2500,
+        );
+        await fetchSubscription();
+      } else {
+        showBanner(
+          t("error"),
+          response.message ||
+            (isTrialing
+              ? t("failedToCancelTrial")
+              : t("failedToCancelSubscription")),
+          "error",
+          2500,
+        );
       }
     } catch (err: any) {
-      setError(err.message || t("failedToLoadSubscription"));
-      setApiError(true);
       showBanner(
         t("error"),
-        err.message || t("failedToLoadSubscription"),
+        err.message ||
+          (isTrialing
+            ? t("failedToCancelTrial")
+            : t("failedToCancelSubscription")),
         "error",
         2500,
       );
     } finally {
-      setLoading(false);
+      setCancelling(false);
+      dispatch(setActionLoader(false));
     }
   };
 
-  useFocusEffect(
-    useCallback(() => {
-      fetchSubscription();
-    }, []),
-  );
-
-  const cancelTrialSubscription = async () => {
-    dispatch(setActionLoader(true));
+  const handleOpenAppStoreSubscriptions = async () => {
+    const url = "https://apps.apple.com/account/subscriptions";
+    try {
+      const supported = await Linking.canOpenURL(url);
+      if (!supported) {
+        showBanner(
+          t("error"),
+          t("failedToOpenAppStoreSubscriptions"),
+          "error",
+          2500,
+        );
+        return;
+      }
+      await Linking.openURL(url);
+    } catch {
+      showBanner(
+        t("error"),
+        t("failedToOpenAppStoreSubscriptions"),
+        "error",
+        2500,
+      );
+    }
   };
 
   const handleCancel = () => {
-    if (!subscription) return;
+    if (!subscription || cancelling) return;
 
     Alert.alert(
       isTrialing ? t("cancelTrial") : t("cancelSubscription"),
@@ -537,9 +802,11 @@ export default function SubscriptionScreen() {
           style: "cancel",
         },
         {
-          text: t("yesCancelTrial"),
+          text: isTrialing ? t("yesCancelTrial") : t("yesCancelSubscription"),
           style: "destructive",
-          onPress: async () => {},
+          onPress: () => {
+            cancelCurrentSubscription();
+          },
         },
       ],
       { cancelable: true },
@@ -566,20 +833,79 @@ export default function SubscriptionScreen() {
     return capitalizeFirstLetter(provider);
   };
 
+  /** Parse API dates: "MM/DD/YYYY" or ISO. Hermes rejects bare MM/DD/YYYY via `new Date()`. */
+  const parseSubscriptionDate = (dateString: string) => {
+    const slashFormat = dayjs(dateString, "MM/DD/YYYY", true);
+    if (slashFormat.isValid()) return slashFormat.startOf("day");
+
+    const iso = dayjs(dateString);
+    if (iso.isValid()) return iso.startOf("day");
+
+    return null;
+  };
+
   const formatTrialEndDate = (dateString: string | null) => {
     if (!dateString) return "";
-    try {
-      const date = new Date(dateString);
-      const options: Intl.DateTimeFormatOptions = {
-        month: "long",
-        day: "numeric",
-        year: "numeric",
-      };
-      return date.toLocaleDateString("en-US", options);
-    } catch (error) {
-      return dateString;
-    }
+    const parsed = parseSubscriptionDate(dateString);
+    if (!parsed) return dateString;
+    return parsed.format("MMMM D, YYYY");
   };
+
+  /** Days left until next payment / trial end — calculated on device, not from API. */
+  const calculateRemainingDays = (
+    targetDate: string | null | undefined,
+  ): number | null => {
+    if (!targetDate) return null;
+    const next = parseSubscriptionDate(targetDate);
+    if (!next) return null;
+
+    const days = next.diff(dayjs().startOf("day"), "day");
+    return Math.max(0, days);
+  };
+
+  const remainingDays = useMemo(() => {
+    if (!subscription || !dateDisplay) return null;
+    return calculateRemainingDays(dateDisplay.date);
+  }, [subscription, dateDisplay]);
+
+  const dateLabel = useMemo(() => {
+    if (!dateDisplay) return t("nextPaymentDate");
+    switch (dateDisplay.kind) {
+      case "trialEnds":
+        return t("trialEnds");
+      case "accessUntil":
+        return t("accessUntil");
+      case "endedOn":
+        return t("endedOn");
+      default:
+        return t("nextPaymentDate");
+    }
+  }, [dateDisplay, t]);
+
+  const getDisplayStatus = (status: string | null | undefined) => {
+    if (!status) return "";
+    if (status.trim().toLowerCase() === "trialing") return t("active");
+    return capitalizeFirstLetter(status);
+  };
+
+  const statusBadgeLabel = useMemo(() => {
+    if (!subscription) return "";
+    if (isTrialing) return t("active").toUpperCase();
+    if (isCancelled) return t("cancelled").toUpperCase();
+    return getDisplayStatus(subscription.status).toUpperCase();
+  }, [subscription, isTrialing, isCancelled, t]);
+
+  const formattedScheduleDate = dateDisplay?.date
+    ? formatTrialEndDate(dateDisplay.date)
+    : t("notAvailable");
+
+  const activeAddOns = useMemo(
+    () =>
+      (subscription?.additionalServices ?? []).filter(
+        (service) => service.active !== false,
+      ),
+    [subscription?.additionalServices],
+  );
 
   return (
     <SafeAreaView edges={["bottom"]} style={styles.container}>
@@ -596,21 +922,76 @@ export default function SubscriptionScreen() {
       ) : !subscription ? (
         <>
           <View style={styles.emptyContainer}>
-            <Feather
-              name="credit-card"
-              size={moderateWidthScale(64)}
-              color={theme.lightGreen}
-              style={styles.emptyIcon}
-            />
-            <Text style={styles.emptyText}>
-              {t("noActiveSubscriptionFound")}
-            </Text>
+            <View style={styles.emptyIntroCard}>
+              <View style={styles.emptyIntroTop}>
+                <View style={styles.emptyIconWrap}>
+                  <Feather
+                    name="briefcase"
+                    size={iconScale(22)}
+                    color={theme.buttonBack}
+                  />
+                </View>
+                <View style={styles.emptyIntroTextWrap}>
+                  <Text style={styles.emptyEyebrow}>{t("subscription")}</Text>
+                  <Text style={styles.emptyTitle}>
+                    {t("noActiveSubscriptionFound")}
+                  </Text>
+                </View>
+              </View>
+              <Text style={styles.emptySubtitle}>
+                {t("noActiveSubscriptionSubtitle")}
+              </Text>
+            </View>
+
+            <View style={styles.emptyBenefitsCard}>
+              {(
+                [
+                  {
+                    icon: "globe" as const,
+                    title: t("noActiveSubscriptionBenefit1"),
+                    text: t("noActiveSubscriptionBenefit1Desc"),
+                  },
+                  {
+                    icon: "calendar" as const,
+                    title: t("noActiveSubscriptionBenefit2"),
+                    text: t("noActiveSubscriptionBenefit2Desc"),
+                  },
+                  {
+                    icon: "zap" as const,
+                    title: t("noActiveSubscriptionBenefit3"),
+                    text: t("noActiveSubscriptionBenefit3Desc"),
+                  },
+                ] as const
+              ).map((item, index, list) => (
+                <React.Fragment key={item.icon}>
+                  <View style={styles.emptyBenefitRow}>
+                    <View style={styles.emptyBenefitIconWrap}>
+                      <Feather
+                        name={item.icon}
+                        size={iconScale(15)}
+                        color={theme.buttonBack}
+                      />
+                    </View>
+                    <View style={styles.emptyBenefitCopy}>
+                      <Text style={styles.emptyBenefitTitle}>{item.title}</Text>
+                      <Text style={styles.emptyBenefitText}>{item.text}</Text>
+                    </View>
+                  </View>
+                  {index < list.length - 1 ? (
+                    <View style={styles.emptyBenefitDivider} />
+                  ) : null}
+                </React.Fragment>
+              ))}
+            </View>
           </View>
           <View style={styles.buttonContainer}>
             <Button
-              title={t("buyPlan")}
+              title={t("chooseAPlan")}
               onPress={() => setBusinessPlansModalVisible(true)}
             />
+            <Text style={styles.emptyFooterHint}>
+              {t("noActiveSubscriptionFooterHint")}
+            </Text>
           </View>
         </>
       ) : (
@@ -619,7 +1000,6 @@ export default function SubscriptionScreen() {
           contentContainerStyle={styles.contentContainer}
           showsVerticalScrollIndicator={false}
         >
-          {/* Trial Status Banner */}
           {isTrialing && (
             <View style={styles.trialBanner}>
               <LinearGradient
@@ -640,6 +1020,35 @@ export default function SubscriptionScreen() {
                 <View style={styles.trialBannerIcon}>
                   <Feather
                     name="gift"
+                    size={moderateWidthScale(24)}
+                    color={theme.white}
+                  />
+                </View>
+              </LinearGradient>
+            </View>
+          )}
+
+          {isCancelled && (
+            <View style={styles.trialBanner}>
+              <LinearGradient
+                colors={[theme.darkGreenLight, theme.darkGreen]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.trialBannerGradient}
+              >
+                <View style={styles.trialBannerLeft}>
+                  <Text style={styles.trialBannerTitle}>
+                    {t("subscriptionCancelled")}
+                  </Text>
+                  <Text style={styles.trialBannerSubtitle}>
+                    {t("cancelledKeepsAccess", {
+                      date: formatTrialEndDate(subscription.endsAt),
+                    })}
+                  </Text>
+                </View>
+                <View style={styles.trialBannerIcon}>
+                  <Feather
+                    name="clock"
                     size={moderateWidthScale(24)}
                     color={theme.white}
                   />
@@ -670,9 +1079,7 @@ export default function SubscriptionScreen() {
                   </View>
                 </View>
                 <View style={styles.statusBadge}>
-                  <Text style={styles.statusText}>
-                    {subscription.status.toUpperCase()}
-                  </Text>
+                  <Text style={styles.statusText}>{statusBadgeLabel}</Text>
                 </View>
               </View>
               {subscription.subscriptionPlanDescription && (
@@ -681,6 +1088,22 @@ export default function SubscriptionScreen() {
                     subscription.subscriptionPlanDescription,
                   )}
                 </Text>
+              )}
+              {activeAddOns.length > 0 && (
+                <>
+                  <View style={styles.addOnDivider} />
+                  <Text style={styles.addOnSectionTitle}>
+                    {t("addOnServices")}
+                  </Text>
+                  {activeAddOns.map((service) => (
+                    <View key={service.id} style={styles.addOnRow}>
+                      <Text style={styles.addOnName}>{service.name}</Text>
+                      <Text style={styles.addOnPrice}>
+                        $ {service.price} {t("perMonth")}
+                      </Text>
+                    </View>
+                  ))}
+                </>
               )}
             </LinearGradient>
           </View>
@@ -749,7 +1172,7 @@ export default function SubscriptionScreen() {
                 <View style={styles.infoContent}>
                   <Text style={styles.infoLabel}>{t("daysRemaining")}</Text>
                   <Text style={styles.infoValue}>
-                    {subscription.remainingDays}
+                    {remainingDays ?? t("notAvailable")}
                   </Text>
                 </View>
               </View>
@@ -767,7 +1190,11 @@ export default function SubscriptionScreen() {
                     {isTrialing ? t("trialStarted") : t("subscriptionStarted")}
                   </Text>
                   <Text style={styles.infoValue}>
-                    {subscription.createdAt || t("notAvailable")}
+                    {formatTrialEndDate(
+                      (isTrialing
+                        ? subscription.trialStartsAt
+                        : subscription.createdAt) || subscription.createdAt,
+                    ) || t("notAvailable")}
                   </Text>
                 </View>
               </View>
@@ -781,10 +1208,8 @@ export default function SubscriptionScreen() {
                   />
                 </View>
                 <View style={styles.infoContent}>
-                  <Text style={styles.infoLabel}>{t("nextPaymentDate")}</Text>
-                  <Text style={styles.infoValue}>
-                    {subscription.nextPaymentDate || t("notAvailable")}
-                  </Text>
+                  <Text style={styles.infoLabel}>{dateLabel}</Text>
+                  <Text style={styles.infoValue}>{formattedScheduleDate}</Text>
                 </View>
               </View>
             </View>
@@ -798,10 +1223,10 @@ export default function SubscriptionScreen() {
               </View>
               <View style={styles.paymentProviderContent}>
                 <Text style={styles.paymentProviderLabel}>
-                  {t("subscriptionStatus")}
+                  {isTrialing ? t("trialStatus") : t("subscriptionStatus")}
                 </Text>
                 <Text style={styles.paymentProviderValue}>
-                  {capitalizeFirstLetter(subscription.stripeStatus) ||
+                  {getDisplayStatus(subscription.stripeStatus) ||
                     t("notAvailable")}
                 </Text>
               </View>
@@ -827,9 +1252,19 @@ export default function SubscriptionScreen() {
             )}
           </View>
 
-          {/* Cancel Trial Button */}
-          {(isTrialing || isActive) && !isApplePayment && (
+          {canCancel && (
             <View style={styles.buttonContainer}>
+              <Text style={styles.cancelHintText}>
+                {isTrialing
+                  ? t("cancelTrialHint", {
+                      date: formatTrialEndDate(subscription.trialEndsAt),
+                    })
+                  : t("cancelSubscriptionHint", {
+                      date: formatTrialEndDate(
+                        subscription.nextPaymentDate || subscription.endsAt,
+                      ),
+                    })}
+              </Text>
               <Button
                 title={isTrialing ? t("cancelTrial") : t("cancelSubscription")}
                 onPress={handleCancel}
@@ -839,15 +1274,34 @@ export default function SubscriptionScreen() {
               />
             </View>
           )}
+
+          {showAppleCancelHelp && (
+            <View style={styles.buttonContainer}>
+              <Text style={styles.cancelHintText}>
+                {isTrialing
+                  ? t("appleCancelTrialHint", {
+                      date: formatTrialEndDate(subscription.trialEndsAt),
+                    })
+                  : t("appleCancelSubscriptionHint", {
+                      date: formatTrialEndDate(
+                        subscription.nextPaymentDate || subscription.endsAt,
+                      ),
+                    })}
+              </Text>
+              <Button
+                title={t("manageInAppStore")}
+                onPress={handleOpenAppStoreSubscriptions}
+                backgroundColor={theme.buttonBack}
+              />
+            </View>
+          )}
         </ScrollView>
       )}
-      {!subscription && (
-        <BusinessPlansModal
-          visible={businessPlansModalVisible}
-          onClose={() => setBusinessPlansModalVisible(false)}
-          onSuccess={fetchSubscription}
-        />
-      )}
+      <BusinessPlansModal
+        visible={businessPlansModalVisible}
+        onClose={() => setBusinessPlansModalVisible(false)}
+        onSuccess={handlePlanPurchaseSuccess}
+      />
     </SafeAreaView>
   );
 }

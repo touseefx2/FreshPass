@@ -41,13 +41,16 @@ import {
   setActionLoader,
   openFullImageModal,
   setAiHairTryOnConsentAccepted,
+  setAiService,
+  setTryOnPurchaseSuccessSource,
 } from "@/src/state/slices/generalSlice";
+import type { AdditionalServiceItem } from "@/src/state/slices/generalSlice";
 import AiHairTryOnConsentModal from "@/src/components/aiHairTryOnConsentModal";
 import { useNotificationContext } from "@/src/contexts/NotificationContext";
 import { AiToolsService } from "@/src/services/aiToolsService";
 import Logger from "@/src/services/logger";
 import { ApiService } from "@/src/services/api";
-import { userEndpoints } from "@/src/services/endpoints";
+import { businessEndpoints, userEndpoints } from "@/src/services/endpoints";
 import { setUserDetails } from "@/src/state/slices/userSlice";
 
 interface MediaFile {
@@ -83,12 +86,15 @@ export default function Tools() {
   const toolType = params.toolType || "";
   const headerTitle = toolType || t("aiTools");
   const businessId = user?.business_id ?? "";
-  const userId = Number(user?.id) ?? 0;
+  const userId = Number(user?.id);
 
   useFocusEffect(
     useCallback(() => {
       fetchQuota();
-    }, []),
+      if (user.isGuest || user.userRole === "customer") {
+        void fetchCustomerAiServices();
+      }
+    }, [user.isGuest, user.userRole]),
   );
 
   const fetchQuota = async () => {
@@ -103,8 +109,25 @@ export default function Tools() {
     } catch {}
   };
 
+  const fetchCustomerAiServices = async () => {
+    try {
+      const response = await ApiService.get<{
+        success: boolean;
+        message: string;
+        data: AdditionalServiceItem[];
+      }>(businessEndpoints.additionalServices("customer"));
+      if (response.success && response.data) {
+        dispatch(setAiService(response.data));
+      }
+    } catch (error) {
+      Logger.error("Fetch customer additional services error:", error);
+    }
+  };
+
   const hairTryOnService =
-    aiService?.find((s) => s.name === "AI Hair Try-On") ?? null;
+    aiService?.find((s) => s.name === "AI Hair Try-On") ??
+    aiService?.find((s) => /hair\s*try/i.test(s.name ?? "")) ??
+    null;
   const isCustomerOrGuest = user.isGuest || user.userRole === "customer";
 
   // State for Post (single image)
@@ -134,10 +157,9 @@ export default function Tools() {
       : hairTryonSelectedType === "withPromptAndImage"
         ? 1
         : 3;
-  const showUnlockModal =
+  const needsTryOnPurchase =
     toolType === "Hair Tryon" &&
     isCustomerOrGuest &&
-    !!hairTryOnService &&
     (aiQuota == null || aiQuota < hairTryonCreditsRequired);
 
   // Modal states
@@ -153,8 +175,6 @@ export default function Tools() {
     null,
   );
 
-  // console.log("hairPipelineState: ", hairPipelineState);
-
   // API state
   const [isGenerating, setIsGenerating] = useState(false);
   const [aiConsentModalVisible, setAiConsentModalVisible] = useState(false);
@@ -163,9 +183,9 @@ export default function Tools() {
     // !!hairTryOnService &&
     aiQuota >= 0 && toolType === "Hair Tryon";
 
-  console.log("------>aiQuota", aiQuota);
-  console.log("------>toolType", toolType);
-  console.log("------>hairTryOnService", hairTryOnService);
+  Logger.log("------>aiQuota", aiQuota);
+  Logger.log("------>toolType", toolType);
+  Logger.log("------>hairTryOnService", hairTryOnService);
 
   const creditBannerMessage =
     aiQuota === 0
@@ -459,7 +479,28 @@ export default function Tools() {
     }
   }, [t]);
 
+  const openTryOnPurchase = useCallback(() => {
+    dispatch(setTryOnPurchaseSuccessSource("tools"));
+    router.push({
+      pathname: "/(main)/tryOnPurchase",
+      params: {
+        ...(hairTryOnService ? { serviceId: String(hairTryOnService.id) } : {}),
+        screen: "tools",
+      },
+    });
+  }, [dispatch, hairTryOnService, router]);
+
   const executeHairTryonGeneration = useCallback(async () => {
+    if (needsTryOnPurchase) {
+      openTryOnPurchase();
+      return;
+    }
+
+    if (!userId || !Number.isFinite(userId)) {
+      showBanner(t("error"), t("pleaseSignInToContinue"), "error", 3000);
+      return;
+    }
+
     setIsGenerating(true);
     dispatch(setActionLoader(true));
 
@@ -528,17 +569,32 @@ export default function Tools() {
     showBanner,
     t,
     userId,
+    needsTryOnPurchase,
+    openTryOnPurchase,
   ]);
 
   const handleAiConsentAgree = useCallback(() => {
     dispatch(setAiHairTryOnConsentAccepted(true));
     setAiConsentModalVisible(false);
+    if (needsTryOnPurchase) {
+      openTryOnPurchase();
+      return;
+    }
     executeHairTryonGeneration();
-  }, [dispatch, executeHairTryonGeneration]);
+  }, [
+    dispatch,
+    executeHairTryonGeneration,
+    needsTryOnPurchase,
+    openTryOnPurchase,
+  ]);
 
   const handleAiConsentDecline = useCallback(() => {
     setAiConsentModalVisible(false);
   }, []);
+
+  const handleAiConsentAppStoreConfigMissing = useCallback(() => {
+    showBanner(t("error"), t("appStoreConfigNotSet"), "error", 4000);
+  }, [showBanner, t]);
 
   const handleGenerate = async () => {
     // Validation
@@ -583,16 +639,12 @@ export default function Tools() {
         );
         return;
       }
-      if (showUnlockModal && hairTryOnService) {
-        router.push({
-          pathname: "/(main)/tryOnPurchase",
-          params: { serviceId: String(hairTryOnService.id), screen: "tools" },
-        });
-        return;
-      }
-
       if (!aiHairTryOnConsentAccepted) {
         setAiConsentModalVisible(true);
+        return;
+      }
+      if (needsTryOnPurchase) {
+        openTryOnPurchase();
         return;
       }
 
@@ -608,21 +660,7 @@ export default function Tools() {
         );
         return;
       }
-      // Validate file types for collage images
-      const allowedExtensions = ["jpg", "jpeg", "png"];
-      const invalidImages = collageImages.filter((img) => {
-        const fileExtension = img.uri.split(".").pop()?.toLowerCase() || "";
-        return !allowedExtensions.includes(fileExtension);
-      });
-      if (invalidImages.length > 0) {
-        showBanner(
-          t("invalidFileType"),
-          t("allImagesMustBeJpeg"),
-          "warning",
-          3000,
-        );
-        return;
-      }
+      // File types are normalized to JPEG at upload time (prepareImageForUpload)
     } else if (toolType === "Generate Reel") {
       if (reelMedia.length < 3 || reelMedia.length > 15) {
         showBanner(
@@ -638,6 +676,11 @@ export default function Tools() {
     // Check if business_id is available (only for social media tools)
     if (toolType !== "Hair Tryon" && !businessId) {
       showBanner(t("error"), t("businessIdNotFound"), "error", 3000);
+      return;
+    }
+
+    if (!userId || !Number.isFinite(userId)) {
+      showBanner(t("error"), t("pleaseSignInToContinue"), "error", 3000);
       return;
     }
 
@@ -1331,6 +1374,7 @@ export default function Tools() {
         visible={aiConsentModalVisible}
         onAgree={handleAiConsentAgree}
         onDecline={handleAiConsentDecline}
+        onAppStoreConfigMissing={handleAiConsentAppStoreConfigMissing}
       />
     </SafeAreaView>
   );

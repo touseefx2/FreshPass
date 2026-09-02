@@ -7,7 +7,20 @@ import { Theme } from "@/src/theme/colors";
 import LottieView from "lottie-react-native";
 import { IMAGES } from "@/src/constant/images";
 import { moderateWidthScale } from "@/src/theme/dimensions";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
+import Logger from "@/src/services/logger";
+import {
+  clearLastNotificationResponse,
+  clearPendingNotificationData,
+  consumePendingNotificationNavigation,
+  queueColdStartNotificationIfNeeded,
+} from "@/src/services/pendingNotificationNavigation";
+
+// Safety net in case the Lottie splash never fires onAnimationFinish /
+// onAnimationFailure on some devices (seen intermittently on certain
+// Android/iOS builds), which would otherwise leave the user stuck on the
+// splash screen forever.
+const SPLASH_FALLBACK_TIMEOUT_MS = 4000;
 
 export default function Index() {
   const { colors } = useTheme();
@@ -15,17 +28,47 @@ export default function Index() {
   const styles = useMemo(() => createStyles(theme), [colors]);
   const user = useAppSelector((state) => state.user);
   const accessToken = user.accessToken;
+  const userRole = user.userRole;
   const isGuest = user.isGuest;
+  const hasNavigatedRef = useRef(false);
 
-  const handleNavigation = () => {
-    console.log("----> accessToken", accessToken);
+  const handleNavigation = async () => {
+    if (hasNavigatedRef.current) {
+      return;
+    }
+    hasNavigatedRef.current = true;
 
-    if (accessToken || isGuest) {
+    // A logged-in session is only valid if we have BOTH a token and a role.
+    // Stale/partially-restored local storage (e.g. Android auto-backup restoring
+    // an old accessToken after reinstall, or an interrupted login) can leave
+    // accessToken set with userRole still null, which used to send users to the
+    // home screen where they'd get stuck on an infinite loader. Guests are fine
+    // without a role since they never log in.
+    const hasValidSession = (!!accessToken && !!userRole) || isGuest;
+
+    // Queue cold-start notification tap before routing so consume runs after splash.
+    if (accessToken) {
+      await queueColdStartNotificationIfNeeded();
+    }
+
+    if (hasValidSession) {
       resetToDashboardHome();
+      consumePendingNotificationNavigation(router);
     } else {
       router.replace(`/(main)/${MAIN_ROUTES.ROLE}` as any);
+      clearPendingNotificationData();
+      void clearLastNotificationResponse();
     }
   };
+
+  useEffect(() => {
+    const fallbackTimer = setTimeout(
+      handleNavigation,
+      SPLASH_FALLBACK_TIMEOUT_MS,
+    );
+    return () => clearTimeout(fallbackTimer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <View style={styles.container}>
@@ -40,7 +83,7 @@ export default function Index() {
         loop={false}
         onAnimationFinish={handleNavigation}
         onAnimationFailure={(error) => {
-          console.error("Animation failed:", error);
+          Logger.error("Animation failed:", error);
           handleNavigation();
         }}
         style={styles.logo}

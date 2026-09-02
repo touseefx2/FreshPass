@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useState, useEffect } from "react";
 import {
   ImageBackground,
   Platform,
@@ -18,22 +18,30 @@ import {
 } from "@/src/theme/dimensions";
 import Button from "@/src/components/button";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { fetchAiToolsPaymentSheetParams } from "@/src/services/stripeService";
+import {
+  ensureStripeReady,
+  fetchAiToolsPaymentSheetParams,
+} from "@/src/services/stripeService";
 import { useStripe } from "@stripe/stripe-react-native";
 import {
   purchaseAndVerifyIosIap,
-  resolveAiServiceProductId,
+  resolveIosAppleProductId,
 } from "@/src/services/iapService";
 import NotificationBanner from "@/src/components/notificationBanner";
 import { ApiService } from "@/src/services/api";
-import { userEndpoints } from "@/src/services/endpoints";
+import { businessEndpoints, userEndpoints } from "@/src/services/endpoints";
 import { setUserDetails } from "@/src/state/slices/userSlice";
 import { router, useLocalSearchParams } from "expo-router";
 import { createStyles } from "./styles";
 import {
   setActionLoader,
   setActionLoaderTitle,
+  setAiService,
+  setTryOnPurchaseSuccessModalVisible,
+  setTryOnPurchaseSuccessSource,
 } from "@/src/state/slices/generalSlice";
+import type { AdditionalServiceItem } from "@/src/state/slices/generalSlice";
+import Logger from "@/src/services/logger";
 
 export default function TryOnPurchase() {
   const { t } = useTranslation();
@@ -42,15 +50,26 @@ export default function TryOnPurchase() {
   const { initPaymentSheet, presentPaymentSheet } = useStripe();
   const user = useAppSelector((state) => state.user);
   const aiService = useAppSelector((state) => state.general.aiService);
+  const purchaseSource = useAppSelector(
+    (state) => state.general.tryOnPurchaseSuccessSource,
+  );
   const theme = colors as Theme;
   const styles = useMemo(() => createStyles(theme), [colors]);
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{
-    serviceId?: string;
-    screen?: string;
+    serviceId?: string | string[];
+    screen?: string | string[];
   }>();
-  const serviceId = params.serviceId ? Number(params.serviceId) : null;
-  const screen = params.screen ?? "";
+  const rawServiceId = Array.isArray(params.serviceId)
+    ? params.serviceId[0]
+    : params.serviceId;
+  const rawScreen = Array.isArray(params.screen)
+    ? params.screen[0]
+    : params.screen;
+  const serviceId = rawServiceId ? Number(rawServiceId) : null;
+  // Prefer Redux source (set when opening purchase); fall back to route param
+  const screen: "explore" | "tools" =
+    purchaseSource === "tools" || rawScreen === "tools" ? "tools" : "explore";
   const isIos = Platform.OS === "ios";
 
   const [localBanner, setLocalBanner] = useState<{
@@ -66,26 +85,97 @@ export default function TryOnPurchase() {
   });
 
   const service = useMemo(() => {
-    if (serviceId == null || !aiService) return null;
-    const found = aiService.find((s) => s.id === serviceId);
-    return found ?? aiService.find((s) => s.name === "AI Hair Try-On") ?? null;
+    if (!aiService?.length) return null;
+    if (serviceId != null) {
+      const found = aiService.find((s) => s.id === serviceId);
+      if (found) return found;
+    }
+    return (
+      aiService.find((s) => s.name === "AI Hair Try-On") ??
+      aiService.find((s) => /hair\s*try/i.test(s.name ?? "")) ??
+      aiService.find((s) => s.active) ??
+      null
+    );
   }, [serviceId, aiService]);
+
+  Logger.log("=====>service", service);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadCustomerServices = async () => {
+      try {
+        const response = await ApiService.get<{
+          success: boolean;
+          message: string;
+          data: AdditionalServiceItem[];
+        }>(businessEndpoints.additionalServices("customer"));
+
+        if (cancelled) return;
+
+        if (response.success && response.data) {
+          dispatch(setAiService(response.data));
+          const hairTryOn =
+            (serviceId != null
+              ? response.data.find((s) => s.id === serviceId)
+              : undefined) ??
+            response.data.find((s) => s.name === "AI Hair Try-On") ??
+            response.data.find((s) => s.active);
+          if (isIos && !hairTryOn?.appleProductId?.trim()) {
+            setLocalBanner({
+              visible: true,
+              title: t("error"),
+              message: t("appStoreConfigNotSet"),
+              type: "error",
+            });
+          }
+          return;
+        }
+
+        if (isIos) {
+          setLocalBanner({
+            visible: true,
+            title: t("error"),
+            message: t("appStoreConfigNotSet"),
+            type: "error",
+          });
+        }
+      } catch {
+        if (cancelled) return;
+        if (isIos) {
+          setLocalBanner({
+            visible: true,
+            title: t("error"),
+            message: t("appStoreConfigNotSet"),
+            type: "error",
+          });
+        }
+      }
+    };
+
+    void loadCustomerServices();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [dispatch, isIos, serviceId, t]);
 
   const pricingText =
     service && service.price && service.ai_requests
       ? t("tryOnModalDynamicPricing", {
-          credits: service.ai_requests,
-          price: service.price.startsWith("$")
-            ? service.price.slice(1)
-            : service.price,
-        })
+        credits: service.ai_requests,
+        price: service.price.startsWith("$")
+          ? service.price.slice(1)
+          : service.price,
+      })
       : t("tryOnModalPricing");
 
   const handleSkip = () => {
+    dispatch(setTryOnPurchaseSuccessSource(null));
     router.back();
   };
 
-  const refreshQuotaAndNavigate = async (quotaFromVerify?: number) => {
+  const refreshQuotaAndShowSuccess = async (quotaFromVerify?: number) => {
     dispatch(setActionLoader(true));
     dispatch(setActionLoaderTitle(t("pleaseWait")));
 
@@ -105,36 +195,56 @@ export default function TryOnPurchase() {
       // ignore
     } finally {
       dispatch(setActionLoader(false));
-      if (screen === "explore") {
-        router.replace("/(main)/aiTools/toolList" as any);
-      } else {
-        router.back();
-      }
+      // Close buy screen first, then show congrats on the underlying screen
+      const successSource: "explore" | "tools" =
+        purchaseSource === "tools" || screen === "tools" ? "tools" : "explore";
+      // Lock source before closing so route unmount can't lose it
+      dispatch(setTryOnPurchaseSuccessSource(successSource));
+      router.back();
+      setTimeout(() => {
+        dispatch(
+          setTryOnPurchaseSuccessModalVisible({
+            visible: true,
+            source: successSource,
+          }),
+        );
+      }, 350);
     }
   };
 
-  const handleIapPayment = async (serviceIdForPurchase: number) => {
-    const productId = resolveAiServiceProductId(
-      serviceIdForPurchase,
-      service?.app_store_product_id,
-    );
+  const handleIapPayment = async () => {
+    let appleProductId = service?.appleProductId;
+    if (!appleProductId?.trim()) {
+      const response = await ApiService.get<{
+        success: boolean;
+        message: string;
+        data: AdditionalServiceItem[];
+      }>(businessEndpoints.additionalServices("customer"));
+      if (response.success && response.data) {
+        dispatch(setAiService(response.data));
+        const hairTryOn =
+          (serviceId != null
+            ? response.data.find((s) => s.id === serviceId)
+            : undefined) ??
+          response.data.find((s) => s.name === "AI Hair Try-On") ??
+          response.data.find((s) => s.active);
+        appleProductId = hairTryOn?.appleProductId;
+      }
+    }
+
+    const productId = resolveIosAppleProductId(appleProductId);
 
     const verifyResponse = await purchaseAndVerifyIosIap({
       productId,
-      referenceId: serviceIdForPurchase,
     });
 
-    setLocalBanner({
-      visible: true,
-      title: t("success"),
-      message: t("paymentSuccessful") ?? "Payment successful!",
-      type: "success",
-    });
-
-    await refreshQuotaAndNavigate(verifyResponse.data?.ai_quota);
+    await refreshQuotaAndShowSuccess(verifyResponse.data?.ai_quota);
   };
 
   const handleStripePayment = async (serviceIdForPurchase: number) => {
+    // Retry Stripe key from API if startup fetch failed (e.g. no network)
+    await ensureStripeReady();
+
     const { customer, paymentIntent, customerSessionClientSecret } =
       await fetchAiToolsPaymentSheetParams(serviceIdForPurchase);
     dispatch(setActionLoader(false));
@@ -193,14 +303,7 @@ export default function TryOnPurchase() {
       return;
     }
 
-    setLocalBanner({
-      visible: true,
-      title: t("success"),
-      message: t("paymentSuccessful") ?? "Payment successful!",
-      type: "success",
-    });
-
-    await refreshQuotaAndNavigate();
+    await refreshQuotaAndShowSuccess();
   };
 
   const handleUpgradePress = async () => {
@@ -213,7 +316,7 @@ export default function TryOnPurchase() {
 
     try {
       if (isIos) {
-        await handleIapPayment(service.id);
+        await handleIapPayment();
         return;
       }
 
@@ -225,10 +328,11 @@ export default function TryOnPurchase() {
       if (message.toLowerCase().includes("cancel")) {
         return;
       }
+      const isConfigError = message.toLowerCase().includes("app store configuration");
       setLocalBanner({
         visible: true,
         title: t("error"),
-        message,
+        message: isConfigError ? t("appStoreConfigNotSet") : message,
         type: "error",
       });
     } finally {

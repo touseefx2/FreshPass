@@ -22,7 +22,8 @@ import {
 } from "react-native-safe-area-context";
 import { MaterialIcons, Feather, AntDesign } from "@expo/vector-icons";
 import { useRouter, useLocalSearchParams } from "expo-router";
-import { useTheme, useAppSelector } from "@/src/hooks/hooks";
+import { useTheme, useAppSelector, useAppDispatch } from "@/src/hooks/hooks";
+import { useTranslation } from "react-i18next";
 import { Theme } from "@/src/theme/colors";
 import { fontSize, fonts } from "@/src/theme/fonts";
 import {
@@ -34,6 +35,8 @@ import StackHeader from "@/src/components/StackHeader";
 import FloatingInput from "@/src/components/floatingInput";
 import Button from "@/src/components/button";
 import ImagePickerModal from "@/src/components/imagePickerModal";
+import BuyBusinessPlanModal from "@/src/components/BuyBusinessPlanModal";
+import UpgradeToBusinessModal from "@/src/components/UpgradeToBusinessModal";
 import CustomToggle from "@/src/components/customToggle";
 import BusinessHoursBottomSheet from "@/src/components/businessHoursBottomSheet";
 import { useNotificationContext } from "@/src/contexts/NotificationContext";
@@ -55,10 +58,14 @@ import {
   CountryItem,
   Style as CountryPickerStyle,
 } from "react-native-country-codes-picker";
+import CountryPickerItem from "@/src/components/countryPickerItem";
 import { CloseIcon } from "@/assets/icons";
 import { ApiService } from "@/src/services/api";
 import Logger from "@/src/services/logger";
 import { businessEndpoints, staffEndpoints } from "@/src/services/endpoints";
+import { prepareImageForUpload } from "@/src/utils/prepareImageForUpload";
+import { canAddStaffMembers, isSoloSubscription } from "@/src/state/slices/userSlice";
+import { setBusinessPlansModalVisible } from "@/src/state/slices/generalSlice";
 
 const DAYS = [
   "Monday",
@@ -651,9 +658,14 @@ export default function AddStaffScreen() {
   const router = useRouter();
   const params = useLocalSearchParams() as AddStaffParams;
   const { showBanner } = useNotificationContext();
+  const { t } = useTranslation();
+  const dispatch = useAppDispatch();
   const businessName =
     useAppSelector((state) => state.user.business_name) || "";
   const userRole = useAppSelector((state) => state.user.userRole);
+  const businessStatus = useAppSelector((state) => state.user.businessStatus);
+  const canAddStaff = canAddStaffMembers(businessStatus);
+  const isSoloPlan = isSoloSubscription(businessStatus);
 
   const isEditMode = !!params.id;
   const headerTitle = isEditMode ? "Edit Staff" : "New Staff Member";
@@ -738,6 +750,8 @@ export default function AddStaffScreen() {
   > | null>(null);
   const [copySalonHours, setCopySalonHours] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [buyPlanModalVisible, setBuyPlanModalVisible] = useState(false);
+  const [upgradeModalVisible, setUpgradeModalVisible] = useState(false);
   const previousBusinessHoursRef = useRef<Record<string, DayData> | null>(null);
 
   const fetchAvailability = useCallback(async () => {
@@ -1228,6 +1242,14 @@ export default function AddStaffScreen() {
 
   const handleCreate = useCallback(async () => {
     if (!isFormValid || isSubmitting) return;
+    if (!isEditMode && isSoloPlan) {
+      setUpgradeModalVisible(true);
+      return;
+    }
+    if (!isEditMode && !canAddStaff) {
+      setBuyPlanModalVisible(true);
+      return;
+    }
     setIsSubmitting(true);
     try {
       if (isEditMode) {
@@ -1251,22 +1273,11 @@ export default function AddStaffScreen() {
             profileImageUri.startsWith("content://") ||
             !profileImageUri.startsWith("http");
           if (isLocalUri) {
-            const fileExtension =
-              profileImageUri.split(".").pop()?.toLowerCase() || "jpg";
-            const fileName = `profile_image.${fileExtension}`;
-            const mimeType =
-              fileExtension === "jpg" || fileExtension === "jpeg"
-                ? "image/jpeg"
-                : fileExtension === "png"
-                  ? "image/png"
-                  : fileExtension === "webp"
-                    ? "image/webp"
-                    : "image/jpeg";
-            formData.append("profile_image", {
-              uri: profileImageUri,
-              type: mimeType,
-              name: fileName,
-            } as any);
+            const prepared = await prepareImageForUpload(
+              profileImageUri,
+              "profile_image",
+            );
+            formData.append("profile_image", prepared as any);
           }
         } else if (params.profile_image_url) {
           formData.append("remove_image", "true");
@@ -1308,22 +1319,11 @@ export default function AddStaffScreen() {
           JSON.stringify(buildWorkingHoursArray()),
         );
         if (profileImageUri) {
-          const fileExtension =
-            profileImageUri.split(".").pop()?.toLowerCase() || "jpg";
-          const fileName = `profile_image.${fileExtension}`;
-          const mimeType =
-            fileExtension === "jpg" || fileExtension === "jpeg"
-              ? "image/jpeg"
-              : fileExtension === "png"
-                ? "image/png"
-                : fileExtension === "webp"
-                  ? "image/webp"
-                  : "image/jpeg";
-          formData.append("profile_image", {
-            uri: profileImageUri,
-            type: mimeType,
-            name: fileName,
-          } as any);
+          const prepared = await prepareImageForUpload(
+            profileImageUri,
+            "profile_image",
+          );
+          formData.append("profile_image", prepared as any);
         }
         const response = await ApiService.post<{
           success: boolean;
@@ -1371,6 +1371,8 @@ export default function AddStaffScreen() {
     isFormValid,
     isSubmitting,
     isEditMode,
+    canAddStaff,
+    isSoloPlan,
     userRole,
     params.id,
     params.profile_image_url,
@@ -1384,6 +1386,8 @@ export default function AddStaffScreen() {
     isActive,
     buildWorkingHoursArray,
     showBanner,
+    t,
+    dispatch,
   ]);
 
   return (
@@ -1554,6 +1558,7 @@ export default function AddStaffScreen() {
             popularCountries={["US", "NG", "GB", "CA", "PK", "IN"]}
             enableModalAvoiding
             lang="en"
+            itemTemplate={CountryPickerItem}
           />
         </View>
 
@@ -1705,6 +1710,20 @@ export default function AddStaffScreen() {
           setProfileImageUri(uri);
           setShowImagePickerModal(false);
         }}
+      />
+
+      <BuyBusinessPlanModal
+        visible={buyPlanModalVisible}
+        onClose={() => setBuyPlanModalVisible(false)}
+        onViewPlans={() => {
+          setBuyPlanModalVisible(false);
+          dispatch(setBusinessPlansModalVisible(true));
+        }}
+      />
+
+      <UpgradeToBusinessModal
+        visible={upgradeModalVisible}
+        onClose={() => setUpgradeModalVisible(false)}
       />
     </SafeAreaView>
   );

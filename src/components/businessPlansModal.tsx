@@ -30,20 +30,30 @@ import { businessEndpoints } from "@/src/services/endpoints";
 import { useNotificationContext } from "@/src/contexts/NotificationContext";
 import Button from "@/src/components/button";
 import { useStripe } from "@stripe/stripe-react-native";
-import { fetchPaymentSheetParams } from "@/src/services/stripeService";
+import {
+  ensureStripeReady,
+  fetchPaymentSheetParams,
+} from "@/src/services/stripeService";
 import {
   purchaseAndVerifyBusinessPlanIosIap,
-  resolveBusinessPlanProductIdWithFeatured,
+  resolveIosBusinessPlanProductId,
+  type AppleAddonProduct,
 } from "@/src/services/iapService";
+import {
+  resolveTrialDays,
+} from "@/src/services/remoteConfigService";
 import { useAppSelector } from "@/src/hooks/hooks";
 import NotificationBanner from "@/src/components/notificationBanner";
 import { Skeleton } from "@/src/components/skeletons";
 import RetryButton from "@/src/components/retryButton";
 import { fetchUserStatus } from "../state/thunks/businessThunks";
+import {
+  setBusinessPlanPurchasedCongratsVisible,
+  setSuppressBusinessPlansAutoOpen,
+} from "@/src/state/slices/generalSlice";
 
 const TERMS_AND_CONDITIONS_URL = process.env.EXPO_PUBLIC_TERMS_URL || "";
 const PRIVACY_POLICY_URL = process.env.EXPO_PUBLIC_PRIVACY_URL || "";
-const TRIAL_DAYS = process.env.EXPO_PUBLIC_TRAILDAY || "14";
 
 const isUnlimitedPlan = (plan: SubscriptionPlan): boolean => {
   const planType = plan.planType?.toLowerCase() ?? "";
@@ -51,9 +61,53 @@ const isUnlimitedPlan = (plan: SubscriptionPlan): boolean => {
   return planType.includes("unlimited") || name.includes("unlimited");
 };
 
-const isFeaturedAddOn = (service: AdditionalService): boolean =>
-  service.type?.toLowerCase() === "featured" ||
-  service.name?.toLowerCase().includes("feature");
+const isSoloPlan = (plan: SubscriptionPlan): boolean => {
+  if (plan.is_solo === true) return true;
+  if (plan.is_solo === false) return false;
+  const name = plan.name?.toLowerCase() ?? "";
+  const planType = plan.planType?.toLowerCase() ?? "";
+  return name.includes("solo") || planType.includes("solo");
+};
+
+type PlanTab = "solo" | "business";
+
+const extractSelectedBusinessPlanId = (payload: unknown): number | null => {
+  if (payload == null || typeof payload !== "object") return null;
+  const data = payload as Record<string, unknown>;
+
+  const candidates = [
+    data.selected_business_plan_id,
+    data.selectedBusinessPlanId,
+    data.plan_id,
+    data.planId,
+    data.id,
+  ];
+
+  for (const value of candidates) {
+    const parsed =
+      typeof value === "number"
+        ? value
+        : typeof value === "string"
+          ? Number.parseInt(value, 10)
+          : NaN;
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+
+  const nestedPlan = data.plan ?? data.selected_business_plan ?? data.subscription_plan;
+  if (nestedPlan && typeof nestedPlan === "object") {
+    const planObj = nestedPlan as Record<string, unknown>;
+    const nestedId = planObj.id ?? planObj.plan_id ?? planObj.planId;
+    const parsed =
+      typeof nestedId === "number"
+        ? nestedId
+        : typeof nestedId === "string"
+          ? Number.parseInt(nestedId, 10)
+          : NaN;
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+
+  return null;
+};
 
 interface SubscriptionPlan {
   id: number;
@@ -65,7 +119,9 @@ interface SubscriptionPlan {
   visits: number | null;
   createdAt: string;
   services: any[];
-  app_store_product_id?: string | null;
+  is_solo?: boolean;
+  appleProductId?: string | null;
+  appleAddonProducts?: AppleAddonProduct[];
 }
 
 interface AdditionalService {
@@ -359,6 +415,42 @@ const createStyles = (theme: Theme) =>
       color: theme.text,
       textAlign: "center",
     },
+    planTabRow: {
+      alignSelf: "flex-start",
+      flexDirection: "row",
+      alignItems: "center",
+      backgroundColor: theme.lightGreen07,
+      borderRadius: moderateWidthScale(999),
+      padding: moderateWidthScale(3),
+      gap: moderateWidthScale(2),
+    },
+    planTab: {
+      minWidth: moderateWidthScale(88),
+      paddingVertical: moderateHeightScale(8),
+      paddingHorizontal: moderateWidthScale(18),
+      alignItems: "center",
+      justifyContent: "center",
+      borderRadius: moderateWidthScale(999),
+      backgroundColor: "transparent",
+    },
+    planTabActive: {
+      backgroundColor: theme.buttonBack,
+      shadowColor: theme.darkGreen,
+      shadowOffset: { width: 0, height: 1 },
+      shadowOpacity: 0.18,
+      shadowRadius: 3,
+      elevation: 2,
+    },
+    planTabText: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontMedium,
+      color: theme.lightGreen,
+      letterSpacing: 0.3,
+    },
+    planTabTextActive: {
+      color: theme.white,
+      fontFamily: fonts.fontBold,
+    },
     processingOverlay: {
       position: "absolute",
       top: 0,
@@ -418,7 +510,15 @@ function BusinessPlansModalContent({
   const [selectedServicesByPlanId, setSelectedServicesByPlanId] = useState<
     Record<number, number[]>
   >({});
+  const [hasUsedTrial, setHasUsedTrial] = useState(false);
+  const [trialDays, setTrialDays] = useState("");
+  const [activeTab, setActiveTab] = useState<PlanTab>("solo");
+  const [selectedBusinessPlanId, setSelectedBusinessPlanId] = useState<
+    number | null
+  >(null);
   const isIos = Platform.OS === "ios";
+  /** Trial already used → show Subscribe instead of Start trial */
+  const showSubscribeInsteadOfTrial = hasUsedTrial;
   const dispatch = useAppDispatch();
 
   const handleOpenLink = useCallback(
@@ -452,22 +552,55 @@ function BusinessPlansModalContent({
 
   const getTrialDisclosure = useCallback(
     (totalPrice: string) => {
-      const trialDays = parseInt(TRIAL_DAYS, 10);
-      if (trialDays > 0) {
+      const days = parseInt(trialDays, 10);
+      if (!showSubscribeInsteadOfTrial && days > 0) {
         return t("businessPlanTrialDisclosure", {
-          trialDays: TRIAL_DAYS,
+          trialDays,
           price: totalPrice,
         });
       }
       return t("businessPlanRenewalDisclosure", { price: totalPrice });
     },
-    [t],
+    [showSubscribeInsteadOfTrial, t, trialDays],
   );
 
   const standardPlans = useMemo(
     () => plans.filter((plan) => !isUnlimitedPlan(plan)),
     [plans],
   );
+
+  const soloPlans = useMemo(
+    () => standardPlans.filter((plan) => isSoloPlan(plan)),
+    [standardPlans],
+  );
+
+  const businessPlans = useMemo(
+    () => standardPlans.filter((plan) => !isSoloPlan(plan)),
+    [standardPlans],
+  );
+
+  const usePlanTabs = soloPlans.length > 0 && businessPlans.length > 0;
+
+  const visiblePlans = useMemo(() => {
+    if (!usePlanTabs) return standardPlans;
+    return activeTab === "solo" ? soloPlans : businessPlans;
+  }, [usePlanTabs, activeTab, standardPlans, soloPlans, businessPlans]);
+
+  useEffect(() => {
+    if (!usePlanTabs) return;
+
+    if (selectedBusinessPlanId != null) {
+      const matched = standardPlans.find(
+        (plan) => plan.id === selectedBusinessPlanId,
+      );
+      if (matched) {
+        setActiveTab(isSoloPlan(matched) ? "solo" : "business");
+        return;
+      }
+    }
+
+    setActiveTab("solo");
+  }, [usePlanTabs, selectedBusinessPlanId, standardPlans]);
 
   const [localBanner, setLocalBanner] = useState<{
     visible: boolean;
@@ -495,7 +628,21 @@ function BusinessPlansModalContent({
       }>(businessEndpoints.subscriptionPlans());
 
       if (response.success && response.data?.data) {
-        setPlans(response.data.data);
+        const nextPlans = response.data.data;
+        setPlans(nextPlans);
+        if (isIos) {
+          const missingAppStoreConfig = nextPlans.some(
+            (plan) => !plan.appleProductId?.trim(),
+          );
+          if (missingAppStoreConfig) {
+            setLocalBanner({
+              visible: true,
+              title: t("error"),
+              message: t("appStoreConfigNotSet"),
+              type: "error",
+            });
+          }
+        }
       } else {
         setError("Failed to load subscription plans");
         setApiError(true);
@@ -511,6 +658,60 @@ function BusinessPlansModalContent({
       );
     } finally {
       setLoading(false);
+    }
+  };
+
+  const fetchTrialStatus = async () => {
+    try {
+      const response = await ApiService.get<{
+        success?: boolean;
+        message?: string;
+        data?: {
+          businessId: number;
+          hasUsedTrial: boolean;
+          trialAvailable: boolean;
+          trialPeriodDays: number;
+          trialStartedAt: string | null;
+          trialEndedAt: string | null;
+        };
+        businessId?: number;
+        hasUsedTrial?: boolean;
+        trialAvailable?: boolean;
+        trialPeriodDays?: number;
+        trialStartedAt?: string | null;
+        trialEndedAt?: string | null;
+      }>(businessEndpoints.trialStatus);
+
+      const trialData =
+        response?.data && typeof response.data.hasUsedTrial === "boolean"
+          ? response.data
+          : response;
+
+      if (typeof trialData?.hasUsedTrial === "boolean") {
+        setHasUsedTrial(trialData.hasUsedTrial);
+      }
+    } catch {
+      // Keep default (trial available) if status fetch fails
+      setHasUsedTrial(false);
+    }
+  };
+
+  const fetchSelectedBusinessPlan = async () => {
+    try {
+      const response = await ApiService.get<{
+        success: boolean;
+        message?: string;
+        data?: unknown;
+      }>(businessEndpoints.moduleData("selected-business-plan"));
+
+      if (response.success) {
+        const planId = extractSelectedBusinessPlanId(response.data);
+        setSelectedBusinessPlanId(planId);
+      } else {
+        setSelectedBusinessPlanId(null);
+      }
+    } catch {
+      setSelectedBusinessPlanId(null);
     }
   };
 
@@ -534,12 +735,34 @@ function BusinessPlansModalContent({
   };
 
   const toggleServiceForPlan = (planId: number, serviceId: number) => {
+    const current = selectedServicesByPlanId[planId] ?? [];
+    const isSelected = current.includes(serviceId);
+    if (!isSelected && isIos) {
+      const plan = plans.find((item) => item.id === planId);
+      const hasAddonProductId = Boolean(
+        plan?.appleAddonProducts?.find(
+          (addon) =>
+            addon.active !== false &&
+            addon.additionalServiceId === serviceId &&
+            addon.productId?.trim(),
+        ),
+      );
+      if (!hasAddonProductId) {
+        setLocalBanner({
+          visible: true,
+          title: t("error"),
+          message: t("appStoreConfigNotSet"),
+          type: "error",
+        });
+      }
+    }
+
     setSelectedServicesByPlanId((prev) => {
-      const current = prev[planId] ?? [];
-      const isSelected = current.includes(serviceId);
-      const next = isSelected
-        ? current.filter((id) => id !== serviceId)
-        : [...current, serviceId];
+      const selected = prev[planId] ?? [];
+      const alreadySelected = selected.includes(serviceId);
+      const next = alreadySelected
+        ? selected.filter((id) => id !== serviceId)
+        : [...selected, serviceId];
       return { ...prev, [planId]: next };
     });
   };
@@ -547,14 +770,10 @@ function BusinessPlansModalContent({
   const isServiceSelectedForPlan = (planId: number, serviceId: number) =>
     (selectedServicesByPlanId[planId] ?? []).includes(serviceId);
 
-  const getAddOnDisplayName = (service: AdditionalService): string => {
-    return isFeaturedAddOn(service) ? "Featured listing" : service.name;
-  };
-
   const featuredAddOnPrice = (() => {
-    const featured = additionalServices.find((s) => isFeaturedAddOn(s));
-    if (!featured) return null;
-    const p = parseFloat(featured.price);
+    const addOn = additionalServices.find((s) => s.active);
+    if (!addOn) return null;
+    const p = parseFloat(addOn.price);
     return Number.isNaN(p) ? null : p.toFixed(2);
   })();
 
@@ -570,30 +789,45 @@ function BusinessPlansModalContent({
 
   useEffect(() => {
     if (visible) {
+      setSelectedBusinessPlanId(null);
       fetchPlans();
       fetchAdditionalServices();
+      void fetchSelectedBusinessPlan();
+      void resolveTrialDays()
+        .then(setTrialDays)
+        .catch((err: unknown) => {
+          setTrialDays("");
+          const message =
+            err instanceof Error
+              ? err.message
+              : "Failed to start payment. Purchase configuration is missing. Please try again later.";
+          setLocalBanner({
+            visible: true,
+            title: t("error"),
+            message,
+            type: "error",
+          });
+        });
+      fetchTrialStatus();
     }
-  }, [visible]);
+  }, [visible, t]);
 
 
-  const hasFeaturedAddOnSelected = (selectedAddOnIds: number[]): boolean =>
-    additionalServices
-      .filter((s) => selectedAddOnIds.includes(s.id))
-      .some((s) => isFeaturedAddOn(s));
+  const finishSubscriptionSuccess = () => {
+    onSuccess?.();
+    dispatch(setSuppressBusinessPlansAutoOpen(true));
+    onClose();
+    dispatch(fetchUserStatus({ showError: false }));
+    setTimeout(() => {
+      dispatch(setBusinessPlanPurchasedCongratsVisible(true));
+    }, 350);
+  };
 
-  const completeSubscriptionSuccess = async (isTrial: boolean) => {
+  const completeSubscriptionSuccess = async (_isTrial: boolean) => {
     setProcessingPayment(true);
-    setTimeout(async () => {
+    setTimeout(() => {
       setProcessingPayment(false);
-      const successMessage = isTrial
-        ? t("trialStartedSuccess") ??
-          "Trial started successfully! Your free trial will be activated."
-        : t("paymentSuccessful") ??
-          "Payment successful! Your subscription will be activated.";
-      showBanner(t("success"), successMessage, "success", 4000);
-      onClose();
-      await dispatch(fetchUserStatus({ showError: true })).unwrap();
-      onSuccess?.();
+      finishSubscriptionSuccess();
     }, 2500);
   };
 
@@ -601,15 +835,17 @@ function BusinessPlansModalContent({
     planId: number,
     selectedAddOns: number[],
   ) => {
-    const selectedPlan = standardPlans.find((p) => p.id === planId);
-    const hasFeatured = hasFeaturedAddOnSelected(selectedAddOns);
-    const productId = resolveBusinessPlanProductIdWithFeatured(
-      planId,
-      hasFeatured,
-      selectedPlan?.app_store_product_id,
-    );
+    const plan = plans.find((item) => item.id === planId);
+    if (!plan) {
+      throw new Error(t("appStoreConfigNotSet"));
+    }
 
- 
+    let productId: string;
+    try {
+      productId = resolveIosBusinessPlanProductId(plan, selectedAddOns);
+    } catch {
+      throw new Error(t("appStoreConfigNotSet"));
+    }
 
     await purchaseAndVerifyBusinessPlanIosIap({
       productId,
@@ -617,15 +853,7 @@ function BusinessPlansModalContent({
       additionalServiceIds: selectedAddOns,
     });
 
-    showBanner(
-      t("success"),
-      t("subscriptionActivated") ?? "Subscription activated successfully.",
-      "success",
-      4000,
-    );
-    onClose();
-    await dispatch(fetchUserStatus({ showError: true })).unwrap();
-    onSuccess?.();
+    finishSubscriptionSuccess();
   };
 
   const handleStripeSubscribe = async (
@@ -633,6 +861,9 @@ function BusinessPlansModalContent({
     selectedAddOns: number[],
   ) => {
     setIsSetupIntent(false);
+
+    // Retry Stripe key from API if startup fetch failed (e.g. no network)
+    await ensureStripeReady();
 
     const {
       paymentIntent,
@@ -665,8 +896,9 @@ function BusinessPlansModalContent({
 
     if (setupIntent && setupIntent.includes("_secret_")) {
       paymentConfig.setupIntentClientSecret = setupIntent;
-      const trialDays = process.env.EXPO_PUBLIC_TRAILDAY || "0";
-      paymentConfig.primaryButtonLabel = `Start ${trialDays} Days Free Trial`;
+      if (!showSubscribeInsteadOfTrial) {
+        paymentConfig.primaryButtonLabel = `Start ${trialDays} Days Free Trial`;
+      }
       setIsSetupIntent(true);
     } else if (paymentIntent && paymentIntent.trim() !== "") {
       setIsSetupIntent(false);
@@ -711,6 +943,12 @@ function BusinessPlansModalContent({
     setSubscribingPlanId(planId);
 
     try {
+      if (!trialDays.trim()) {
+        throw new Error(
+          "Failed to start payment. Purchase configuration is missing. Please try again later.",
+        );
+      }
+
       const selectedAddOns = selectedServicesByPlanId[planId] ?? [];
 
       if (isIos) {
@@ -806,8 +1044,7 @@ function BusinessPlansModalContent({
                 </View>
                 <View style={styles.introRow}>
                   <Text style={styles.introText}>
-                    Choose one plan to activate your account and list your
-                    business publicly.
+                    {t("businessPlansChoosePlanIntro")}
                   </Text>
                 </View>
               </View>
@@ -821,22 +1058,78 @@ function BusinessPlansModalContent({
                 </View>
                 <View style={styles.introRow}>
                   <Text style={styles.introText}>
-                    For more visibility, add the Featured add-on to appear in
-                    Featured businesses —{" "}
-                    {featuredAddOnPrice != null ? (
-                      <Text style={styles.introTextBold}>
-                        ${featuredAddOnPrice}/month
-                      </Text>
-                    ) : (
-                      "see below"
-                    )}
-                    .
+                    {t("businessPlansFeaturedAddonIntro", {
+                      price:
+                        featuredAddOnPrice != null
+                          ? t("businessPlansFeaturedPricePerMonth", {
+                              price: featuredAddOnPrice,
+                            })
+                          : t("seeBelow"),
+                    })}
                   </Text>
                 </View>
               </View>
+              {!showSubscribeInsteadOfTrial &&
+              Number.parseInt(trialDays, 10) > 0 ? (
+                <View
+                  style={[styles.introSectionRow, styles.introSectionRowSecond]}
+                >
+                  <View style={styles.introIconWrap}>
+                    <Feather
+                      name="gift"
+                      size={iconScale(20)}
+                      color={theme.buttonBack}
+                    />
+                  </View>
+                  <View style={styles.introRow}>
+                    <Text style={styles.introText}>
+                      {t("firstTimeFreeTrialHint", { trialDays })}
+                    </Text>
+                  </View>
+                </View>
+              ) : null}
             </View>
 
-            {standardPlans.map((plan) => {
+            {usePlanTabs ? (
+              <View style={styles.planTabRow}>
+                <TouchableOpacity
+                  style={[
+                    styles.planTab,
+                    activeTab === "solo" && styles.planTabActive,
+                  ]}
+                  onPress={() => setActiveTab("solo")}
+                  activeOpacity={0.8}
+                >
+                  <Text
+                    style={[
+                      styles.planTabText,
+                      activeTab === "solo" && styles.planTabTextActive,
+                    ]}
+                  >
+                    {t("solo")}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[
+                    styles.planTab,
+                    activeTab === "business" && styles.planTabActive,
+                  ]}
+                  onPress={() => setActiveTab("business")}
+                  activeOpacity={0.8}
+                >
+                  <Text
+                    style={[
+                      styles.planTabText,
+                      activeTab === "business" && styles.planTabTextActive,
+                    ]}
+                  >
+                    {t("business")}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            ) : null}
+
+            {visiblePlans.map((plan) => {
               const totalPrice = getTotalPriceForPlan(plan);
               return (
               <View key={plan.id} style={[styles.planCard, styles.shadow]}>
@@ -865,48 +1158,6 @@ function BusinessPlansModalContent({
                 {plan.description && (
                   <Text style={styles.planDescription}>{plan.description}</Text>
                 )}
-                <Text style={styles.billingPeriodLabel}>
-                  {t("businessPlanBillingPeriodIncludes")}
-                </Text>
-                <View style={styles.planDetails}>
-                  {plan.visits !== null && (
-                    <View style={styles.detailRow}>
-                      <Feather
-                        name="calendar"
-                        size={iconScale(16)}
-                        color={theme.darkGreen}
-                        style={styles.detailIcon}
-                      />
-                      <Text style={styles.detailText}>
-                        {plan.visits} {t("visitsIncluded")}
-                      </Text>
-                    </View>
-                  )}
-                  {plan.services && plan.services.length > 0 && (
-                    <View style={styles.detailRow}>
-                      <Feather
-                        name="check-circle"
-                        size={iconScale(16)}
-                        color={theme.darkGreen}
-                        style={styles.detailIcon}
-                      />
-                      <Text style={styles.detailText}>
-                        {plan.services.length} {t("servicesIncluded")}
-                      </Text>
-                    </View>
-                  )}
-                  <View style={styles.detailRow}>
-                    <Feather
-                      name="check-circle"
-                      size={iconScale(16)}
-                      color={theme.darkGreen}
-                      style={styles.detailIcon}
-                    />
-                    <Text style={styles.detailText}>
-                      {t("activePlanReady")}
-                    </Text>
-                  </View>
-                </View>
                 {!loadingAdditionalServices &&
                   additionalServices.length > 0 && (
                     <View style={styles.addOnSection}>
@@ -947,7 +1198,7 @@ function BusinessPlansModalContent({
                                   style={styles.serviceName}
                                   numberOfLines={2}
                                 >
-                                  {getAddOnDisplayName(service)}
+                                  {service.name}
                                 </Text>
                                 <Text style={styles.servicePrice}>
                                   {t("featuredAddOnPerMonth", {
@@ -969,10 +1220,16 @@ function BusinessPlansModalContent({
                   </Text>
                 )}
                 <Button
-                  title={`Start my ${TRIAL_DAYS} day trial`}
+                  title={
+                    showSubscribeInsteadOfTrial
+                      ? t("businessPlanSubscribe")
+                      : t("businessPlanStartTrial", {
+                          trialDays,
+                        })
+                  }
                   onPress={() => handleTrialPress(plan.id)}
                   loading={subscribingPlanId === plan.id}
-                  disabled={subscribingPlanId !== null}
+                  disabled={subscribingPlanId !== null || !trialDays.trim()}
                   containerStyle={styles.subscribeButton}
                 />
                 <Text style={styles.legalText}>
@@ -1009,7 +1266,7 @@ function BusinessPlansModalContent({
           <View style={styles.processingContainer}>
             <ActivityIndicator size="large" color={theme.primary} />
             <Text style={styles.processingText}>
-              {isSetupIntent ? "Processing trial..." : "Processing payment..."}
+              {isSetupIntent ? t("processingTrial") : t("processingPayment")}
             </Text>
           </View>
         </View>

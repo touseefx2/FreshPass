@@ -18,12 +18,21 @@ import { StripeProvider } from "@stripe/stripe-react-native";
 import { NotificationProvider } from "@/src/contexts/NotificationContext";
 import SessionExpiredHandler from "@/src/components/SessionExpiredHandler";
 import ExpoNotificationHandler from "@/src/components/ExpoNotificationHandler";
+import IapRecoveryHandler from "@/src/components/IapRecoveryHandler";
 import ActionLoader from "@/src/components/actionLoader";
 import OnboardingHandler from "@/src/components/OnboardingHandler";
+import ForceUpdateHandler from "@/src/components/ForceUpdateHandler";
+import MaintenanceModeHandler from "@/src/components/MaintenanceModeHandler";
+import FirebaseMonitoringHandler from "@/src/components/FirebaseMonitoringHandler";
 import GuestModeModal from "@/src/components/guestModeModal";
 import FullImageModal from "@/src/components/fullImageModal";
 import StripeConnectModalHandler from "@/src/components/StripeConnectModalHandler";
+import StripeConnectedCongratsModalHandler from "@/src/components/StripeConnectedCongratsModalHandler";
+import TryOnPurchaseSuccessModalHandler from "@/src/components/TryOnPurchaseSuccessModalHandler";
+import BusinessPlanPurchasedCongratsModalHandler from "@/src/components/BusinessPlanPurchasedCongratsModalHandler";
 import BusinessPlansModalHandler from "@/src/components/BusinessPlansModalHandler";
+import { prefetchPurchaseRemoteConfig } from "@/src/services/remoteConfigService";
+import { resolveStripePublishableKey } from "@/src/services/stripeService";
 import "../global.css";
 import * as SystemUI from "expo-system-ui";
 import { LogBox } from "react-native";
@@ -32,6 +41,7 @@ LogBox.ignoreAllLogs(true);
 
 export default function RootLayout() {
   const [ready, setReady] = useState(false);
+  const [stripePublishableKey, setStripePublishableKey] = useState("");
   const [fontsLoaded] = useFonts({
     fontRegular: Font.fontRegular,
     fontMedium: Font.fontMedium,
@@ -44,6 +54,31 @@ export default function RootLayout() {
       await initI18n();
       setReady(true);
     })();
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      void prefetchPurchaseRemoteConfig();
+      const key = await resolveStripePublishableKey();
+      if (cancelled) return;
+      if (key) {
+        Logger.log("[Stripe] StripeProvider key set:", {
+          mode: key.startsWith("pk_live_")
+            ? "live"
+            : key.startsWith("pk_test_")
+              ? "test"
+              : "unknown",
+          ...(__DEV__ ? { key } : {}),
+        });
+        setStripePublishableKey(key);
+      } else {
+        Logger.warn("[Stripe] StripeProvider key empty — payments will fail");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   if (!ready || !fontsLoaded) {
@@ -83,9 +118,8 @@ export default function RootLayout() {
             }}
           >
             <StripeProvider
-              publishableKey={
-                process.env.EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY || ""
-              }
+              key={stripePublishableKey || "stripe-pending"}
+              publishableKey={stripePublishableKey}
             >
               <PortalProvider>
                 <I18nextProvider i18n={i18n}>
@@ -96,10 +130,17 @@ export default function RootLayout() {
                     <GuestModeModal />
                     <FullImageModal />
                     <StripeConnectModalHandler />
+                    <StripeConnectedCongratsModalHandler />
+                    <TryOnPurchaseSuccessModalHandler />
+                    <BusinessPlanPurchasedCongratsModalHandler />
                     <BusinessPlansModalHandler />
+                    <ForceUpdateHandler />
+                    <MaintenanceModeHandler />
+                    <FirebaseMonitoringHandler />
                     <OnboardingHandler />
                     <SessionExpiredHandler />
                     <ExpoNotificationHandler />
+                    <IapRecoveryHandler />
                   </NotificationProvider>
                 </I18nextProvider>
               </PortalProvider>

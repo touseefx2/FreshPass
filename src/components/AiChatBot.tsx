@@ -671,7 +671,9 @@ const AiChatBot: React.FC = () => {
   );
 
   const hairTryOnService =
-    aiService?.find((s) => s.name === "AI Hair Try-On") ?? null;
+    aiService?.find((s) => s.name === "AI Hair Try-On") ??
+    aiService?.find((s) => /hair\s*try/i.test(s.name ?? "")) ??
+    null;
   const aiChatDataConsentAccepted = useAppSelector(
     (state) => state.general.aiChatDataConsentAccepted,
   );
@@ -726,8 +728,6 @@ const AiChatBot: React.FC = () => {
     const separator = VOICE_AGENT_WS_URL.includes("?") ? "&" : "?";
     VOICE_AGENT_WS_URL = `${VOICE_AGENT_WS_URL}${separator}user_token=${tokenForUrl}`;
   }
-
-  // console.log("VOICE_AGENT_WS_URL : ", VOICE_AGENT_WS_URL);
 
   // Gentle float (up then down) when chat closed and FAB visible (not minimized)
   useEffect(() => {

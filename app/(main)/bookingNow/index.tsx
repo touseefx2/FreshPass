@@ -23,6 +23,13 @@ import { useRouter, useLocalSearchParams, useFocusEffect } from "expo-router";
 import { useTheme, useAppSelector, useAppDispatch } from "@/src/hooks/hooks";
 import { useTranslation } from "react-i18next";
 import {
+  formatCustomerScheduleDate,
+  getCustomerScheduleDateLabel,
+  getCustomerSubscriptionDateDisplay,
+  getCustomerSubscriptionDisplayPrice,
+  getCustomerSubscriptionPill,
+} from "@/src/utils/customerSubscriptionLifecycle";
+import {
   setSelectedServices,
   setSelectedStaff,
   setSelectedDate,
@@ -40,6 +47,7 @@ import {
   setBookingTryOnPreselectedUrls,
 } from "@/src/state/slices/generalSlice";
 import { ApiService } from "@/src/services/api";
+import Logger from "@/src/services/logger";
 import {
   businessEndpoints,
   appointmentsEndpoints,
@@ -122,18 +130,63 @@ const convertTo12Hour = (time24: string): string => {
   return `${hour12}:${minutes.toString().padStart(2, "0")} ${ampm}`;
 };
 
-const categorizeTimeSlots = (slots: string[]) => {
-  const morning: string[] = [];
-  const evening: string[] = [];
-  const night: string[] = [];
-  slots.forEach((slot) => {
-    const [hours] = slot.split(":").map(Number);
-    if (hours >= 6 && hours < 12) morning.push(slot);
-    else if (hours >= 12 && hours < 18) evening.push(slot);
-    else night.push(slot);
+type TimeSlotCategory = "morning" | "afternoon" | "evening" | "night";
+
+const TIME_SLOT_CATEGORIES: TimeSlotCategory[] = [
+  "morning",
+  "afternoon",
+  "evening",
+  "night",
+];
+
+const getSlotHour = (slot: string): number =>
+  Number(slot.split(":")[0] ?? 0);
+
+const sortTimeSlots = (slots: string[]): string[] =>
+  [...slots].sort((a, b) => {
+    const [ah, am] = a.split(":").map(Number);
+    const [bh, bm] = b.split(":").map(Number);
+    return ah * 60 + am - (bh * 60 + bm);
   });
-  return { morning, evening, night };
+
+/** Canonical section for a slot hour (null = before morning, e.g. 12 AM – 4:59 AM). */
+const getSlotCategoryFromHour = (
+  hours: number,
+): TimeSlotCategory | null => {
+  if (hours >= 5 && hours < 12) return "morning";
+  if (hours >= 12 && hours < 17) return "afternoon";
+  if (hours >= 17 && hours < 20) return "evening";
+  if (hours >= 20) return "night";
+  return null;
 };
+
+/** Tab highlight while scrolling — early-day slots map to Morning. */
+const getSlotCategory = (slot: string): TimeSlotCategory => {
+  const category = getSlotCategoryFromHour(getSlotHour(slot));
+  return category ?? "morning";
+};
+
+const slotBelongsToCategory = (
+  slot: string,
+  category: TimeSlotCategory,
+): boolean => getSlotCategoryFromHour(getSlotHour(slot)) === category;
+
+/** First scroll index for a tab — first slot that belongs to that section in the list. */
+const getCategoryStartIndex = (
+  slots: string[],
+  category: TimeSlotCategory,
+): number => {
+  if (category === "morning") {
+    // Includes early-day slots (12 AM – 4:59 AM) and 5 AM – 11:59 AM
+    return slots.findIndex((slot) => getSlotCategory(slot) === "morning");
+  }
+  return slots.findIndex((slot) => slotBelongsToCategory(slot, category));
+};
+
+const categoryHasSlots = (
+  slots: string[],
+  category: TimeSlotCategory,
+): boolean => getCategoryStartIndex(slots, category) >= 0;
 
 // Back Arrow Icon SVG
 const backArrowIconSvg = `
@@ -175,6 +228,7 @@ interface SubscriptionData {
   subscriptionPlanId: number;
   subscriptionPlan: string;
   subscriptionPlanPrice: string;
+  totalPrice?: number;
   subscriptionPlanServices?: SubscriptionPlanService[];
   subscriptionPlanType: string;
   subscriptionPlanDescription: string;
@@ -184,9 +238,13 @@ interface SubscriptionData {
   business: string;
   subscriber: string;
   status: string;
+  stripeStatus?: string | null;
+  hasAccess?: boolean;
+  hasEnded?: boolean;
+  endsAt?: string | null;
   paymentDate: string | null;
-  nextPaymentDate: string;
-  remainingDays: number;
+  nextPaymentDate: string | null;
+  remainingDays: number | null;
   stripePaymentIntentId: string | null;
   stripePaymentUrl: string;
   cardLastFour: string | null;
@@ -700,6 +758,9 @@ const createStyles = (theme: Theme) => {
       paddingVertical: moderateHeightScale(12),
       position: "relative",
     },
+    timeSlotCategoryButtonDisabled: {
+      opacity: 0.4,
+    },
     timeSlotCategoryUnderline: {
       position: "absolute",
       bottom: -1,
@@ -712,7 +773,7 @@ const createStyles = (theme: Theme) => {
       marginRight: moderateWidthScale(6),
     },
     timeSlotCategoryText: {
-      fontSize: fontSize.size14,
+      fontSize: fontSize.size12,
       fontFamily: fonts.fontBold,
       color: theme.lightGreen,
     },
@@ -1236,6 +1297,7 @@ export default function BookingNow() {
     businessId: reduxBusinessId,
     businessHours,
     selectedPaymentMethod: reduxPaymentMethod,
+    subscriptionPlanType,
   } = businessData || {
     selectedService: null,
     allServices: [],
@@ -1245,7 +1307,12 @@ export default function BookingNow() {
     businessId: "",
     businessHours: null,
     selectedPaymentMethod: "payNow",
+    subscriptionPlanType: null,
   };
+
+  const isSoloPlan =
+    typeof subscriptionPlanType === "string" &&
+    subscriptionPlanType.toLowerCase() === "solo";
 
   // Use Redux directly - no local state needed
   const selectedServices = useMemo(() => {
@@ -1267,9 +1334,8 @@ export default function BookingNow() {
   const [selectedTimeSlot, setSelectedTimeSlotState] = useState<string | null>(
     null,
   );
-  const [selectedCategory, setSelectedCategory] = useState<
-    "morning" | "evening" | "night"
-  >("morning");
+  const [selectedCategory, setSelectedCategory] =
+    useState<TimeSlotCategory>("morning");
   const scrollViewRef = useRef<ScrollView>(null);
   const [slotsLoading, setSlotsLoading] = useState(false);
   const [apiSlots, setApiSlots] = useState<string[]>([]);
@@ -1341,10 +1407,7 @@ export default function BookingNow() {
     if (timeStr) {
       setSelectedTimeSlotState(timeStr);
       dispatch(setSelectedTimeSlot(timeStr));
-      const [hours] = timeStr.split(":").map(Number);
-      if (hours >= 6 && hours < 12) setSelectedCategory("morning");
-      else if (hours >= 12 && hours < 18) setSelectedCategory("evening");
-      else setSelectedCategory("night");
+      setSelectedCategory(getSlotCategory(timeStr));
     }
 
     const staffId =
@@ -1382,11 +1445,22 @@ export default function BookingNow() {
         message: string;
         data: {
           business: any;
+          subscription_plan_type?: "Solo" | "Business" | null;
+          subscription_status?: "active" | "inactive";
         };
       }>(businessEndpoints.businessDetails(businessId));
 
       if (response.success && response.data?.business) {
         const businessData = response.data.business;
+        const planTypeRaw = response.data.subscription_plan_type ?? null;
+        const subscriptionPlanTypeFromApi: "Solo" | "Business" | null =
+          planTypeRaw === "Solo" || planTypeRaw === "Business"
+            ? planTypeRaw
+            : null;
+        const subscriptionStatusFromApi: "active" | "inactive" =
+          response.data.subscription_status === "active"
+            ? "active"
+            : "inactive";
 
         // Parse business hours from API format to Redux format
         const parseTimeToHoursMinutes = (
@@ -1610,9 +1684,16 @@ export default function BookingNow() {
           staffMembers: staffMembersData,
           businessId: businessId,
           businessHours: businessHoursData,
+          subscriptionPlanType: subscriptionPlanTypeFromApi,
+          subscriptionStatus: subscriptionStatusFromApi,
         };
 
         dispatch(setBusinessDataAction(businessPayload));
+
+        // Solo plans have no staff picker — keep selection as "anyone"
+        if (subscriptionPlanTypeFromApi === "Solo") {
+          dispatch(setSelectedStaff("anyone"));
+        }
 
         // Set selected service in selectedServices - skip for subscription booking
         if (params.subscription_id) {
@@ -1749,7 +1830,7 @@ export default function BookingNow() {
       }),
     )
       .then((res) => {
-        console.log("-------->res", res);
+        Logger.log("-------->res", res);
 
         if (res?.success === false) {
           setApiSlots([]);
@@ -1786,40 +1867,17 @@ export default function BookingNow() {
 
   const availableTimeSlots = apiSlots;
 
-  const { morning, evening, night } = useMemo(
-    () => categorizeTimeSlots(availableTimeSlots),
+  const sortedTimeSlots = useMemo(
+    () => sortTimeSlots(availableTimeSlots),
     [availableTimeSlots],
   );
 
-  const getAllSlots = () => [...morning, ...evening, ...night];
-
-  const getSlotCategory = (slot: string): "morning" | "evening" | "night" => {
-    if (morning.includes(slot)) return "morning";
-    if (evening.includes(slot)) return "evening";
-    return "night";
-  };
-
-  const getCategoryStartIndex = (
-    category: "morning" | "evening" | "night",
-  ): number => {
-    switch (category) {
-      case "morning":
-        return 0;
-      case "evening":
-        return morning.length;
-      case "night":
-        return morning.length + evening.length;
-      default:
-        return 0;
-    }
-  };
-
-  const scrollToCategory = (category: "morning" | "evening" | "night") => {
-    const startIndex = getCategoryStartIndex(category);
+  const scrollToCategory = (category: TimeSlotCategory) => {
+    const startIndex = getCategoryStartIndex(sortedTimeSlots, category);
+    if (startIndex < 0) return;
     const slotWidth = widthScale(90);
     const gap = moderateWidthScale(12);
-    const paddingHorizontal = moderateWidthScale(20);
-    const scrollPosition = startIndex * (slotWidth + gap) + paddingHorizontal;
+    const scrollPosition = startIndex * (slotWidth + gap);
     scrollViewRef.current?.scrollTo({ x: scrollPosition, animated: true });
   };
 
@@ -1833,14 +1891,13 @@ export default function BookingNow() {
     ) {
       return;
     }
-    const allSlots = [...morning, ...evening, ...night];
+    const allSlots = sortedTimeSlots;
     const index = allSlots.indexOf(selectedTimeSlot);
     if (index < 0) return;
     hasScrolledToRescheduleSlot.current = true;
     const slotWidth = widthScale(90);
     const gap = moderateWidthScale(12);
-    const paddingHorizontal = moderateWidthScale(20);
-    const scrollPosition = index * (slotWidth + gap) + paddingHorizontal;
+    const scrollPosition = index * (slotWidth + gap);
     const timer = setTimeout(() => {
       scrollViewRef.current?.scrollTo({
         x: scrollPosition,
@@ -1848,14 +1905,7 @@ export default function BookingNow() {
       });
     }, 300);
     return () => clearTimeout(timer);
-  }, [
-    isReschedule,
-    selectedTimeSlot,
-    apiSlots.length,
-    morning,
-    evening,
-    night,
-  ]);
+  }, [isReschedule, selectedTimeSlot, apiSlots.length, sortedTimeSlots]);
 
   const handleScroll = (event: any) => {
     const scrollX = event.nativeEvent.contentOffset.x;
@@ -1865,7 +1915,7 @@ export default function BookingNow() {
     const visibleIndex = Math.round(
       (scrollX - paddingHorizontal + slotWidth / 2) / (slotWidth + gap),
     );
-    const allSlots = getAllSlots();
+    const allSlots = sortedTimeSlots;
     const clampedIndex = Math.max(
       0,
       Math.min(visibleIndex, allSlots.length - 1),
@@ -2136,76 +2186,82 @@ export default function BookingNow() {
           ]}
         />
 
-        {/* Staff Selection */}
-        <View>
-          <Text style={styles.staffTitle}>Choose staff members</Text>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.staffList}
-          >
-            {staffList.map((staff) => {
-              const isAnyone = staff.id === "anyone";
-              const isActive = staff.active;
+        {/* Staff Selection — hidden for Solo subscription plan */}
+        {!isSoloPlan && (
+          <View>
+            <Text style={styles.staffTitle}>Choose staff members</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.staffList}
+            >
+              {staffList.map((staff) => {
+                const isAnyone = staff.id === "anyone";
+                const isActive = staff.active;
 
-              return (
-                <TouchableOpacity
-                  activeOpacity={0.7}
-                  key={staff.id}
-                  style={[
-                    styles.staffCard,
-                    selectedStaff === staff.id && styles.staffCardSelected,
-                    isAnyone && styles.staffCardAnyone,
-                    !isAnyone && styles.shadow,
-                  ]}
-                  onPress={() => {
-                    dispatch(setSelectedStaff(staff.id));
-                  }}
-                >
-                  <>
-                    {!isAnyone && (
-                      <View style={styles.staffImageWrapper}>
-                        <Image
-                          source={{ uri: staff.image || "" }}
-                          style={styles.staffImage}
-                        />
-                        <View
-                          style={[
-                            styles.staffStatusDot,
-                            isActive
-                              ? styles.staffStatusDotActive
-                              : styles.staffStatusDotInactive,
-                          ]}
-                        />
-                      </View>
-                    )}
-
-                    <View style={styles.staffInfo}>
-                      <Text
-                        style={styles.staffName}
-                        numberOfLines={isAnyone ? 2 : 1}
-                      >
-                        {staff.name}
-                      </Text>
-                      {staff.experience ? (
-                        <Text style={styles.staffExperience} numberOfLines={1}>
-                          {staff.experience}
-                        </Text>
-                      ) : null}
-                    </View>
-                    <View style={[styles.radioButton]}>
-                      {selectedStaff === staff.id && (
-                        <View style={styles.radioButtonInner} />
+                return (
+                  <TouchableOpacity
+                    activeOpacity={0.7}
+                    key={staff.id}
+                    style={[
+                      styles.staffCard,
+                      selectedStaff === staff.id && styles.staffCardSelected,
+                      isAnyone && styles.staffCardAnyone,
+                      !isAnyone && styles.shadow,
+                    ]}
+                    onPress={() => {
+                      dispatch(setSelectedStaff(staff.id));
+                    }}
+                  >
+                    <>
+                      {!isAnyone && (
+                        <View style={styles.staffImageWrapper}>
+                          <Image
+                            source={{ uri: staff.image || "" }}
+                            style={styles.staffImage}
+                          />
+                          <View
+                            style={[
+                              styles.staffStatusDot,
+                              isActive
+                                ? styles.staffStatusDotActive
+                                : styles.staffStatusDotInactive,
+                            ]}
+                          />
+                        </View>
                       )}
-                    </View>
-                  </>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-        </View>
 
-        <View style={[styles.line, { marginTop: moderateHeightScale(20) }]} />
+                      <View style={styles.staffInfo}>
+                        <Text
+                          style={styles.staffName}
+                          numberOfLines={isAnyone ? 2 : 1}
+                        >
+                          {staff.name}
+                        </Text>
+                        {staff.experience ? (
+                          <Text style={styles.staffExperience} numberOfLines={1}>
+                            {staff.experience}
+                          </Text>
+                        ) : null}
+                      </View>
+                      <View style={[styles.radioButton]}>
+                        {selectedStaff === staff.id && (
+                          <View style={styles.radioButtonInner} />
+                        )}
+                      </View>
+                    </>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+        )}
+
+        {!isSoloPlan && (
+          <View
+            style={[styles.line, { marginTop: moderateHeightScale(20) }]}
+          />
+        )}
 
         {/* Availability Section */}
         <View style={styles.section}>
@@ -2285,89 +2341,78 @@ export default function BookingNow() {
 
           <View style={styles.timeSlotSection}>
             <View style={styles.timeSlotCategoryRow}>
-              <TouchableOpacity
-                activeOpacity={0.7}
-                style={styles.timeSlotCategoryButton}
-                onPress={() => {
-                  setSelectedCategory("morning");
-                  scrollToCategory("morning");
-                }}
-              >
-                <View style={styles.timeSlotCategoryIcon}>
-                  <MorningIcon
-                    width={moderateWidthScale(18)}
-                    height={moderateHeightScale(13)}
-                  />
-                </View>
-                <Text
-                  style={[
-                    styles.timeSlotCategoryText,
-                    selectedCategory === "morning" &&
-                      styles.timeSlotCategoryTextSelected,
-                  ]}
-                >
-                  Morning
-                </Text>
-                {selectedCategory === "morning" && (
-                  <View style={styles.timeSlotCategoryUnderline} />
-                )}
-              </TouchableOpacity>
+              {TIME_SLOT_CATEGORIES.map((category) => {
+                const hasSlots = categoryHasSlots(sortedTimeSlots, category);
+                const isSelected = selectedCategory === category;
 
-              <TouchableOpacity
-                activeOpacity={0.7}
-                style={styles.timeSlotCategoryButton}
-                onPress={() => {
-                  setSelectedCategory("evening");
-                  scrollToCategory("evening");
-                }}
-              >
-                <View style={styles.timeSlotCategoryIcon}>
-                  <EveningIcon
-                    width={moderateWidthScale(18)}
-                    height={moderateHeightScale(10)}
-                  />
-                </View>
-                <Text
-                  style={[
-                    styles.timeSlotCategoryText,
-                    selectedCategory === "evening" &&
-                      styles.timeSlotCategoryTextSelected,
-                  ]}
-                >
-                  Evening
-                </Text>
-                {selectedCategory === "evening" && (
-                  <View style={styles.timeSlotCategoryUnderline} />
-                )}
-              </TouchableOpacity>
+                const renderIcon = () => {
+                  switch (category) {
+                    case "morning":
+                      return (
+                        <MorningIcon
+                          width={moderateWidthScale(18)}
+                          height={moderateHeightScale(13)}
+                        />
+                      );
+                    case "afternoon":
+                      return (
+                        <MaterialIcons
+                          name="wb-sunny"
+                          size={moderateWidthScale(16)}
+                          color={colors.darkGreen}
+                        />
+                      );
+                    case "evening":
+                      return (
+                        <EveningIcon
+                          width={moderateWidthScale(18)}
+                          height={moderateHeightScale(10)}
+                        />
+                      );
+                    case "night":
+                      return (
+                        <NightIcon
+                          width={moderateWidthScale(15)}
+                          height={moderateHeightScale(15)}
+                        />
+                      );
+                  }
+                };
 
-              <TouchableOpacity
-                activeOpacity={0.7}
-                style={styles.timeSlotCategoryButton}
-                onPress={() => {
-                  setSelectedCategory("night");
-                  scrollToCategory("night");
-                }}
-              >
-                <View style={styles.timeSlotCategoryIcon}>
-                  <NightIcon
-                    width={moderateWidthScale(15)}
-                    height={moderateHeightScale(15)}
-                  />
-                </View>
-                <Text
-                  style={[
-                    styles.timeSlotCategoryText,
-                    selectedCategory === "night" &&
-                      styles.timeSlotCategoryTextSelected,
-                  ]}
-                >
-                  Night
-                </Text>
-                {selectedCategory === "night" && (
-                  <View style={styles.timeSlotCategoryUnderline} />
-                )}
-              </TouchableOpacity>
+                const label =
+                  category.charAt(0).toUpperCase() + category.slice(1);
+
+                return (
+                  <TouchableOpacity
+                    key={category}
+                    activeOpacity={hasSlots ? 0.7 : 1}
+                    style={[
+                      styles.timeSlotCategoryButton,
+                      !hasSlots && styles.timeSlotCategoryButtonDisabled,
+                    ]}
+                    disabled={!hasSlots}
+                    onPress={() => {
+                      setSelectedCategory(category);
+                      scrollToCategory(category);
+                    }}
+                  >
+                    <View style={styles.timeSlotCategoryIcon}>
+                      {renderIcon()}
+                    </View>
+                    <Text
+                      style={[
+                        styles.timeSlotCategoryText,
+                        isSelected && styles.timeSlotCategoryTextSelected,
+                      ]}
+                    >
+                      {label}
+                    </Text>
+                    {isSelected && (
+                      <View style={styles.timeSlotCategoryUnderline} />
+                    )}
+                  </TouchableOpacity>
+                );
+              })}
             </View>
 
             <ScrollView
@@ -2404,8 +2449,8 @@ export default function BookingNow() {
                     containerStyle={styles.slotsErrorButton}
                   />
                 </View>
-              ) : availableTimeSlots.length > 0 ? (
-                getAllSlots().map((slot) => {
+              ) : sortedTimeSlots.length > 0 ? (
+                sortedTimeSlots.map((slot) => {
                   const isDisabled = isSlotDisabled(slot);
                   return (
                     <TouchableOpacity
@@ -2730,8 +2775,20 @@ export default function BookingNow() {
             </View>
 
             {/* Subscription Card - below Leave a note when isSubscriptionBooking */}
-            {isSubscriptionBooking && subscriptionData && (
-              <View style={styles.subscriptionCard}>
+              {isSubscriptionBooking && subscriptionData && (
+                <View style={styles.subscriptionCard}>
+                  {(() => {
+                    const pill = getCustomerSubscriptionPill(subscriptionData);
+                    const dateDisplay =
+                      getCustomerSubscriptionDateDisplay(subscriptionData);
+                    const scheduleDate = formatCustomerScheduleDate(
+                      dateDisplay.kind,
+                      dateDisplay.date,
+                    );
+                    const displayPrice =
+                      getCustomerSubscriptionDisplayPrice(subscriptionData);
+                    return (
+                      <>
                 <View style={styles.cardHeader}>
                   <View style={styles.planTitleRow}>
                     <Feather
@@ -2746,7 +2803,7 @@ export default function BookingNow() {
                   </View>
                   <View style={styles.statusBadge}>
                     <Text style={styles.statusText}>
-                      {subscriptionData.status.toUpperCase()}
+                      {pill.label.toUpperCase()}
                     </Text>
                   </View>
                 </View>
@@ -2764,7 +2821,7 @@ export default function BookingNow() {
                   </View>
                   <View style={styles.priceBadge}>
                     <Text style={styles.priceText}>
-                      ${subscriptionData.subscriptionPlanPrice}
+                      ${displayPrice}
                     </Text>
                     <Text style={styles.planPriceLabel}>/month</Text>
                   </View>
@@ -2776,9 +2833,7 @@ export default function BookingNow() {
                     </Text>
                   )}
 
-                  {(subscriptionData.paymentDate ||
-                    subscriptionData.status?.trim()?.toLowerCase() ===
-                      "active") && (
+                  {(subscriptionData.paymentDate || scheduleDate) && (
                     <View style={styles.paymentRenewalRow}>
                       {subscriptionData.paymentDate && (
                         <View style={styles.paymentDateContainer}>
@@ -2795,8 +2850,7 @@ export default function BookingNow() {
                           </View>
                         </View>
                       )}
-                      {subscriptionData.status?.trim()?.toLowerCase() ===
-                        "active" && (
+                      {scheduleDate && (
                         <View
                           style={[
                             styles.renewalContainer,
@@ -2811,10 +2865,10 @@ export default function BookingNow() {
                             color={theme.darkGreen}
                           />
                           <View style={styles.dateInfoContainer}>
-                            <Text style={styles.dateLabel}>Renewal</Text>
-                            <Text style={styles.dateValue}>
-                              {subscriptionData.nextPaymentDate}
+                            <Text style={styles.dateLabel}>
+                              {getCustomerScheduleDateLabel(dateDisplay.kind)}
                             </Text>
+                            <Text style={styles.dateValue}>{scheduleDate}</Text>
                           </View>
                         </View>
                       )}
@@ -2914,6 +2968,9 @@ export default function BookingNow() {
                       </>
                     )}
                 </View>
+                      </>
+                    );
+                  })()}
               </View>
             )}
 
@@ -3121,6 +3178,7 @@ export default function BookingNow() {
                     selected_subscription_service_ids: JSON.stringify(
                       selectedSubscriptionServiceIds,
                     ),
+                    subscription_plan_type: subscriptionPlanType ?? "",
                   },
                 });
                 return;
@@ -3154,6 +3212,7 @@ export default function BookingNow() {
                     tryOnImageUrls.length > 0
                       ? JSON.stringify(tryOnImageUrls)
                       : "",
+                  subscription_plan_type: subscriptionPlanType ?? "",
                 },
               });
             }}
