@@ -45,8 +45,12 @@ export interface BusinessState {
   businessHours: BusinessHours | null;
   selectedDate: string | null; // YYYY-MM-DD
   selectedTimeSlot: string | null; // e.g. "09:00"
+  /** Auto-assigned from available_staff[0] when "Anyone" + slot selected */
+  assignedStaffId: number | null;
   selectedPaymentMethod: "payNow" | "payLater";
   selectedNote: string;
+  /** Tip chosen at booking. null = no tip. */
+  selectedTipAmount: number | null;
   /** From GET /api/business/details — "Solo" | "Business" | null */
   subscriptionPlanType: "Solo" | "Business" | null;
   /** From GET /api/business/details — "active" | "inactive" */
@@ -63,8 +67,10 @@ const initialState: BusinessState = {
   businessHours: null,
   selectedDate: null,
   selectedTimeSlot: null,
+  assignedStaffId: null,
   selectedPaymentMethod: "payNow",
   selectedNote: "",
+  selectedTipAmount: null,
   subscriptionPlanType: null,
   subscriptionStatus: "inactive",
 };
@@ -128,6 +134,9 @@ const bsnsSlice = createSlice({
     setSelectedTimeSlot(state, action: PayloadAction<string | null>) {
       state.selectedTimeSlot = action.payload;
     },
+    setAssignedStaffId(state, action: PayloadAction<number | null>) {
+      state.assignedStaffId = action.payload;
+    },
     setSelectedPaymentMethod(
       state,
       action: PayloadAction<"payNow" | "payLater">,
@@ -136,6 +145,9 @@ const bsnsSlice = createSlice({
     },
     setSelectedNote(state, action: PayloadAction<string>) {
       state.selectedNote = action.payload;
+    },
+    setSelectedTipAmount(state, action: PayloadAction<number | null>) {
+      state.selectedTipAmount = action.payload;
     },
     addService(state, action: PayloadAction<Service>) {
       const service = action.payload;
@@ -157,8 +169,10 @@ export const {
   setSelectedStaff,
   setSelectedDate,
   setSelectedTimeSlot,
+  setAssignedStaffId,
   setSelectedPaymentMethod,
   setSelectedNote,
+  setSelectedTipAmount,
   addService,
   removeService,
   resetBusiness,

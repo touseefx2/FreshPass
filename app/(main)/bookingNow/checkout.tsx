@@ -23,7 +23,7 @@ import {
 import { useNotificationContext } from "@/src/contexts/NotificationContext";
 import ApiService from "@/src/services/api";
 import Logger from "@/src/services/logger";
-import { appointmentsEndpoints } from "@/src/services/endpoints";
+import { appointmentsEndpoints, resolveAppointmentStaffId } from "@/src/services/endpoints";
 import { useStripe } from "@stripe/stripe-react-native";
 import {
   fetchAppointmentPaymentSheetParams,
@@ -39,8 +39,15 @@ import {
 } from "@/src/theme/dimensions";
 import { SvgXml } from "react-native-svg";
 import Button from "@/src/components/button";
+import BookingTipPicker from "@/src/components/bookingTipPicker";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useTranslation } from "react-i18next";
+import {
+  TIP_MIN_AMOUNT,
+  TIP_MAX_AMOUNT,
+  formatTipAmount,
+} from "@/src/services/tipService";
+import { setSelectedTipAmount } from "@/src/state/slices/bsnsSlice";
 import {
   formatCustomerScheduleDate,
   getCustomerScheduleDateLabel,
@@ -1207,8 +1214,10 @@ function CheckoutContent() {
     businessHours,
     selectedDate: reduxSelectedDate,
     selectedTimeSlot: reduxSelectedTimeSlot,
+    assignedStaffId: reduxAssignedStaffId,
     selectedPaymentMethod: reduxPaymentMethod,
     selectedNote: reduxNote,
+    selectedTipAmount: reduxTipAmount,
   } = businessData;
   const bookingTryOnImageUrls = useAppSelector(
     (state) => state.general.bookingTryOnImageUrls,
@@ -1240,6 +1249,7 @@ function CheckoutContent() {
   // Use Redux directly - no local state needed
   const selectedServices = reduxSelectedServices || [];
   const selectedStaffId = reduxSelectedStaff || "anyone";
+  const assignedStaffId = reduxAssignedStaffId ?? null;
   const paymentMethod = reduxPaymentMethod || "payNow";
   const note = reduxNote || "";
   const [selectedStaffMember, setSelectedStaffMember] =
@@ -1280,6 +1290,10 @@ function CheckoutContent() {
     (sum, service) => sum + service.price,
     0,
   );
+  const tipAmount =
+    typeof reduxTipAmount === "number" && reduxTipAmount > 0
+      ? reduxTipAmount
+      : 0;
   const staffImageUri = resolveStaffImageUri(
     selectedStaffId,
     selectedStaffMember,
@@ -1287,12 +1301,17 @@ function CheckoutContent() {
   // Tax rate (5% = 0.1)
   const taxRate = 0.0;
   const tax = totalPrice * taxRate;
-  const estimatedTotal = totalPrice + tax;
+  const estimatedTotal = totalPrice + tax + tipAmount;
 
-  // Update selected staff member when staff ID changes
+  // Update selected staff member when staff ID or auto-assigned staff changes
   useEffect(() => {
     if (selectedStaffId === "anyone") {
-      setSelectedStaffMember(null);
+      if (assignedStaffId != null) {
+        const foundStaff = staffMembers.find((s) => s.id === assignedStaffId);
+        setSelectedStaffMember(foundStaff ?? null);
+      } else {
+        setSelectedStaffMember(null);
+      }
     } else {
       const foundStaff = staffMembers.find(
         (s) => s.id.toString() === selectedStaffId,
@@ -1303,7 +1322,7 @@ function CheckoutContent() {
         setSelectedStaffMember(dummyStaff);
       }
     }
-  }, [selectedStaffId, staffMembers]);
+  }, [selectedStaffId, assignedStaffId, staffMembers]);
 
   const subscriptionId = params.subscription_id
     ? parseInt(params.subscription_id, 10)
@@ -1396,7 +1415,11 @@ function CheckoutContent() {
         dispatch(setGuestModeModalVisible(true));
         return;
       }
-      const isAnyoneSelected = selectedStaffId === "anyone";
+      const resolvedStaffId = resolveAppointmentStaffId({
+        selectedStaff: selectedStaffId,
+        assignedStaffId,
+        selectedTimeSlot: reduxSelectedTimeSlot,
+      });
       const requestBody: {
         business_id: number;
         appointment_type: string;
@@ -1417,8 +1440,8 @@ function CheckoutContent() {
       if (note && note.trim()) {
         requestBody.notes = note.trim();
       }
-      if (!isAnyoneSelected) {
-        requestBody.staff_id = parseInt(selectedStaffId, 10);
+      if (resolvedStaffId != null) {
+        requestBody.staff_id = resolvedStaffId;
       }
       if (subscriptionId != null) {
         requestBody.subscription_id = subscriptionId;
@@ -1525,13 +1548,29 @@ function CheckoutContent() {
       return;
     }
 
+    if (
+      tipAmount > 0 &&
+      (tipAmount < TIP_MIN_AMOUNT || tipAmount > TIP_MAX_AMOUNT)
+    ) {
+      showBanner(
+        "Invalid tip",
+        `Tip must be between ${formatTipAmount(TIP_MIN_AMOUNT)} and ${formatTipAmount(TIP_MAX_AMOUNT)}.`,
+        "warning",
+        4000,
+      );
+      return;
+    }
+
     if (isGuest) {
       dispatch(setGuestModeModalVisible(true));
       return;
     }
 
-    // Prepare request body
-    const isAnyoneSelected = selectedStaffId === "anyone";
+    const resolvedStaffId = resolveAppointmentStaffId({
+      selectedStaff: selectedStaffId,
+      assignedStaffId,
+      selectedTimeSlot: reduxSelectedTimeSlot,
+    });
 
     const requestBody: {
       business_id: number;
@@ -1540,6 +1579,7 @@ function CheckoutContent() {
       service_ids: number[];
       appointment_date: string;
       appointment_time: string;
+      tip_amount?: number | null;
       notes?: string;
       staff_id?: number;
       subscription_id?: number;
@@ -1553,14 +1593,18 @@ function CheckoutContent() {
       appointment_time: reduxSelectedTimeSlot || "",
     };
 
+    // Only for service bookings, and only when the customer chose one.
+    if (!subscriptionId && tipAmount > 0) {
+      requestBody.tip_amount = tipAmount;
+    }
+
     // Add notes only if it exists
     if (note && note.trim()) {
       requestBody.notes = note.trim();
     }
 
-    // Add staff_id only if staff is selected (not "anyone")
-    if (!isAnyoneSelected) {
-      requestBody.staff_id = parseInt(selectedStaffId, 10);
+    if (resolvedStaffId != null) {
+      requestBody.staff_id = resolvedStaffId;
     }
 
     // Add subscription_id only if it exists
@@ -1634,7 +1678,7 @@ function CheckoutContent() {
           }
 
           try {
-            // Step 1: Fetch payment sheet parameters from backend
+            // Omit tip_amount so the tip recorded on booking is kept.
             const {
               paymentIntent,
               setupIntent,
@@ -1642,7 +1686,19 @@ function CheckoutContent() {
               ephemeralKey,
               customer,
               connectedAccountId,
+              serviceAmount,
+              tipAmount: sheetTipAmount,
+              totalAmount,
             } = await fetchAppointmentPaymentSheetParams(appointmentId);
+
+            const chargedService =
+              typeof serviceAmount === "number" ? serviceAmount : totalPrice;
+            const chargedTip =
+              typeof sheetTipAmount === "number" ? sheetTipAmount : tipAmount;
+            const chargedTotal =
+              typeof totalAmount === "number"
+                ? totalAmount
+                : chargedService + chargedTip + tax;
 
             try {
               await useStripeAccount(connectedAccountId);
@@ -1754,9 +1810,10 @@ function CheckoutContent() {
                     selectedDate: reduxSelectedDate || "",
                     selectedTimeSlot: reduxSelectedTimeSlot || "",
                     paymentMethod: paymentMethod,
-                    totalPrice: totalPrice.toFixed(2),
+                    totalPrice: chargedService.toFixed(2),
+                    tipAmount: chargedTip.toFixed(2),
                     tax: tax.toFixed(2),
-                    estimatedTotal: estimatedTotal.toFixed(2),
+                    estimatedTotal: chargedTotal.toFixed(2),
                     businessId: businessId || "",
                     business_id: businessId || "",
                     note: note || "",
@@ -1819,6 +1876,7 @@ function CheckoutContent() {
               selectedTimeSlot: reduxSelectedTimeSlot || "",
               paymentMethod: paymentMethod,
               totalPrice: totalPrice.toFixed(2),
+              tipAmount: tipAmount.toFixed(2),
               tax: tax.toFixed(2),
               estimatedTotal: estimatedTotal.toFixed(2),
               businessId: businessId || "",
@@ -1924,7 +1982,7 @@ function CheckoutContent() {
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.staffName}>
-                    {selectedStaffId === "anyone"
+                    {selectedStaffId === "anyone" && assignedStaffId == null
                       ? "Anyone available"
                       : (selectedStaffMember?.name ?? "—")}
                   </Text>
@@ -1992,6 +2050,26 @@ function CheckoutContent() {
                   </Text>
                 </View>
               ) : null}
+
+              {/* Tip — above payment method display (service bookings only) */}
+              {!isSubscriptionMode && (
+                <>
+                  <Text style={styles.sectionLabel}>Tip</Text>
+                  <BookingTipPicker
+                    serviceTotal={totalPrice}
+                    tipAmount={reduxTipAmount ?? null}
+                    onTipAmountChange={(amount) =>
+                      dispatch(setSelectedTipAmount(amount))
+                    }
+                    recipientName={
+                      selectedStaffId === "anyone" && assignedStaffId == null
+                        ? null
+                        : (selectedStaffMember?.name ?? null)
+                    }
+                    compact
+                  />
+                </>
+              )}
 
               {/* Payment - hide for subscription mode */}
               {!isSubscriptionMode && (
@@ -2167,11 +2245,19 @@ function CheckoutContent() {
               {!isSubscriptionMode && (
                 <>
                   <View style={styles.footerSubRow}>
-                    <Text style={styles.footerSubLabel}>Subtotal:</Text>
+                    <Text style={styles.footerSubLabel}>Service:</Text>
                     <Text style={styles.footerSubValue}>
                       ${totalPrice.toFixed(2)} USD
                     </Text>
                   </View>
+                  {tipAmount > 0 ? (
+                    <View style={styles.footerSubRow}>
+                      <Text style={styles.footerSubLabel}>Tip:</Text>
+                      <Text style={styles.footerSubValue}>
+                        ${tipAmount.toFixed(2)} USD
+                      </Text>
+                    </View>
+                  ) : null}
                   <View style={styles.footerSubRow}>
                     <Text style={styles.footerSubLabel}>Tax:</Text>
                     <Text style={styles.footerSubValue}>

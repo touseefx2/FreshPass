@@ -34,8 +34,10 @@ import {
   setSelectedStaff,
   setSelectedDate,
   setSelectedTimeSlot,
+  setAssignedStaffId,
   setSelectedPaymentMethod,
   setSelectedNote,
+  setSelectedTipAmount,
   resetBusiness,
   setBusinessData as setBusinessDataAction,
   type StaffMember,
@@ -51,6 +53,8 @@ import Logger from "@/src/services/logger";
 import {
   businessEndpoints,
   appointmentsEndpoints,
+  type AvailableSlot,
+  resolveAppointmentStaffId,
 } from "@/src/services/endpoints";
 import { useNotificationContext } from "@/src/contexts/NotificationContext";
 import { Theme } from "@/src/theme/colors";
@@ -64,11 +68,16 @@ import {
 import { SvgXml } from "react-native-svg";
 import { LeafLogo } from "@/assets/icons";
 import Button from "@/src/components/button";
+import BookingTipPicker from "@/src/components/bookingTipPicker";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { MaterialIcons, Octicons } from "@expo/vector-icons";
 import { Feather } from "@expo/vector-icons";
 import { MorningIcon, EveningIcon, NightIcon, CloseIcon } from "@/assets/icons";
 import AddServiceBottomSheet from "@/src/components/AddServiceBottomSheet";
+import {
+  TIP_MIN_AMOUNT,
+  TIP_MAX_AMOUNT,
+} from "@/src/services/tipService";
 import dayjs from "dayjs";
 import weekOfYear from "dayjs/plugin/weekOfYear";
 import isoWeek from "dayjs/plugin/isoWeek";
@@ -480,6 +489,7 @@ const createStyles = (theme: Theme) => {
       fontFamily: fonts.fontMedium,
       color: theme.darkGreen,
       marginBottom: moderateHeightScale(2),
+      textTransform: "capitalize",
     },
     staffExperience: {
       fontSize: fontSize.size11,
@@ -1297,6 +1307,7 @@ export default function BookingNow() {
     businessId: reduxBusinessId,
     businessHours,
     selectedPaymentMethod: reduxPaymentMethod,
+    selectedTipAmount: reduxTipAmount,
     subscriptionPlanType,
   } = businessData || {
     selectedService: null,
@@ -1307,6 +1318,7 @@ export default function BookingNow() {
     businessId: "",
     businessHours: null,
     selectedPaymentMethod: "payNow",
+    selectedTipAmount: null,
     subscriptionPlanType: null,
   };
 
@@ -1338,7 +1350,7 @@ export default function BookingNow() {
     useState<TimeSlotCategory>("morning");
   const scrollViewRef = useRef<ScrollView>(null);
   const [slotsLoading, setSlotsLoading] = useState(false);
-  const [apiSlots, setApiSlots] = useState<string[]>([]);
+  const [apiSlots, setApiSlots] = useState<AvailableSlot[]>([]);
   const [slotsError, setSlotsError] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [tryOnImageUrls, setTryOnImageUrls] = useState<string[]>([]);
@@ -1772,7 +1784,18 @@ export default function BookingNow() {
     }
     setSelectedTimeSlotState(null);
     dispatch(setSelectedTimeSlot(null));
+    dispatch(setAssignedStaffId(null));
   }, [selectedStaff, staffMembers, dispatch]);
+
+  // Auto-assign first available staff when "Anyone" + slot already selected (e.g. reschedule preset)
+  useEffect(() => {
+    if (selectedStaff !== "anyone" || !selectedTimeSlot || apiSlots.length === 0) {
+      return;
+    }
+    const slotData = apiSlots.find((s) => s.start === selectedTimeSlot);
+    const firstStaff = slotData?.available_staff?.[0];
+    dispatch(setAssignedStaffId(firstStaff?.id ?? null));
+  }, [selectedStaff, selectedTimeSlot, apiSlots, dispatch]);
 
   const getDayNameFromDate = (date: dayjs.Dayjs): string => {
     const dayNamesFull = [
@@ -1791,6 +1814,7 @@ export default function BookingNow() {
   useEffect(() => {
     setSelectedTimeSlotState(null);
     dispatch(setSelectedTimeSlot(null));
+    dispatch(setAssignedStaffId(null));
   }, [selectedDate, dispatch]);
 
   const fetchAvailableSlots = useCallback(() => {
@@ -1817,7 +1841,7 @@ export default function BookingNow() {
     ApiService.get<{
       success?: boolean;
       message?: string;
-      data?: Array<{ start: string; end: string }>;
+      data?: AvailableSlot[];
     }>(
       appointmentsEndpoints.availableSlots({
         business_id: parseInt(String(businessId), 10),
@@ -1838,7 +1862,7 @@ export default function BookingNow() {
           return;
         }
         const list = res?.data && Array.isArray(res.data) ? res.data : [];
-        setApiSlots(list.map((s) => s.start));
+        setApiSlots(list);
       })
       .catch((err: any) => {
         setApiSlots([]);
@@ -1865,7 +1889,10 @@ export default function BookingNow() {
     fetchAvailableSlots();
   }, [fetchAvailableSlots]);
 
-  const availableTimeSlots = apiSlots;
+  const availableTimeSlots = useMemo(
+    () => apiSlots.map((s) => s.start),
+    [apiSlots],
+  );
 
   const sortedTimeSlots = useMemo(
     () => sortTimeSlots(availableTimeSlots),
@@ -1944,6 +1971,14 @@ export default function BookingNow() {
     setSelectedTimeSlotState(slot);
     dispatch(setSelectedTimeSlot(slot));
     setSelectedCategory(getSlotCategory(slot));
+
+    if (selectedStaff === "anyone") {
+      const slotData = apiSlots.find((s) => s.start === slot);
+      const firstStaff = slotData?.available_staff?.[0];
+      dispatch(setAssignedStaffId(firstStaff?.id ?? null));
+    } else {
+      dispatch(setAssignedStaffId(null));
+    }
   };
 
   const prevWeek = () => {
@@ -2046,9 +2081,18 @@ export default function BookingNow() {
     (sum, service) => sum + service.price,
     0,
   );
+  const tipAmount =
+    typeof reduxTipAmount === "number" && reduxTipAmount > 0
+      ? reduxTipAmount
+      : 0;
   const taxRate = 0.0;
   const tax = totalPrice * taxRate;
-  const estimatedTotal = totalPrice + tax;
+  const estimatedTotal = totalPrice + tax + tipAmount;
+
+  const tipRecipientName =
+    selectedStaff === "anyone"
+      ? null
+      : (selectedStaffMember?.name ?? null);
 
   const handleDeleteService = (serviceId: number) => {
     const updatedServices = selectedServices.filter(
@@ -2595,12 +2639,24 @@ export default function BookingNow() {
               </TouchableOpacity>
             )}
 
-            {/* Payment Method Section - hide for subscription booking */}
+            {/* Tip + Payment Method Section - hide for subscription booking */}
             {!isSubscriptionBooking && (
               <>
                 <View
                   style={[styles.line, { marginTop: moderateHeightScale(20) }]}
                 />
+
+                <View style={styles.section}>
+                  <Text style={styles.sectionTitle}>Add a tip (optional)</Text>
+                  <BookingTipPicker
+                    serviceTotal={totalPrice}
+                    tipAmount={reduxTipAmount ?? null}
+                    onTipAmountChange={(amount) =>
+                      dispatch(setSelectedTipAmount(amount))
+                    }
+                    recipientName={tipRecipientName}
+                  />
+                </View>
 
                 <View style={styles.section}>
                   <Text style={styles.sectionTitle}>Choose payment method</Text>
@@ -2986,27 +3042,18 @@ export default function BookingNow() {
                     ${totalPrice.toFixed(2)} USD
                   </Text>
                 </View>
+                {tipAmount > 0 ? (
+                  <View style={styles.priceRow}>
+                    <Text style={styles.priceLabel}>Tip:</Text>
+                    <Text style={styles.priceValue}>
+                      ${tipAmount.toFixed(2)} USD
+                    </Text>
+                  </View>
+                ) : null}
                 <View style={styles.priceRow}>
                   <Text style={styles.priceLabel}>Tax:</Text>
                   <Text style={styles.priceValue}>${tax.toFixed(2)} USD</Text>
                 </View>
-                {/* <View
-            style={[
-              styles.line,
-              {
-                backgroundColor: theme.lightGreen2,
-                marginBottom: moderateHeightScale(12),
-              },
-            ]}
-          />
-          <View style={styles.priceRow}>
-            <Text style={[styles.priceLabel, { fontFamily: fonts.fontBold }]}>
-              Estimated Total:
-            </Text>
-            <Text style={[styles.priceValue, { fontFamily: fonts.fontBold }]}>
-              ${estimatedTotal.toFixed(2)} USD
-            </Text>
-          </View> */}
               </View>
             )}
           </>
@@ -3049,8 +3096,12 @@ export default function BookingNow() {
                 );
                 return;
               }
-              const staffId =
-                selectedStaff === "anyone" ? null : parseInt(selectedStaff, 10);
+              const resolvedStaffId = resolveAppointmentStaffId({
+                selectedStaff,
+                assignedStaffId: businessData?.assignedStaffId ?? null,
+                selectedTimeSlot,
+                slots: apiSlots,
+              });
               const appointmentDate = selectedDate.format("YYYY-MM-DD");
               const appointmentTime = selectedTimeSlot;
               const appointmentType =
@@ -3073,8 +3124,8 @@ export default function BookingNow() {
                 appointment_time: appointmentTime,
                 notes: note.trim() || undefined,
               };
-              if (staffId != null && !Number.isNaN(staffId)) {
-                body.staff_id = staffId;
+              if (resolvedStaffId != null) {
+                body.staff_id = resolvedStaffId;
               }
               if (appointmentType === "service" && params.service_ids) {
                 try {
@@ -3196,6 +3247,18 @@ export default function BookingNow() {
                 showBanner(
                   "Select time",
                   "Please select a date and time slot before checkout.",
+                  "warning",
+                  4000,
+                );
+                return;
+              }
+              if (
+                tipAmount > 0 &&
+                (tipAmount < TIP_MIN_AMOUNT || tipAmount > TIP_MAX_AMOUNT)
+              ) {
+                showBanner(
+                  "Invalid tip",
+                  `Tip must be between $${TIP_MIN_AMOUNT.toFixed(2)} and $${TIP_MAX_AMOUNT.toFixed(2)}.`,
                   "warning",
                   4000,
                 );

@@ -144,6 +144,93 @@ export const dashboardEndpoints = {
   },
 };
 
+/**
+ * Business earnings endpoints
+ */
+export const businessEarningsEndpoints = {
+  report: (params?: {
+    month?: string;
+    revenue_source?: string;
+    payment_status?: string;
+    transaction_type?: string;
+  }) => {
+    const queryParams = new URLSearchParams();
+    if (params?.month) queryParams.append("month", params.month);
+    if (params?.revenue_source && params.revenue_source !== "all") {
+      queryParams.append("revenue_source", params.revenue_source);
+    }
+    if (params?.payment_status && params.payment_status !== "all") {
+      queryParams.append("payment_status", params.payment_status);
+    }
+    if (params?.transaction_type && params.transaction_type !== "all") {
+      queryParams.append("transaction_type", params.transaction_type);
+    }
+    const query = queryParams.toString();
+    return `/api/business/earnings${query ? `?${query}` : ""}`;
+  },
+  months: (months: number = 12) =>
+    `/api/business/earnings/months?months=${months}`,
+  transactions: (params?: {
+    month?: string;
+    revenue_source?: string;
+    payment_status?: string;
+    transaction_type?: string;
+    page?: number;
+    per_page?: number;
+  }) => {
+    const queryParams = new URLSearchParams();
+    if (params?.month) queryParams.append("month", params.month);
+    if (params?.revenue_source && params.revenue_source !== "all") {
+      queryParams.append("revenue_source", params.revenue_source);
+    }
+    if (params?.payment_status && params.payment_status !== "all") {
+      queryParams.append("payment_status", params.payment_status);
+    }
+    if (params?.transaction_type && params.transaction_type !== "all") {
+      queryParams.append("transaction_type", params.transaction_type);
+    }
+    if (params?.page != null) queryParams.append("page", params.page.toString());
+    if (params?.per_page != null) {
+      queryParams.append("per_page", params.per_page.toString());
+    }
+    const query = queryParams.toString();
+    return `/api/business/earnings/transactions${query ? `?${query}` : ""}`;
+  },
+};
+
+export interface AvailableSlotStaff {
+  id: number;
+  name: string | null;
+}
+
+export interface AvailableSlot {
+  start: string;
+  end: string;
+  available_staff?: AvailableSlotStaff[];
+}
+
+/** Resolve staff_id for POST/PUT appointment when "Anyone" auto-assigns first available staff. */
+export function resolveAppointmentStaffId(params: {
+  selectedStaff: string;
+  assignedStaffId: number | null;
+  selectedTimeSlot?: string | null;
+  slots?: AvailableSlot[];
+}): number | undefined {
+  if (params.selectedStaff !== "anyone") {
+    const id = parseInt(params.selectedStaff, 10);
+    return Number.isNaN(id) ? undefined : id;
+  }
+  if (params.assignedStaffId != null) {
+    return params.assignedStaffId;
+  }
+  if (params.selectedTimeSlot && params.slots?.length) {
+    const slot = params.slots.find((s) => s.start === params.selectedTimeSlot);
+    const firstStaff = slot?.available_staff?.[0];
+    if (firstStaff) return firstStaff.id;
+  }
+  return undefined;
+}
+
 export const appointmentsEndpoints = {
   list: (params?: {
     status?: string;
@@ -188,6 +275,10 @@ export const appointmentsEndpoints = {
     `/api/appointments/${bookingId}/cancel`,
   reschedule: (appointmentId: string | number) =>
     `/api/appointments/${appointmentId}/reschedule`,
+  tipDetails: (appointmentId: string | number) =>
+    `/api/appointments/${appointmentId}/tip`,
+  tipPaymentSheet: (appointmentId: string | number) =>
+    `/api/appointments/${appointmentId}/tip/payment-sheet`,
   availableSlots: (params: {
     business_id: number;
     date: string;
