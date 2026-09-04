@@ -21,10 +21,7 @@ import {
   heightScale,
 } from "@/src/theme/dimensions";
 import DashboardHeader from "@/src/components/DashboardHeader";
-import Button from "@/src/components/button";
-import { Feather } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import { MAIN_ROUTES } from "@/src/constant/routes";
 import {
   NotificationBellOutlineIcon,
   ProposalDocumentIcon,
@@ -46,6 +43,7 @@ import { navigateFromNotificationData } from "@/src/services/notificationNavigat
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 import StackHeader from "@/src/components/StackHeader";
+import EmptyState from "@/src/components/emptyState";
 
 dayjs.extend(relativeTime);
 
@@ -197,16 +195,8 @@ const createStyles = (theme: Theme) =>
       justifyContent: "center",
     },
     emptyStateContainer: {
-      flex: 1,
-      alignItems: "center",
+      flexGrow: 1,
       justifyContent: "center",
-      paddingHorizontal: moderateWidthScale(20),
-    },
-    emptyStateText: {
-      fontSize: fontSize.size16,
-      fontFamily: fonts.fontRegular,
-      color: theme.lightGreen5,
-      textAlign: "center",
     },
     screenTitle: {
       fontSize: fontSize.size22,
@@ -288,6 +278,10 @@ export default function NotificationsScreen() {
   const user = useAppSelector((state) => state.user);
   const userRole = user.userRole;
   const isGuest = user.isGuest;
+  const accessToken = user.accessToken;
+  // Same race as chat: after guest Sign In, logout clears isGuest before
+  // navigation finishes — calling with only the env guest token 401s.
+  const canFetchNotifications = !isGuest && Boolean(accessToken);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -391,7 +385,7 @@ export default function NotificationsScreen() {
     page: number = 1,
     append: boolean = false,
   ) => {
-    if (isGuest) {
+    if (!canFetchNotifications) {
       setLoading(false);
       setLoadingMore(false);
       return;
@@ -439,11 +433,9 @@ export default function NotificationsScreen() {
     }
   };
 
-  // Fetch unread count uses shared thunk (isGuest checked at call sites).
-
   // Mark notification as read
   const handleMarkAsRead = async (notificationId: number, itemId: string) => {
-    if (isGuest) {
+    if (!canFetchNotifications) {
       return;
     }
     try {
@@ -474,7 +466,7 @@ export default function NotificationsScreen() {
 
   // Mark all notifications as read
   const handleMarkAllAsRead = async () => {
-    if (isGuest) {
+    if (!canFetchNotifications) {
       return;
     }
     setMarkAllAsReadLoading(true);
@@ -502,17 +494,17 @@ export default function NotificationsScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      if (!isGuest) {
+      if (canFetchNotifications) {
         fetchNotifications(1, false);
         dispatch(fetchNotificationUnreadCount());
       } else {
         setLoading(false);
       }
-    }, [isGuest]),
+    }, [canFetchNotifications]),
   );
 
   const handleRefresh = async () => {
-    if (isGuest) {
+    if (!canFetchNotifications) {
       setRefreshing(false);
       return;
     }
@@ -547,7 +539,7 @@ export default function NotificationsScreen() {
   };
 
   const loadMore = () => {
-    if (isGuest) {
+    if (!canFetchNotifications) {
       return;
     }
     if (!loadingMore && currentPage < totalPages) {
@@ -729,7 +721,7 @@ export default function NotificationsScreen() {
         </View>
       ) : notifications.length === 0 ? (
         <ScrollView
-          style={styles.content}
+          style={{ flex: 1 }}
           contentContainerStyle={styles.emptyStateContainer}
           refreshControl={
             <RefreshControl
@@ -740,7 +732,11 @@ export default function NotificationsScreen() {
             />
           }
         >
-          <Text style={styles.emptyStateText}>{t("noNotificationsYet")}</Text>
+          <EmptyState
+            icon="notifications-none"
+            title={t("noNotificationsYet")}
+            subtitle={t("notificationsEmptySubtitle")}
+          />
         </ScrollView>
       ) : (
         <SectionList
