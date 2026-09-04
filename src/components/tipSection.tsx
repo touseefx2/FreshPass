@@ -5,7 +5,6 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  TouchableOpacity,
   View,
 } from "react-native";
 import { useStripe } from "@stripe/stripe-react-native";
@@ -161,102 +160,151 @@ const createStyles = (theme: Theme) =>
       color: theme.lightGreen,
       lineHeight: fontSize.size18,
     },
-    divider: {
-      height: 1,
-      backgroundColor: theme.borderLight,
-      marginVertical: moderateHeightScale(16),
+    tipFormPanel: {
+      marginTop: moderateHeightScale(16),
+      borderRadius: moderateWidthScale(16),
+      backgroundColor: theme.lightGreen05,
+      borderWidth: 1,
+      borderColor: theme.lightGreen1,
+      padding: moderateWidthScale(14),
     },
     amountSectionTitle: {
-      fontSize: fontSize.size13,
-      fontFamily: fonts.fontMedium,
-      color: theme.darkGreen,
-      marginBottom: moderateHeightScale(12),
-    },
-    chipsRow: {
-      flexDirection: "row",
-      gap: moderateWidthScale(10),
-      marginBottom: moderateHeightScale(14),
-    },
-    chip: {
-      flex: 1,
-      paddingVertical: moderateHeightScale(14),
-      borderRadius: moderateWidthScale(12),
-      borderWidth: 1.5,
-      borderColor: theme.borderLight,
-      backgroundColor: theme.background,
-      alignItems: "center",
-      justifyContent: "center",
-    },
-    chipSelected: {
-      borderColor: theme.buttonBack,
-      backgroundColor: theme.buttonBack,
-    },
-    chipText: {
-      fontSize: fontSize.size16,
-      fontFamily: fonts.fontBold,
-      color: theme.darkGreen,
-    },
-    chipTextSelected: {
-      color: theme.buttonText,
-    },
-    customAmountContainer: {
-      flexDirection: "row",
-      alignItems: "center",
-      borderRadius: moderateWidthScale(12),
-      borderWidth: 1,
-      borderColor: theme.lightGreen2,
-      backgroundColor: theme.background,
-      paddingHorizontal: moderateWidthScale(14),
-      paddingVertical: moderateHeightScale(12),
-      marginBottom: moderateHeightScale(6),
-    },
-    customAmountLabelWrap: {
-      marginRight: moderateWidthScale(12),
-      paddingRight: moderateWidthScale(12),
-      borderRightWidth: 1,
-      borderRightColor: theme.borderLight,
-    },
-    customAmountLabel: {
       fontSize: fontSize.size12,
       fontFamily: fonts.fontMedium,
       color: theme.lightGreen,
+      textTransform: "uppercase",
+      letterSpacing: 0.8,
+      marginBottom: moderateHeightScale(12),
     },
-    customAmountInputRow: {
-      flex: 1,
+    amountDisplay: {
+      alignItems: "center",
+      justifyContent: "center",
+      paddingVertical: moderateHeightScale(18),
+      paddingHorizontal: moderateWidthScale(12),
+      borderRadius: moderateWidthScale(14),
+      backgroundColor: theme.white,
+      borderWidth: 1,
+      borderColor: theme.borderLight,
+      marginBottom: moderateHeightScale(14),
+    },
+    amountDisplayActive: {
+      borderColor: theme.orangeBrown,
+      backgroundColor: theme.background,
+    },
+    amountInputRow: {
       flexDirection: "row",
       alignItems: "center",
+      justifyContent: "center",
     },
     currencyPrefix: {
-      fontSize: fontSize.size18,
+      fontSize: fontSize.size32,
       fontFamily: fonts.fontBold,
       color: theme.darkGreen,
-      marginRight: moderateWidthScale(4),
+      marginRight: moderateWidthScale(2),
     },
     customAmountInput: {
-      flex: 1,
-      fontSize: fontSize.size18,
-      fontFamily: fonts.fontMedium,
+      minWidth: widthScale(80),
+      maxWidth: widthScale(160),
+      fontSize: fontSize.size32,
+      fontFamily: fonts.fontBold,
       color: theme.darkGreen,
       padding: 0,
+      textAlign: "center",
     },
-    amountHint: {
-      marginBottom: moderateHeightScale(16),
-      fontSize: fontSize.size11,
-      fontFamily: fonts.fontRegular,
+    amountPlaceholderLabel: {
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontMedium,
       color: theme.lightGreen5,
-      textAlign: "right",
+      marginBottom: moderateHeightScale(4),
+      letterSpacing: 0.3,
+    },
+    sendButtonWrap: {
+      marginTop: moderateHeightScale(2),
     },
     receiptCard: {
-      alignItems: "center",
-      paddingVertical: moderateHeightScale(20),
+      paddingVertical: moderateHeightScale(18),
       paddingHorizontal: moderateWidthScale(16),
-      borderRadius: moderateWidthScale(12),
+      borderRadius: moderateWidthScale(16),
       backgroundColor: theme.lightGreen07,
       borderWidth: 1,
       borderColor: theme.lightGreen1,
     },
+    receiptTopRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(12),
+    },
     receiptAvatarWrap: {
-      marginBottom: moderateHeightScale(12),
+      position: "relative",
+    },
+    receiptBadge: {
+      position: "absolute",
+      right: -moderateWidthScale(2),
+      bottom: -moderateHeightScale(2),
+      width: widthScale(20),
+      height: widthScale(20),
+      borderRadius: widthScale(10),
+      backgroundColor: theme.buttonBack,
+      alignItems: "center",
+      justifyContent: "center",
+      borderWidth: 2,
+      borderColor: theme.white,
+      zIndex: 1,
+    },
+    receiptInfo: {
+      flex: 1,
+    },
+    receiptEyebrow: {
+      fontSize: fontSize.size11,
+      fontFamily: fonts.fontMedium,
+      color: theme.orangeBrown,
+      letterSpacing: 0.4,
+      marginBottom: moderateHeightScale(4),
+    },
+    receiptName: {
+      fontSize: fontSize.size16,
+      fontFamily: fonts.fontBold,
+      color: theme.darkGreen,
+      textTransform: "capitalize",
+      marginBottom: moderateHeightScale(2),
+    },
+    receiptSubtitle: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontRegular,
+      color: theme.lightGreen,
+      lineHeight: fontSize.size18,
+    },
+    receiptAmountPill: {
+      backgroundColor: theme.white,
+      borderRadius: moderateWidthScale(20),
+      paddingHorizontal: moderateWidthScale(12),
+      paddingVertical: moderateHeightScale(8),
+      borderWidth: 1,
+      borderColor: theme.lightGreen1,
+      alignItems: "center",
+      justifyContent: "center",
+      minWidth: widthScale(64),
+    },
+    receiptAmount: {
+      fontSize: fontSize.size16,
+      fontFamily: fonts.fontBold,
+      color: theme.buttonBack,
+    },
+    receiptFooter: {
+      marginTop: moderateHeightScale(12),
+      paddingTop: moderateHeightScale(12),
+      borderTopWidth: 1,
+      borderTopColor: theme.lightGreen1,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(8),
+    },
+    receiptFooterText: {
+      flex: 1,
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontRegular,
+      color: theme.lightGreen,
+      lineHeight: fontSize.size16,
     },
     receiptIconWrap: {
       width: widthScale(52),
@@ -266,12 +314,6 @@ const createStyles = (theme: Theme) =>
       alignItems: "center",
       justifyContent: "center",
       marginBottom: moderateHeightScale(12),
-    },
-    receiptAmount: {
-      fontSize: fontSize.size28,
-      fontFamily: fonts.fontBold,
-      color: theme.darkGreen,
-      marginBottom: moderateHeightScale(6),
     },
     receiptText: {
       fontSize: fontSize.size14,
@@ -382,7 +424,6 @@ export default function TipSection({
 
   const [loading, setLoading] = useState(initialCanTip && !initialTip);
   const [tipDetails, setTipDetails] = useState<TipDetails | null>(null);
-  const [selectedAmount, setSelectedAmount] = useState<number | null>(null);
   const [customAmount, setCustomAmount] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -403,10 +444,6 @@ export default function TipSection({
       setLoading(true);
       const details = await fetchTipDetails(appointmentId);
       setTipDetails(details);
-      if (details.suggestedAmounts.length > 0) {
-        setSelectedAmount(details.suggestedAmounts[0]);
-        setCustomAmount("");
-      }
     } catch {
       if (!paidTip) {
         setTipDetails(null);
@@ -452,28 +489,20 @@ export default function TipSection({
   ]);
 
   const activeAmount = useMemo(() => {
-    if (customAmount.trim()) {
-      const parsed = Number.parseFloat(customAmount);
-      return Number.isFinite(parsed) ? parsed : null;
-    }
-    return selectedAmount;
-  }, [customAmount, selectedAmount]);
-
-  const handleSelectSuggested = (amount: number) => {
-    setSelectedAmount(amount);
-    setCustomAmount("");
-  };
+    if (!customAmount.trim()) return null;
+    const parsed = Number.parseFloat(customAmount);
+    return Number.isFinite(parsed) ? parsed : null;
+  }, [customAmount]);
 
   const handleCustomAmountChange = (value: string) => {
     const sanitized = value.replace(/[^0-9.]/g, "");
     setCustomAmount(sanitized);
-    setSelectedAmount(null);
   };
 
   const validateAmount = (): string | null => {
     if (!tipDetails) return "Tip details are unavailable.";
     if (activeAmount == null || Number.isNaN(activeAmount)) {
-      return "Please choose or enter a tip amount.";
+      return "Please enter a tip amount.";
     }
     if (activeAmount < tipDetails.minAmount) {
       return `Minimum tip is ${formatTipAmount(tipDetails.minAmount, tipDetails.currency)}.`;
@@ -596,19 +625,48 @@ export default function TipSection({
 
     return (
       <View style={styles.receiptCard}>
-        <View style={styles.receiptAvatarWrap}>
-          <RecipientAvatar
-            name={recipient.name}
-            image={recipient.image}
-            styles={styles}
-          />
+        <View style={styles.receiptTopRow}>
+          <View style={styles.receiptAvatarWrap}>
+            <RecipientAvatar
+              name={recipient.name}
+              image={recipient.image}
+              styles={styles}
+            />
+            <View style={styles.receiptBadge}>
+              <Ionicons
+                name="heart"
+                size={moderateWidthScale(10)}
+                color={theme.buttonText}
+              />
+            </View>
+          </View>
+
+          <View style={styles.receiptInfo}>
+            <Text style={styles.receiptEyebrow}>Thank you</Text>
+            <Text style={styles.receiptName}>{recipient.name}</Text>
+            <Text style={styles.receiptSubtitle}>
+              Received your appreciation
+            </Text>
+          </View>
+
+          <View style={styles.receiptAmountPill}>
+            <Text style={styles.receiptAmount}>
+              {formatTipAmount(paidTip.amount, paidTip.currency)}
+            </Text>
+          </View>
         </View>
-        <Text style={styles.receiptAmount}>
-          {formatTipAmount(paidTip.amount, paidTip.currency)}
-        </Text>
-        <Text style={styles.receiptText}>
-          Thank you for tipping {paidTip.recipientName}
-        </Text>
+
+        <View style={styles.receiptFooter}>
+          <Ionicons
+            name="checkmark-circle"
+            size={moderateWidthScale(16)}
+            color={theme.buttonBack}
+          />
+          <Text style={styles.receiptFooterText}>
+            Your tip of {formatTipAmount(paidTip.amount, paidTip.currency)} was
+            shared successfully
+          </Text>
+        </View>
       </View>
     );
   };
@@ -616,58 +674,41 @@ export default function TipSection({
   const renderTipForm = () => {
     if (!canTip || !tipDetails) return null;
 
-    return (
-      <>
-        <View style={styles.divider} />
-        <Text style={styles.amountSectionTitle}>Select tip amount</Text>
-        <View style={styles.chipsRow}>
-          {tipDetails.suggestedAmounts.map((amount) => {
-            const isSelected =
-              selectedAmount === amount && customAmount.trim() === "";
-            return (
-              <TouchableOpacity
-                key={amount}
-                style={[styles.chip, isSelected && styles.chipSelected]}
-                onPress={() => handleSelectSuggested(amount)}
-                activeOpacity={0.8}
-              >
-                <Text
-                  style={[styles.chipText, isSelected && styles.chipTextSelected]}
-                >
-                  {formatTipAmount(amount, tipDetails.currency)}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
+    const hasAmount = customAmount.trim().length > 0;
 
-        <View style={styles.customAmountContainer}>
-          <View style={styles.customAmountLabelWrap}>
-            <Text style={styles.customAmountLabel}>Other</Text>
-          </View>
-          <View style={styles.customAmountInputRow}>
+    return (
+      <View style={styles.tipFormPanel}>
+        <Text style={styles.amountSectionTitle}>Amount</Text>
+
+        <View
+          style={[
+            styles.amountDisplay,
+            hasAmount && styles.amountDisplayActive,
+          ]}
+        >
+          <Text style={styles.amountPlaceholderLabel}>Your tip</Text>
+          <View style={styles.amountInputRow}>
             <Text style={styles.currencyPrefix}>$</Text>
             <TextInput
               style={styles.customAmountInput}
               value={customAmount}
               onChangeText={handleCustomAmountChange}
               keyboardType="decimal-pad"
-              placeholder="0.00"
+              placeholder="0"
               placeholderTextColor={theme.lightGreen5}
+              selectionColor={theme.orangeBrown}
             />
           </View>
         </View>
-        <Text style={styles.amountHint}>
-          Min {formatTipAmount(tipDetails.minAmount, tipDetails.currency)} · Max{" "}
-          {formatTipAmount(tipDetails.maxAmount, tipDetails.currency)}
-        </Text>
 
-        <Button
-          title="Send tip"
-          onPress={handleConfirmTip}
-          disabled={submitting || activeAmount == null}
-        />
-      </>
+        <View style={styles.sendButtonWrap}>
+          <Button
+            title="Send tip"
+            onPress={handleConfirmTip}
+            disabled={submitting || activeAmount == null}
+          />
+        </View>
+      </View>
     );
   };
 

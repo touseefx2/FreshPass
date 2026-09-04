@@ -14,10 +14,12 @@ import {
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { MaterialIcons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
 import { useTheme } from "@/src/hooks/hooks";
 import { Theme } from "@/src/theme/colors";
 import { fontSize, fonts } from "@/src/theme/fonts";
 import {
+  heightScale,
   moderateHeightScale,
   moderateWidthScale,
   widthScale,
@@ -30,15 +32,21 @@ import type {
   BusinessCustomer,
   BusinessCustomerPurchase,
   BusinessCustomerSubscription,
+  BusinessCustomerSubscriptionAppointment,
+  BusinessCustomerSubscriptionService,
 } from "@/src/types/customers";
 import {
+  formatAppointmentDateTime,
   formatBusinessCustomerDate,
   formatBusinessCustomerPrice,
-  formatBusinessCustomerTime,
   formatPaymentMethodLabel,
   formatPurchaseServicesLabel,
+  formatStatusLabel,
   getBusinessCustomerListStatus,
+  getServiceUsageProgress,
+  getStaffDisplayName,
   getStatusPillColors,
+  getSubscriptionServiceTotals,
   getSubscriptionStartDate,
   resolveBusinessCustomerAvatarUrl,
 } from "@/src/utils/businessCustomerDisplay";
@@ -70,21 +78,21 @@ const createStyles = (theme: Theme) =>
     },
     scrollContent: {
       paddingBottom: moderateHeightScale(40),
-      paddingTop: moderateHeightScale(8),
+      paddingTop: moderateHeightScale(12),
     },
     heroCard: {
       marginHorizontal: moderateWidthScale(20),
-      marginBottom: moderateHeightScale(16),
+      marginBottom: moderateHeightScale(20),
       backgroundColor: theme.white,
-      borderRadius: moderateWidthScale(16),
-      paddingHorizontal: moderateWidthScale(16),
-      paddingVertical: moderateHeightScale(18),
+      borderRadius: moderateWidthScale(18),
+      paddingHorizontal: moderateWidthScale(18),
+      paddingVertical: moderateHeightScale(20),
       ...Platform.select({
         ios: {
           shadowColor: theme.shadow,
-          shadowOffset: { width: 0, height: 3 },
-          shadowOpacity: 0.1,
-          shadowRadius: moderateWidthScale(8),
+          shadowOffset: { width: 0, height: 4 },
+          shadowOpacity: 0.08,
+          shadowRadius: moderateWidthScale(12),
         },
         android: {
           elevation: 3,
@@ -99,7 +107,7 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     profileName: {
-      fontSize: fontSize.size18,
+      fontSize: fontSize.size20,
       fontFamily: fonts.fontBold,
       color: theme.darkGreen,
       textTransform: "capitalize",
@@ -109,22 +117,22 @@ const createStyles = (theme: Theme) =>
       fontSize: fontSize.size12,
       fontFamily: fonts.fontRegular,
       color: theme.lightGreen,
-      marginBottom: moderateHeightScale(8),
+      marginBottom: moderateHeightScale(10),
     },
     overallStatusPill: {
       alignSelf: "flex-start",
       flexShrink: 0,
       paddingHorizontal: moderateWidthScale(10),
-      paddingVertical: moderateHeightScale(4),
+      paddingVertical: moderateHeightScale(5),
       borderRadius: moderateWidthScale(999),
     },
     overallStatusText: {
-      fontSize: fontSize.size10,
+      fontSize: fontSize.size11,
       fontFamily: fonts.fontMedium,
     },
     actionRow: {
       flexDirection: "row",
-      marginTop: moderateHeightScale(16),
+      marginTop: moderateHeightScale(18),
       gap: moderateWidthScale(10),
     },
     actionChip: {
@@ -134,9 +142,11 @@ const createStyles = (theme: Theme) =>
       justifyContent: "center",
       gap: moderateWidthScale(6),
       backgroundColor: theme.lightGreen1,
-      borderRadius: moderateWidthScale(10),
-      paddingVertical: moderateHeightScale(10),
+      borderRadius: moderateWidthScale(12),
+      paddingVertical: moderateHeightScale(12),
       paddingHorizontal: moderateWidthScale(8),
+      borderWidth: 1,
+      borderColor: theme.borderLight,
     },
     actionChipText: {
       fontSize: fontSize.size12,
@@ -145,34 +155,45 @@ const createStyles = (theme: Theme) =>
     },
     sectionContainer: {
       paddingHorizontal: moderateWidthScale(20),
-      marginBottom: moderateHeightScale(18),
+      marginBottom: moderateHeightScale(22),
     },
     sectionHeaderRow: {
       flexDirection: "row",
       alignItems: "center",
       justifyContent: "space-between",
-      marginBottom: moderateHeightScale(10),
+      marginBottom: moderateHeightScale(12),
     },
     sectionTitle: {
-      fontSize: fontSize.size15,
+      fontSize: fontSize.size17,
       fontFamily: fonts.fontBold,
       color: theme.darkGreen,
     },
     sectionCount: {
-      fontSize: fontSize.size12,
-      fontFamily: fonts.fontRegular,
-      color: theme.lightGreen,
+      minWidth: moderateWidthScale(26),
+      height: moderateWidthScale(26),
+      borderRadius: moderateWidthScale(13),
+      backgroundColor: theme.darkGreen,
+      alignItems: "center",
+      justifyContent: "center",
+      paddingHorizontal: moderateWidthScale(8),
+    },
+    sectionCountText: {
+      fontSize: fontSize.size11,
+      fontFamily: fonts.fontBold,
+      color: theme.white,
     },
     contactCard: {
-      backgroundColor: theme.lightGreen1,
-      borderRadius: moderateWidthScale(12),
+      backgroundColor: theme.white,
+      borderRadius: moderateWidthScale(14),
       paddingHorizontal: moderateWidthScale(14),
-      paddingVertical: moderateHeightScale(6),
+      paddingVertical: moderateHeightScale(4),
+      borderWidth: 1,
+      borderColor: theme.borderLight,
     },
     contactRow: {
       flexDirection: "row",
       alignItems: "center",
-      paddingVertical: moderateHeightScale(12),
+      paddingVertical: moderateHeightScale(14),
       borderBottomWidth: 1,
       borderBottomColor: theme.borderLight,
     },
@@ -180,10 +201,10 @@ const createStyles = (theme: Theme) =>
       borderBottomWidth: 0,
     },
     contactIconWrap: {
-      width: moderateWidthScale(32),
-      height: moderateWidthScale(32),
-      borderRadius: moderateWidthScale(8),
-      backgroundColor: theme.white,
+      width: moderateWidthScale(36),
+      height: moderateWidthScale(36),
+      borderRadius: moderateWidthScale(10),
+      backgroundColor: theme.lightGreen1,
       alignItems: "center",
       justifyContent: "center",
       marginRight: moderateWidthScale(12),
@@ -198,50 +219,315 @@ const createStyles = (theme: Theme) =>
       marginBottom: moderateHeightScale(2),
     },
     contactValue: {
-      fontSize: fontSize.size13,
+      fontSize: fontSize.size14,
       fontFamily: fonts.fontMedium,
       color: theme.darkGreen,
     },
-    card: {
+    subCard: {
       backgroundColor: theme.white,
-      borderRadius: moderateWidthScale(14),
+      borderRadius: moderateWidthScale(20),
+      marginBottom: moderateHeightScale(14),
+      overflow: "hidden",
       borderWidth: 1,
       borderColor: theme.borderLight,
-      paddingHorizontal: moderateWidthScale(14),
-      paddingVertical: moderateHeightScale(14),
-      marginBottom: moderateHeightScale(12),
+      ...Platform.select({
+        ios: {
+          shadowColor: theme.shadow,
+          shadowOffset: { width: 0, height: 6 },
+          shadowOpacity: 0.1,
+          shadowRadius: moderateWidthScale(14),
+        },
+        android: {
+          elevation: 4,
+        },
+      }),
     },
-    cardHeader: {
+    subHeaderGradient: {
+      paddingHorizontal: moderateWidthScale(16),
+      paddingTop: moderateHeightScale(16),
+      paddingBottom: moderateHeightScale(18),
+    },
+    subHeaderTop: {
       flexDirection: "row",
       alignItems: "flex-start",
       justifyContent: "space-between",
-      marginBottom: moderateHeightScale(10),
-      gap: moderateWidthScale(8),
+      gap: moderateWidthScale(10),
+      marginBottom: moderateHeightScale(14),
+    },
+    subHeaderLeft: {
+      flex: 1,
+      minWidth: 0,
     },
     cardTitle: {
-      flex: 1,
-      fontSize: fontSize.size15,
+      fontSize: fontSize.size22,
       fontFamily: fonts.fontBold,
-      color: theme.darkGreen,
+      color: theme.white,
+    },
+    planDescription: {
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontRegular,
+      color: theme.white70,
+      marginTop: moderateHeightScale(6),
+      lineHeight: fontSize.size18,
     },
     statusPill: {
       flexShrink: 0,
-      paddingHorizontal: moderateWidthScale(8),
-      paddingVertical: moderateHeightScale(4),
+      paddingHorizontal: moderateWidthScale(10),
+      paddingVertical: moderateHeightScale(5),
       borderRadius: moderateWidthScale(999),
+    },
+    statusPillOnDark: {
+      backgroundColor: theme.green,
     },
     statusPillText: {
       fontSize: fontSize.size10,
       fontFamily: fonts.fontMedium,
     },
-    priceText: {
-      fontSize: fontSize.size16,
+    statusPillTextOnDark: {
+      color: theme.darkGreen,
+    },
+    priceRow: {
+      flexDirection: "row",
+      alignItems: "flex-end",
+      flexWrap: "wrap",
+      gap: moderateWidthScale(6),
+      marginBottom: moderateHeightScale(12),
+    },
+    priceAmount: {
+      fontSize: fontSize.size28,
+      fontFamily: fonts.fontExtraBold,
+      color: theme.white,
+      lineHeight: fontSize.size32,
+    },
+    pricePeriod: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontMedium,
+      color: theme.white70,
+      marginBottom: moderateHeightScale(4),
+    },
+    renewChip: {
+      alignSelf: "flex-start",
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(6),
+      backgroundColor: theme.white15,
+      borderRadius: moderateWidthScale(999),
+      paddingHorizontal: moderateWidthScale(10),
+      paddingVertical: moderateHeightScale(6),
+    },
+    renewChipText: {
+      fontSize: fontSize.size11,
+      fontFamily: fonts.fontMedium,
+      color: theme.white85,
+    },
+    subBody: {
+      paddingHorizontal: moderateWidthScale(14),
+      paddingTop: moderateHeightScale(14),
+      paddingBottom: moderateHeightScale(14),
+    },
+    mutedNote: {
+      fontSize: fontSize.size11,
+      fontFamily: fonts.fontRegular,
+      color: theme.lightGreen,
+      lineHeight: fontSize.size16,
+      marginBottom: moderateHeightScale(12),
+      backgroundColor: theme.lightBeige,
+      borderRadius: moderateWidthScale(10),
+      paddingHorizontal: moderateWidthScale(10),
+      paddingVertical: moderateHeightScale(8),
+    },
+    visitsBox: {
+      backgroundColor: theme.lightGreen05,
+      borderRadius: moderateWidthScale(14),
+      paddingHorizontal: moderateWidthScale(12),
+      paddingVertical: moderateHeightScale(12),
+      marginBottom: moderateHeightScale(12),
+      borderWidth: 1,
+      borderColor: theme.borderLight,
+    },
+    visitsTop: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      marginBottom: moderateHeightScale(8),
+    },
+    visitsLabelRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(8),
+    },
+    visitsIconWrap: {
+      width: moderateWidthScale(28),
+      height: moderateWidthScale(28),
+      borderRadius: moderateWidthScale(8),
+      backgroundColor: theme.apptMintBg,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    visitsLabel: {
+      fontSize: fontSize.size13,
       fontFamily: fonts.fontBold,
       color: theme.darkGreen,
+    },
+    visitsValue: {
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontBold,
+      color: theme.buttonBack,
+    },
+    visitsMeta: {
+      fontSize: fontSize.size11,
+      fontFamily: fonts.fontRegular,
+      color: theme.lightGreen,
+      marginTop: moderateHeightScale(8),
+    },
+    includedPanel: {
+      backgroundColor: theme.lightGreen05,
+      borderRadius: moderateWidthScale(14),
+      paddingHorizontal: moderateWidthScale(12),
+      paddingVertical: moderateHeightScale(12),
       marginBottom: moderateHeightScale(12),
+      borderWidth: 1,
+      borderColor: theme.borderLight,
+    },
+    includedHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      marginBottom: moderateHeightScale(12),
+      gap: moderateWidthScale(8),
+    },
+    includedTitle: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontBold,
+      color: theme.darkGreen,
+    },
+    includedSummaryPill: {
+      backgroundColor: theme.green,
+      borderRadius: moderateWidthScale(999),
+      paddingHorizontal: moderateWidthScale(9),
+      paddingVertical: moderateHeightScale(4),
+    },
+    includedSummary: {
+      fontSize: fontSize.size11,
+      fontFamily: fonts.fontBold,
+      color: theme.darkGreen,
+    },
+    serviceRow: {
+      marginBottom: moderateHeightScale(12),
+    },
+    serviceRowLast: {
+      marginBottom: 0,
+    },
+    serviceTop: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      marginBottom: moderateHeightScale(6),
+      gap: moderateWidthScale(10),
+    },
+    serviceName: {
+      flex: 1,
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontMedium,
+      color: theme.darkGreen,
+    },
+    serviceRemaining: {
+      fontSize: fontSize.size11,
+      fontFamily: fonts.fontMedium,
+      color: theme.buttonBack,
+    },
+    serviceRemainingDepleted: {
+      color: theme.red,
+    },
+    progressTrack: {
+      height: heightScale(7),
+      borderRadius: moderateWidthScale(999),
+      backgroundColor: theme.lightGreen1,
+      overflow: "hidden",
+    },
+    progressFill: {
+      height: "100%",
+      borderRadius: moderateWidthScale(999),
+      backgroundColor: theme.green,
+    },
+    progressFillLow: {
+      backgroundColor: theme.orangeBrown,
+    },
+    emptyInline: {
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontRegular,
+      color: theme.lightGreen,
+      marginBottom: moderateHeightScale(4),
+    },
+    appointmentsPanel: {
+      marginBottom: moderateHeightScale(4),
+    },
+    appointmentsHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      marginBottom: moderateHeightScale(10),
+    },
+    appointmentsTitle: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontBold,
+      color: theme.darkGreen,
+    },
+    appointmentRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      paddingVertical: moderateHeightScale(10),
+      paddingHorizontal: moderateWidthScale(10),
+      marginBottom: moderateHeightScale(8),
+      backgroundColor: theme.white,
+      borderRadius: moderateWidthScale(12),
+      borderWidth: 1,
+      borderColor: theme.borderLight,
+      gap: moderateWidthScale(10),
+    },
+    appointmentRowLast: {
+      marginBottom: 0,
+    },
+    appointmentBody: {
+      flex: 1,
+      minWidth: 0,
+    },
+    appointmentDate: {
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontBold,
+      color: theme.darkGreen,
+      marginBottom: moderateHeightScale(2),
+    },
+    appointmentMeta: {
+      fontSize: fontSize.size11,
+      fontFamily: fonts.fontRegular,
+      color: theme.lightGreen,
+      marginBottom: moderateHeightScale(2),
+    },
+    appointmentStaff: {
+      fontSize: fontSize.size11,
+      fontFamily: fonts.fontMedium,
+      color: theme.darkGreen,
+    },
+    appointmentStatusPill: {
+      flexShrink: 0,
+      maxWidth: widthScale(88),
+      paddingHorizontal: moderateWidthScale(8),
+      paddingVertical: moderateHeightScale(4),
+      borderRadius: moderateWidthScale(999),
+      backgroundColor: theme.lightGreen1,
+    },
+    appointmentStatus: {
+      fontSize: fontSize.size10,
+      fontFamily: fonts.fontMedium,
+      textAlign: "center",
     },
     detailGrid: {
       gap: moderateHeightScale(8),
+      marginTop: moderateHeightScale(8),
+      paddingTop: moderateHeightScale(12),
+      borderTopWidth: 1,
+      borderTopColor: theme.borderLight,
     },
     detailRow: {
       flexDirection: "row",
@@ -271,11 +557,14 @@ const createStyles = (theme: Theme) =>
       lineHeight: fontSize.size16,
     },
     emptyCard: {
-      backgroundColor: theme.lightGreen1,
-      borderRadius: moderateWidthScale(12),
+      backgroundColor: theme.white,
+      borderRadius: moderateWidthScale(16),
       paddingHorizontal: moderateWidthScale(16),
-      paddingVertical: moderateHeightScale(20),
+      paddingVertical: moderateHeightScale(28),
       alignItems: "center",
+      borderWidth: 1,
+      borderColor: theme.borderLight,
+      borderStyle: "dashed",
     },
     emptyCardText: {
       fontSize: fontSize.size13,
@@ -283,30 +572,120 @@ const createStyles = (theme: Theme) =>
       color: theme.lightGreen,
       textAlign: "center",
     },
+    purchaseCard: {
+      backgroundColor: theme.white,
+      borderRadius: moderateWidthScale(18),
+      marginBottom: moderateHeightScale(12),
+      overflow: "hidden",
+      borderWidth: 1,
+      borderColor: theme.borderLight,
+      ...Platform.select({
+        ios: {
+          shadowColor: theme.shadow,
+          shadowOffset: { width: 0, height: 4 },
+          shadowOpacity: 0.08,
+          shadowRadius: moderateWidthScale(10),
+        },
+        android: {
+          elevation: 3,
+        },
+      }),
+    },
+    purchaseAccent: {
+      height: heightScale(4),
+      backgroundColor: theme.buttonBack,
+    },
+    purchaseBody: {
+      paddingHorizontal: moderateWidthScale(14),
+      paddingTop: moderateHeightScale(14),
+      paddingBottom: moderateHeightScale(14),
+    },
     purchaseTopRow: {
       flexDirection: "row",
       alignItems: "flex-start",
-      justifyContent: "space-between",
-      marginBottom: moderateHeightScale(8),
-      gap: moderateWidthScale(8),
+      gap: moderateWidthScale(12),
+      marginBottom: moderateHeightScale(12),
     },
-    purchaseAmount: {
+    purchaseIconWrap: {
+      width: moderateWidthScale(42),
+      height: moderateWidthScale(42),
+      borderRadius: moderateWidthScale(12),
+      backgroundColor: theme.apptPeachBg,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    purchaseTitleBlock: {
+      flex: 1,
+      minWidth: 0,
+    },
+    purchaseServices: {
       fontSize: fontSize.size15,
       fontFamily: fonts.fontBold,
       color: theme.darkGreen,
-    },
-    purchaseServices: {
-      fontSize: fontSize.size14,
-      fontFamily: fonts.fontBold,
-      color: theme.darkGreen,
-      marginBottom: moderateHeightScale(10),
       textTransform: "capitalize",
+      marginBottom: moderateHeightScale(4),
+    },
+    purchaseAmount: {
+      fontSize: fontSize.size20,
+      fontFamily: fonts.fontExtraBold,
+      color: theme.darkGreen,
+    },
+    purchaseMetaRow: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: moderateWidthScale(8),
+      marginBottom: moderateHeightScale(4),
+    },
+    purchaseMetaChip: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(5),
+      backgroundColor: theme.lightGreen05,
+      borderRadius: moderateWidthScale(999),
+      paddingHorizontal: moderateWidthScale(10),
+      paddingVertical: moderateHeightScale(6),
+      borderWidth: 1,
+      borderColor: theme.borderLight,
+    },
+    purchaseMetaChipText: {
+      fontSize: fontSize.size11,
+      fontFamily: fonts.fontMedium,
+      color: theme.darkGreen,
+      maxWidth: widthScale(160),
+    },
+    purchaseDateNote: {
+      fontSize: fontSize.size11,
+      fontFamily: fonts.fontRegular,
+      color: theme.lightGreen,
+      marginTop: moderateHeightScale(4),
+      marginBottom: moderateHeightScale(2),
+    },
+    staffRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      marginTop: moderateHeightScale(12),
+      paddingTop: moderateHeightScale(12),
+      borderTopWidth: 1,
+      borderTopColor: theme.borderLight,
+      gap: moderateWidthScale(10),
+    },
+    staffLabel: {
+      fontSize: fontSize.size11,
+      fontFamily: fonts.fontRegular,
+      color: theme.lightGreen,
+      marginBottom: moderateHeightScale(2),
+    },
+    staffName: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontMedium,
+      color: theme.darkGreen,
     },
   });
 
 function mapSubscriptionToPillFields(sub: BusinessCustomerSubscription) {
   return {
     status: sub.status,
+    stripeStatus: sub.stripeStatus,
     hasAccess: sub.hasAccess,
     endsAt: sub.endsAt,
     trialStartsAt: sub.trialStartsAt,
@@ -329,6 +708,19 @@ function getPurchaseStatusPill(status?: string | null) {
     label: status?.trim() || "Unknown",
     tone: "neutral" as const,
   };
+}
+
+function getAppointmentStatusTone(status?: string | null) {
+  const normalized = status?.trim().toLowerCase() ?? "";
+  if (normalized === "completed") return "success" as const;
+  if (normalized === "cancelled" || normalized === "canceled") {
+    return "warning" as const;
+  }
+  if (normalized === "expired") return "danger" as const;
+  if (normalized === "scheduled" || normalized === "pending") {
+    return "info" as const;
+  }
+  return "neutral" as const;
 }
 
 export default function BusinessCustomerDetail() {
@@ -431,70 +823,334 @@ export default function BusinessCustomerDetail() {
     );
   };
 
+  const renderServiceRow = (
+    service: BusinessCustomerSubscriptionService,
+    isLast: boolean,
+  ) => {
+    const remainingRatio = getServiceUsageProgress(
+      service.remaining,
+      service.quantity,
+    );
+    const isDepleted = service.remaining <= 0;
+    const isLow =
+      !isDepleted &&
+      service.quantity > 0 &&
+      service.remaining / service.quantity <= 0.34;
+
+    return (
+      <View
+        key={service.id}
+        style={[styles.serviceRow, isLast && styles.serviceRowLast]}
+      >
+        <View style={styles.serviceTop}>
+          <Text style={styles.serviceName} numberOfLines={1}>
+            {service.name}
+          </Text>
+          <Text
+            style={[
+              styles.serviceRemaining,
+              isDepleted && styles.serviceRemainingDepleted,
+            ]}
+          >
+            {t("remainingOfQuantity", {
+              remaining: service.remaining,
+              quantity: service.quantity,
+            })}
+          </Text>
+        </View>
+        <View
+          style={[
+            styles.progressTrack,
+            isDepleted && { backgroundColor: theme.lightRed },
+          ]}
+        >
+          <View
+            style={[
+              styles.progressFill,
+              isLow && styles.progressFillLow,
+              { width: `${remainingRatio * 100}%` },
+            ]}
+          />
+        </View>
+      </View>
+    );
+  };
+
+  const renderAppointmentRow = (
+    appointment: BusinessCustomerSubscriptionAppointment,
+    isLast: boolean,
+  ) => {
+    const servicesLabel = formatPurchaseServicesLabel(appointment.services);
+    const statusTone = getAppointmentStatusTone(appointment.status);
+    const statusColors = getStatusPillColors(statusTone, theme);
+    const hasAssignedStaff =
+      appointment.staffId != null || !!appointment.staffName?.trim();
+    const staffName = hasAssignedStaff
+      ? getStaffDisplayName(appointment.staffName, t("anyAvailableStaff"))
+      : t("anyAvailableStaff");
+
+    return (
+      <View
+        key={appointment.id}
+        style={[styles.appointmentRow, isLast && styles.appointmentRowLast]}
+      >
+        <BusinessCustomerAvatar
+          name={hasAssignedStaff ? appointment.staffName : null}
+          profileImageUrl={
+            hasAssignedStaff ? appointment.staffImageUrl : null
+          }
+          size={moderateWidthScale(32)}
+          textSize={fontSize.size11}
+        />
+        <View style={styles.appointmentBody}>
+          <Text style={styles.appointmentDate} numberOfLines={1}>
+            {formatAppointmentDateTime(
+              appointment.appointmentDate,
+              appointment.appointmentTime,
+            )}
+          </Text>
+          <Text style={styles.appointmentMeta} numberOfLines={1}>
+            {servicesLabel || t("service")}
+          </Text>
+          <Text style={styles.appointmentStaff} numberOfLines={1}>
+            {staffName}
+          </Text>
+        </View>
+        <View
+          style={[
+            styles.appointmentStatusPill,
+            { backgroundColor: statusColors.backgroundColor },
+          ]}
+        >
+          <Text
+            style={[styles.appointmentStatus, { color: statusColors.color }]}
+            numberOfLines={2}
+          >
+            {formatStatusLabel(appointment.status)}
+          </Text>
+        </View>
+      </View>
+    );
+  };
+
   const renderSubscriptionCard = (
     sub: BusinessCustomerSubscription,
     index: number,
   ) => {
     const pill = getCustomerSubscriptionPill(mapSubscriptionToPillFields(sub));
-    const pillColors = getStatusPillColors(pill.tone, theme);
+    const services = sub.services ?? [];
+    const appointments = sub.appointments ?? [];
+    const totals = getSubscriptionServiceTotals(sub);
+    const reflectsPlan =
+      typeof sub.reflectsPlanChanges === "boolean"
+        ? sub.reflectsPlanChanges
+        : sub.hasAccess;
     const periodStart = formatBusinessCustomerDate(sub.currentPeriodStart);
     const periodEnd = formatBusinessCustomerDate(sub.currentPeriodEnd);
     const hasPeriodStart = periodStart !== "--";
     const hasPeriodEnd = periodEnd !== "--";
+    const planDescription = sub.planDescription?.trim() ?? "";
+    const showPlanDescription =
+      !!planDescription &&
+      planDescription.toLowerCase() !== sub.plan.trim().toLowerCase();
+
+    let renewLabel: string | null = null;
+    if (sub.endsAt && sub.hasAccess) {
+      renewLabel = t("accessUntilDate", {
+        date: formatBusinessCustomerDate(sub.endsAt),
+      });
+    } else if (sub.currentPeriodEnd && sub.hasAccess) {
+      renewLabel = t("renewsOnDate", {
+        date: formatBusinessCustomerDate(sub.currentPeriodEnd),
+      });
+    }
+
+    const visitsRemainingRatio = sub.visits
+      ? getServiceUsageProgress(sub.visits.remaining, sub.visits.total)
+      : 0;
+    const visitsDepleted = !!sub.visits && sub.visits.remaining <= 0;
+    const visitsLow =
+      !!sub.visits &&
+      !visitsDepleted &&
+      sub.visits.total > 0 &&
+      sub.visits.remaining / sub.visits.total <= 0.34;
 
     return (
-      <View key={`${sub.plan}-${index}`} style={styles.card}>
-        <View style={styles.cardHeader}>
-          <Text style={styles.cardTitle}>{sub.plan}</Text>
-          <View
-            style={[
-              styles.statusPill,
-              { backgroundColor: pillColors.backgroundColor },
-            ]}
-          >
-            <Text style={[styles.statusPillText, { color: pillColors.color }]}>
-              {pill.label}
-            </Text>
+      <View key={`${sub.id ?? sub.plan}-${index}`} style={styles.subCard}>
+        <LinearGradient
+          colors={[theme.darkGreen, theme.darkGreenLight]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={styles.subHeaderGradient}
+        >
+          <View style={styles.subHeaderTop}>
+            <View style={styles.subHeaderLeft}>
+              <Text style={styles.cardTitle}>{sub.plan}</Text>
+              {showPlanDescription ? (
+                <Text style={styles.planDescription}>{planDescription}</Text>
+              ) : null}
+            </View>
+            <View style={[styles.statusPill, styles.statusPillOnDark]}>
+              <Text
+                style={[styles.statusPillText, styles.statusPillTextOnDark]}
+              >
+                {pill.label}
+              </Text>
+            </View>
           </View>
+
+          <View style={styles.priceRow}>
+            <Text style={styles.priceAmount}>
+              {formatBusinessCustomerPrice(sub.price)}
+            </Text>
+            <Text style={styles.pricePeriod}>{t("perMonth")}</Text>
+          </View>
+
+          {renewLabel ? (
+            <View style={styles.renewChip}>
+              <MaterialIcons
+                name="event"
+                size={moderateWidthScale(14)}
+                color={theme.white85}
+              />
+              <Text style={styles.renewChipText}>{renewLabel}</Text>
+            </View>
+          ) : null}
+        </LinearGradient>
+
+        <View style={styles.subBody}>
+          {!reflectsPlan ? (
+            <Text style={styles.mutedNote}>{t("planEndedAllowanceNote")}</Text>
+          ) : null}
+
+          {sub.visits ? (
+            <View style={styles.visitsBox}>
+              <View style={styles.visitsTop}>
+                <View style={styles.visitsLabelRow}>
+                  <View style={styles.visitsIconWrap}>
+                    <MaterialIcons
+                      name="confirmation-number"
+                      size={moderateWidthScale(14)}
+                      color={theme.buttonBack}
+                    />
+                  </View>
+                  <Text style={styles.visitsLabel}>{t("visitAllowance")}</Text>
+                </View>
+                <Text style={styles.visitsValue}>
+                  {t("remainingOfQuantity", {
+                    remaining: sub.visits.remaining,
+                    quantity: sub.visits.total,
+                  })}
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.progressTrack,
+                  visitsDepleted && { backgroundColor: theme.lightRed },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.progressFill,
+                    visitsLow && styles.progressFillLow,
+                    { width: `${visitsRemainingRatio * 100}%` },
+                  ]}
+                />
+              </View>
+              {sub.visits.upcoming > 0 ? (
+                <Text style={styles.visitsMeta}>
+                  {t("visitsUpcoming", { count: sub.visits.upcoming })}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
+
+          <View style={styles.includedPanel}>
+            <View style={styles.includedHeader}>
+              <Text style={styles.includedTitle}>{t("whatsIncluded")}</Text>
+              {totals && totals.quantity > 0 ? (
+                <View style={styles.includedSummaryPill}>
+                  <Text style={styles.includedSummary}>
+                    {t("remainingOfQuantity", {
+                      remaining: totals.remaining,
+                      quantity: totals.quantity,
+                    })}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+
+            {services.length > 0 ? (
+              services.map((service, serviceIndex) =>
+                renderServiceRow(service, serviceIndex === services.length - 1),
+              )
+            ) : (
+              <Text style={styles.emptyInline}>{t("noServicesIncluded")}</Text>
+            )}
+          </View>
+
+          <View style={styles.appointmentsPanel}>
+            <View style={styles.appointmentsHeader}>
+              <Text style={styles.appointmentsTitle}>
+                {t("appointments")} (
+                {typeof sub.appointmentCount === "number"
+                  ? sub.appointmentCount
+                  : appointments.length}
+                )
+              </Text>
+            </View>
+
+            {appointments.length > 0 ? (
+              appointments.map((appointment, appointmentIndex) =>
+                renderAppointmentRow(
+                  appointment,
+                  appointmentIndex === appointments.length - 1,
+                ),
+              )
+            ) : (
+              <Text style={styles.emptyInline}>
+                {t("noSubscriptionAppointments")}
+              </Text>
+            )}
+          </View>
+
+          <View style={styles.detailGrid}>
+            {renderDetailRow(
+              t("subscriptionStartDate"),
+              getSubscriptionStartDate(sub),
+            )}
+            {hasPeriodStart
+              ? renderDetailRow(t("currentPeriodStart"), periodStart)
+              : null}
+            {hasPeriodEnd
+              ? renderDetailRow(t("currentPeriodEnd"), periodEnd)
+              : null}
+            {sub.trialStartsAt || sub.trialEndsAt
+              ? renderDetailRow(
+                  t("trialPeriod"),
+                  `${formatBusinessCustomerDate(sub.trialStartsAt)} – ${formatBusinessCustomerDate(sub.trialEndsAt)}`,
+                )
+              : null}
+            {sub.cancelledAt
+              ? renderDetailRow(
+                  t("cancelledOn"),
+                  formatBusinessCustomerDate(sub.cancelledAt),
+                )
+              : null}
+            {sub.endsAt
+              ? renderDetailRow(
+                  sub.hasAccess ? t("accessUntil") : t("subscriptionEnd"),
+                  formatBusinessCustomerDate(sub.endsAt),
+                )
+              : null}
+            {renderDetailRow(
+              t("hasAccess"),
+              sub.hasAccess ? t("yes") : t("no"),
+            )}
+          </View>
+
+          <Text style={styles.helperNote}>{t("subscriptionDatesHelper")}</Text>
         </View>
-
-        <Text style={styles.priceText}>
-          {formatBusinessCustomerPrice(sub.price)}
-        </Text>
-
-        <View style={styles.detailGrid}>
-          {renderDetailRow(t("subscriptionStartDate"), getSubscriptionStartDate(sub))}
-          {hasPeriodStart
-            ? renderDetailRow(t("currentPeriodStart"), periodStart)
-            : null}
-          {hasPeriodEnd
-            ? renderDetailRow(t("currentPeriodEnd"), periodEnd)
-            : null}
-          {sub.trialStartsAt || sub.trialEndsAt
-            ? renderDetailRow(
-                t("trialPeriod"),
-                `${formatBusinessCustomerDate(sub.trialStartsAt)} – ${formatBusinessCustomerDate(sub.trialEndsAt)}`,
-              )
-            : null}
-          {sub.cancelledAt
-            ? renderDetailRow(
-                t("cancelledOn"),
-                formatBusinessCustomerDate(sub.cancelledAt),
-              )
-            : null}
-          {sub.endsAt
-            ? renderDetailRow(
-                t("subscriptionEnd"),
-                formatBusinessCustomerDate(sub.endsAt),
-              )
-            : null}
-          {renderDetailRow(
-            t("hasAccess"),
-            sub.hasAccess ? t("yes") : t("no"),
-          )}
-        </View>
-
-        <Text style={styles.helperNote}>{t("subscriptionDatesHelper")}</Text>
       </View>
     );
   };
@@ -509,48 +1165,105 @@ export default function BusinessCustomerDetail() {
     );
     const statusPill = getPurchaseStatusPill(purchase.status);
     const pillColors = getStatusPillColors(statusPill.tone, theme);
-    const timeLabel = formatBusinessCustomerTime(purchase.appointmentTime);
-    const dateLabel = purchase.appointmentDate
-      ? formatBusinessCustomerDate(purchase.appointmentDate)
-      : formatBusinessCustomerDate(purchase.purchasedAt);
+    const staffName = getStaffDisplayName(
+      purchase.staffName,
+      t("anyAvailableStaff"),
+    );
+    const appointmentLabel = formatAppointmentDateTime(
+      purchase.appointmentDate,
+      purchase.appointmentTime,
+    );
+    const purchasedLabel = formatBusinessCustomerDate(purchase.purchasedAt);
+    const paymentLabel = purchase.paymentMethod
+      ? formatPaymentMethodLabel(purchase.paymentMethod)
+      : null;
 
     return (
-      <View key={`${purchase.purchasedAt}-${index}`} style={styles.card}>
-        <View style={styles.purchaseTopRow}>
-          <Text style={styles.purchaseAmount}>
-            {formatBusinessCustomerPrice(purchase.amount)}
-          </Text>
-          <View
-            style={[
-              styles.statusPill,
-              { backgroundColor: pillColors.backgroundColor },
-            ]}
-          >
-            <Text style={[styles.statusPillText, { color: pillColors.color }]}>
-              {statusPill.label}
-            </Text>
+      <View
+        key={`${purchase.id ?? purchase.purchasedAt}-${index}`}
+        style={styles.purchaseCard}
+      >
+        <View style={styles.purchaseAccent} />
+        <View style={styles.purchaseBody}>
+          <View style={styles.purchaseTopRow}>
+            <View style={styles.purchaseIconWrap}>
+              <MaterialIcons
+                name="receipt-long"
+                size={moderateWidthScale(20)}
+                color={theme.selectCard}
+              />
+            </View>
+            <View style={styles.purchaseTitleBlock}>
+              <Text style={styles.purchaseServices} numberOfLines={2}>
+                {servicesLabel || t("service")}
+              </Text>
+              <Text style={styles.purchaseAmount}>
+                {formatBusinessCustomerPrice(purchase.amount)}
+              </Text>
+            </View>
+            <View
+              style={[
+                styles.statusPill,
+                { backgroundColor: pillColors.backgroundColor },
+              ]}
+            >
+              <Text
+                style={[styles.statusPillText, { color: pillColors.color }]}
+              >
+                {statusPill.label}
+              </Text>
+            </View>
           </View>
-        </View>
 
-        <Text style={styles.purchaseServices}>
-          {servicesLabel || t("service")}
-        </Text>
+          <View style={styles.purchaseMetaRow}>
+            {appointmentLabel && appointmentLabel !== "--" ? (
+              <View style={styles.purchaseMetaChip}>
+                <MaterialIcons
+                  name="event"
+                  size={moderateWidthScale(13)}
+                  color={theme.buttonBack}
+                />
+                <Text style={styles.purchaseMetaChipText} numberOfLines={1}>
+                  {appointmentLabel}
+                </Text>
+              </View>
+            ) : null}
+            {paymentLabel ? (
+              <View style={styles.purchaseMetaChip}>
+                <MaterialIcons
+                  name="payments"
+                  size={moderateWidthScale(13)}
+                  color={theme.buttonBack}
+                />
+                <Text style={styles.purchaseMetaChipText} numberOfLines={1}>
+                  {paymentLabel}
+                </Text>
+              </View>
+            ) : null}
+          </View>
 
-        <View style={styles.detailGrid}>
-          {renderDetailRow(
-            t("appointment"),
-            timeLabel ? `${dateLabel} · ${timeLabel}` : dateLabel,
-          )}
-          {renderDetailRow(
-            t("purchasedOn"),
-            formatBusinessCustomerDate(purchase.purchasedAt),
-          )}
-          {purchase.paymentMethod
-            ? renderDetailRow(
-                t("paymentMethod"),
-                formatPaymentMethodLabel(purchase.paymentMethod),
-              )
-            : null}
+          {purchasedLabel && purchasedLabel !== "--" ? (
+            <Text style={styles.purchaseDateNote}>
+              {t("purchasedOn")} {purchasedLabel}
+            </Text>
+          ) : null}
+
+          <View style={styles.staffRow}>
+            <BusinessCustomerAvatar
+              name={purchase.staffId ? purchase.staffName : null}
+              profileImageUrl={
+                purchase.staffId ? purchase.staffImageUrl : null
+              }
+              size={moderateWidthScale(32)}
+              textSize={fontSize.size11}
+            />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.staffLabel}>{t("staff")}</Text>
+              <Text style={styles.staffName} numberOfLines={1}>
+                {staffName}
+              </Text>
+            </View>
+          </View>
         </View>
       </View>
     );
@@ -601,7 +1314,7 @@ export default function BusinessCustomerDetail() {
             <BusinessCustomerAvatar
               name={data.name}
               profileImageUrl={data.profile_image_url}
-              size={widthScale(64)}
+              size={widthScale(68)}
               style={{ marginRight: moderateWidthScale(14) }}
               textSize={fontSize.size22}
             />
@@ -611,7 +1324,8 @@ export default function BusinessCustomerDetail() {
               </Text>
               {data.customerSince ? (
                 <Text style={styles.profileMeta}>
-                  {t("customerSince")} {formatBusinessCustomerDate(data.customerSince)}
+                  {t("customerSince")}{" "}
+                  {formatBusinessCustomerDate(data.customerSince)}
                 </Text>
               ) : null}
               <View
@@ -668,7 +1382,9 @@ export default function BusinessCustomerDetail() {
 
         {(hasPhone || hasEmail) && (
           <View style={styles.sectionContainer}>
-            <Text style={styles.sectionTitle}>{t("contactInfo")}</Text>
+            <Text style={[styles.sectionTitle, { marginBottom: moderateHeightScale(12) }]}>
+              {t("contactInfo")}
+            </Text>
             <View style={styles.contactCard}>
               {hasPhone ? (
                 <View
@@ -712,9 +1428,11 @@ export default function BusinessCustomerDetail() {
         <View style={styles.sectionContainer}>
           <View style={styles.sectionHeaderRow}>
             <Text style={styles.sectionTitle}>{t("subscriptions")}</Text>
-            <Text style={styles.sectionCount}>
-              {data.subscriptions.length}
-            </Text>
+            <View style={styles.sectionCount}>
+              <Text style={styles.sectionCountText}>
+                {data.subscriptionCount ?? data.subscriptions.length}
+              </Text>
+            </View>
           </View>
           {hasSubscriptions ? (
             data.subscriptions.map(renderSubscriptionCard)
@@ -732,7 +1450,11 @@ export default function BusinessCustomerDetail() {
         <View style={styles.sectionContainer}>
           <View style={styles.sectionHeaderRow}>
             <Text style={styles.sectionTitle}>{t("oneOffPurchases")}</Text>
-            <Text style={styles.sectionCount}>{data.purchases.length}</Text>
+            <View style={styles.sectionCount}>
+              <Text style={styles.sectionCountText}>
+                {data.purchaseCount ?? data.purchases.length}
+              </Text>
+            </View>
           </View>
           {hasPurchases ? (
             data.purchases.map(renderPurchaseCard)
