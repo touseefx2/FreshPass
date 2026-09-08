@@ -71,6 +71,18 @@ function describeKey(key: string, source: string) {
   };
 }
 
+export function stripeModeFromKey(key: string): "live" | "test" | null {
+  if (key.startsWith("pk_live_")) return "live";
+  if (key.startsWith("pk_test_")) return "test";
+  return null;
+}
+
+export async function getStripeModeHeaders(): Promise<Record<string, string>> {
+  const key = await resolveStripePublishableKey();
+  const mode = stripeModeFromKey(key);
+  return mode ? { "X-Stripe-Mode": mode } : {};
+}
+
 /**
  * Resolves Stripe publishable key from GET /api/config/stripe,
  * with AsyncStorage cache for offline / failed network.
@@ -166,6 +178,7 @@ export const fetchPaymentSheetParams = async (
         subscription_plan_id: planId,
         additional_service_ids: additionalServiceIds,
       },
+      { headers: await getStripeModeHeaders() },
     );
 
     // Extract data from nested response structure
@@ -207,17 +220,27 @@ interface AppointmentPaymentSheetApiResponse {
   };
 }
 
+/**
+ * @param tipAmount — only for completed unpaid pay-later (`paymentDueNow`).
+ *   Omit / undefined / null = no tip. Never send 0 (API rejects below min).
+ */
 export const fetchAppointmentPaymentSheetParams = async (
   appointmentId: number,
+  tipAmount?: number | null,
 ): Promise<PaymentSheetParams> => {
   try {
-    const body: { appointment_id: number } = {
+    const body: { appointment_id: number; tip_amount?: number } = {
       appointment_id: appointmentId,
     };
+
+    if (tipAmount != null && tipAmount > 0) {
+      body.tip_amount = tipAmount;
+    }
 
     const response = await ApiService.post<AppointmentPaymentSheetApiResponse>(
       stripeEndpoints.paymentSheet,
       body,
+      { headers: await getStripeModeHeaders() },
     );
 
     // Extract data from nested response structure
@@ -263,6 +286,7 @@ export const fetchAiToolsPaymentSheetParams = async (
     const response = await ApiService.post<AiToolsPaymentSheetApiResponse>(
       stripeEndpoints.paymentSheetAiTools,
       { service_id: serviceId },
+      { headers: await getStripeModeHeaders() },
     );
 
     if (response.success && response.data) {
