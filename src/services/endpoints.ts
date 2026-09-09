@@ -16,6 +16,8 @@ export const staffEndpoints = {
   invite: `/api/staff/invite`,
   resendInvitation: (staffId: string | number) =>
     `/api/staff/${staffId}/resend-invitation`,
+  ownerEnable: `/api/staff/owner/enable`,
+  ownerDisable: `/api/staff/owner/disable`,
   list: (active?: string) => {
     if (active) {
       return `/api/staff?active=${active}`;
@@ -112,6 +114,7 @@ export const userEndpoints = {
   changePassword: `/api/user/change-password`,
   deleteAccount: `/api/user/account`,
   status: `/api/user/status`,
+  pushToken: `/api/user/push-token`,
 };
 
 /**

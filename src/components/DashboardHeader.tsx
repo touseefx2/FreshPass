@@ -74,16 +74,13 @@ const createStyles = (theme: Theme) =>
       backgroundColor: theme.toggleActive,
     },
     statusDotInactive: {
-      backgroundColor: theme.white50,
+      backgroundColor: theme.red,
     },
     statusText: {
       fontSize: fontSize.size12,
       fontFamily: fonts.fontBold,
       color: theme.white,
       letterSpacing: 0.3,
-    },
-    statusTextInactive: {
-      color: theme.white80,
     },
     line: {
       width: "100%",
@@ -264,12 +261,7 @@ function DashboardHeader({
                       : styles.statusDotInactive,
                   ]}
                 />
-                <Text
-                  style={[
-                    styles.statusText,
-                    !isOnline && styles.statusTextInactive,
-                  ]}
-                >
+                <Text style={styles.statusText}>
                   {isOnline ? t("active") : t("inactive")}
                 </Text>
               </View>
