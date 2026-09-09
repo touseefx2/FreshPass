@@ -55,6 +55,7 @@ import {
   appointmentsEndpoints,
   type AvailableSlot,
   resolveAppointmentStaffId,
+  pickRandomAvailableStaff,
 } from "@/src/services/endpoints";
 import { useNotificationContext } from "@/src/contexts/NotificationContext";
 import { Theme } from "@/src/theme/colors";
@@ -73,12 +74,21 @@ import {
   EveningIcon,
   NightIcon,
   CloseIcon,
+  PeopleIcon,
 } from "@/assets/icons";
 import Button from "@/src/components/button";
 import FloatingInput from "@/src/components/floatingInput";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { MaterialIcons, Octicons } from "@expo/vector-icons";
 import { Feather } from "@expo/vector-icons";
+import Animated, {
+  Extrapolation,
+  interpolate,
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useSharedValue,
+  type SharedValue,
+} from "react-native-reanimated";
 import AddServiceBottomSheet from "@/src/components/AddServiceBottomSheet";
 import dayjs from "dayjs";
 import weekOfYear from "dayjs/plugin/weekOfYear";
@@ -86,6 +96,20 @@ import isoWeek from "dayjs/plugin/isoWeek";
 
 dayjs.extend(weekOfYear);
 dayjs.extend(isoWeek);
+
+const STAFF_CARD_WIDTH = widthScale(152);
+const STAFF_CARD_GAP = moderateWidthScale(22);
+const STAFF_LIST_PADDING = moderateWidthScale(20);
+const STAFF_SCREEN_WIDTH = Dimensions.get("window").width;
+
+type StaffCarouselItem = {
+  id: string;
+  name: string;
+  experience: string | number | null;
+  image: string | null;
+  active: boolean | null | undefined;
+  is_owner: boolean;
+};
 
 const getWeekDays = (date: dayjs.Dayjs) => {
   const startOfWeek = date.startOf("week");
@@ -435,12 +459,12 @@ const createStyles = (theme: Theme) => {
     },
     staffList: {
       flexDirection: "row",
-      gap: moderateWidthScale(12),
-      paddingHorizontal: moderateWidthScale(20),
+      gap: STAFF_CARD_GAP,
+      paddingHorizontal: STAFF_LIST_PADDING,
       paddingBottom: moderateHeightScale(6),
     },
     staffCard: {
-      width: widthScale(152),
+      width: STAFF_CARD_WIDTH,
       minHeight: heightScale(176),
       backgroundColor: theme.white,
       borderRadius: moderateWidthScale(18),
@@ -466,15 +490,6 @@ const createStyles = (theme: Theme) => {
       borderColor: theme.orangeBrown,
       backgroundColor: theme.orangeBrown01,
     },
-    staffCardAnyone: {
-      width: widthScale(172),
-      backgroundColor: theme.lightGreen015,
-      borderColor: theme.lightGreen2,
-    },
-    staffCardAnyoneSelected: {
-      borderColor: theme.orangeBrown,
-      backgroundColor: theme.lightGreen015,
-    },
     staffImageWrapper: {
       position: "relative",
       width: widthScale(78),
@@ -496,17 +511,12 @@ const createStyles = (theme: Theme) => {
       width: widthScale(78),
       height: widthScale(78),
       borderRadius: widthScale(78 / 2),
-      backgroundColor: theme.lightGreen1,
+      backgroundColor: theme.lightGreen07,
       alignItems: "center",
       justifyContent: "center",
-      marginBottom: moderateHeightScale(12),
       borderWidth: 2,
-      borderColor: theme.lightGreen2,
-    },
-    staffAnyoneAvatarText: {
-      fontSize: fontSize.size24,
-      fontFamily: fonts.fontBold,
-      color: theme.darkGreen,
+      borderColor: theme.borderLight,
+      overflow: "hidden",
     },
     staffStatusDot: {
       position: "absolute",
@@ -530,6 +540,13 @@ const createStyles = (theme: Theme) => {
       alignItems: "center",
       paddingHorizontal: moderateWidthScale(2),
     },
+    staffNameRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: moderateWidthScale(4),
+      marginBottom: moderateHeightScale(4),
+    },
     staffName: {
       fontSize: fontSize.size15,
       fontFamily: fonts.fontBold,
@@ -546,16 +563,11 @@ const createStyles = (theme: Theme) => {
       textTransform: "none",
     },
     staffAnyoneInfoButton: {
-      position: "absolute",
-      bottom: moderateHeightScale(10),
-      right: moderateWidthScale(10),
-      width: moderateWidthScale(22),
-      height: moderateWidthScale(22),
-      borderRadius: moderateWidthScale(11),
+      width: moderateWidthScale(18),
+      height: moderateWidthScale(18),
+      borderRadius: moderateWidthScale(9),
       alignItems: "center",
       justifyContent: "center",
-      backgroundColor: theme.white,
-      zIndex: 2,
     },
     staffExperience: {
       fontSize: fontSize.size13,
@@ -1345,6 +1357,138 @@ const createStyles = (theme: Theme) => {
   });
 };
 
+type StaffFadeCardProps = {
+  staff: StaffCarouselItem;
+  cardOffset: number;
+  scrollX: SharedValue<number>;
+  isSelected: boolean;
+  styles: ReturnType<typeof createStyles>;
+  theme: Theme;
+  ownerLabel: string;
+  onSelect: (id: string) => void;
+  onAnyoneInfoPress: () => void;
+};
+
+function StaffFadeCard({
+  staff,
+  cardOffset,
+  scrollX,
+  isSelected,
+  styles,
+  theme,
+  ownerLabel,
+  onSelect,
+  onAnyoneInfoPress,
+}: StaffFadeCardProps) {
+  const isAnyone = staff.id === "anyone";
+  const isActive = staff.active;
+
+  const fadeStyle = useAnimatedStyle(() => {
+    const x = STAFF_LIST_PADDING + cardOffset - scrollX.value;
+    const fadeZone = STAFF_CARD_WIDTH * 0.55;
+    const opacity = interpolate(
+      x,
+      [
+        -fadeZone,
+        0,
+        STAFF_LIST_PADDING,
+        STAFF_SCREEN_WIDTH - STAFF_CARD_WIDTH - STAFF_LIST_PADDING,
+        STAFF_SCREEN_WIDTH - STAFF_CARD_WIDTH,
+        STAFF_SCREEN_WIDTH + fadeZone,
+      ],
+      [0.35, 0.55, 1, 1, 0.55, 0.35],
+      Extrapolation.CLAMP,
+    );
+
+    return { opacity };
+  });
+
+  return (
+    <Animated.View style={fadeStyle}>
+      <TouchableOpacity
+        activeOpacity={0.7}
+        style={[
+          styles.staffCard,
+          styles.shadow,
+          isSelected && styles.staffCardSelected,
+        ]}
+        onPress={() => onSelect(staff.id)}
+      >
+        <View
+          style={[
+            styles.radioButton,
+            isSelected && styles.radioButtonSelected,
+          ]}
+        >
+          {isSelected && <View style={styles.radioButtonInner} />}
+        </View>
+
+        {isAnyone ? (
+          <View style={styles.staffImageWrapper}>
+            <View style={styles.staffAnyoneAvatar}>
+              <PeopleIcon
+                width={widthScale(34)}
+                height={heightScale(34)}
+                color={theme.darkGreen}
+              />
+            </View>
+          </View>
+        ) : (
+          <View style={styles.staffImageWrapper}>
+            <Image
+              source={{ uri: staff.image || "" }}
+              style={styles.staffImage}
+            />
+            <View
+              style={[
+                styles.staffStatusDot,
+                isActive
+                  ? styles.staffStatusDotActive
+                  : styles.staffStatusDotInactive,
+              ]}
+            />
+          </View>
+        )}
+
+        <View style={styles.staffInfo}>
+          {isAnyone ? (
+            <>
+              <View style={styles.staffNameRow}>
+                <Text style={styles.staffNameAnyone}>Anyone</Text>
+                <TouchableOpacity
+                  style={styles.staffAnyoneInfoButton}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  onPress={onAnyoneInfoPress}
+                >
+                  <MaterialIcons
+                    name="info-outline"
+                    size={moderateWidthScale(14)}
+                    color={theme.lightGreen}
+                  />
+                </TouchableOpacity>
+              </View>
+              <Text style={styles.staffExperience} numberOfLines={2}>
+                Any available staff
+              </Text>
+            </>
+          ) : (
+            <>
+              <Text style={styles.staffName}>
+                {staff.is_owner ? `${staff.name} · ${ownerLabel}` : staff.name}
+              </Text>
+              {staff.experience ? (
+                <Text style={styles.staffExperience} numberOfLines={2}>
+                  {staff.experience}
+                </Text>
+              ) : null}
+            </>
+          )}
+        </View>
+      </TouchableOpacity>
+    </Animated.View>
+  );
+}
+
 export default function BookingNow() {
   const { colors } = useTheme();
   const { t } = useTranslation();
@@ -1904,14 +2048,14 @@ export default function BookingNow() {
     dispatch(setAssignedStaffId(null));
   }, [selectedStaff, staffMembers, dispatch]);
 
-  // Auto-assign first available staff when "Anyone" + slot already selected (e.g. reschedule preset)
+  // Auto-assign a random available staff when "Anyone" + slot already selected (e.g. reschedule preset)
   useEffect(() => {
     if (selectedStaff !== "anyone" || !selectedTimeSlot || apiSlots.length === 0) {
       return;
     }
     const slotData = apiSlots.find((s) => s.start === selectedTimeSlot);
-    const firstStaff = slotData?.available_staff?.[0];
-    dispatch(setAssignedStaffId(firstStaff?.id ?? null));
+    const picked = pickRandomAvailableStaff(slotData?.available_staff);
+    dispatch(setAssignedStaffId(picked?.id ?? null));
   }, [selectedStaff, selectedTimeSlot, apiSlots, dispatch]);
 
   const getDayNameFromDate = (date: dayjs.Dayjs): string => {
@@ -2091,8 +2235,8 @@ export default function BookingNow() {
 
     if (selectedStaff === "anyone") {
       const slotData = apiSlots.find((s) => s.start === slot);
-      const firstStaff = slotData?.available_staff?.[0];
-      dispatch(setAssignedStaffId(firstStaff?.id ?? null));
+      const picked = pickRandomAvailableStaff(slotData?.available_staff);
+      dispatch(setAssignedStaffId(picked?.id ?? null));
     } else {
       dispatch(setAssignedStaffId(null));
     }
@@ -2182,8 +2326,8 @@ export default function BookingNow() {
     const query = staffSearchQuery.trim().toLowerCase();
     const anyoneItem = {
       id: "anyone",
-      name: "Anyone who's available",
-      experience: null as string | number | null,
+      name: "Anyone",
+      experience: "Any available staff" as string | number | null,
       image: null as string | null,
       active: null as boolean | null,
       is_owner: false,
@@ -2203,10 +2347,28 @@ export default function BookingNow() {
       }));
 
     const showAnyone =
-      !query || anyoneItem.name.toLowerCase().includes(query);
+      !query ||
+      "anyone".includes(query) ||
+      "anyone who's available".includes(query) ||
+      "any available staff".includes(query);
 
     return showAnyone ? [anyoneItem, ...filteredStaff] : filteredStaff;
   }, [staffMembers, staffSearchQuery]);
+
+  const staffScrollX = useSharedValue(0);
+  const staffScrollHandler = useAnimatedScrollHandler({
+    onScroll: (event) => {
+      staffScrollX.value = event.contentOffset.x;
+    },
+  });
+  const staffCardOffsets = useMemo(() => {
+    return staffList.map((_, index) => index * (STAFF_CARD_WIDTH + STAFF_CARD_GAP));
+  }, [staffList]);
+
+  useEffect(() => {
+    staffScrollX.value = 0;
+  }, [staffSearchQuery, staffScrollX]);
+
   const totalPrice = selectedServices.reduce(
     (sum, service) => sum + service.price,
     0,
@@ -2362,7 +2524,7 @@ export default function BookingNow() {
                 value={staffSearchQuery}
                 onChangeText={setStaffSearchQuery}
                 placeholder="Search staff by name"
-                placeholderTextColor={theme.lightGreen}
+                placeholderTextColor={theme.lightGreen2}
                 containerStyle={styles.staffSearchInput}
                 returnKeyType="search"
                 showClearButton
@@ -2380,106 +2542,29 @@ export default function BookingNow() {
             {staffList.length === 0 ? (
               <Text style={styles.staffEmptyText}>No staff members found</Text>
             ) : (
-              <ScrollView
+              <Animated.ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.staffList}
+                onScroll={staffScrollHandler}
+                scrollEventThrottle={16}
+                nestedScrollEnabled
               >
-                {staffList.map((staff) => {
-                  const isAnyone = staff.id === "anyone";
-                  const isSelected = selectedStaff === staff.id;
-                  const isActive = staff.active;
-
-                  return (
-                    <TouchableOpacity
-                      activeOpacity={0.7}
-                      key={staff.id}
-                      style={[
-                        styles.staffCard,
-                        styles.shadow,
-                        isAnyone && styles.staffCardAnyone,
-                        isSelected &&
-                          (isAnyone
-                            ? styles.staffCardAnyoneSelected
-                            : styles.staffCardSelected),
-                      ]}
-                      onPress={() => {
-                        dispatch(setSelectedStaff(staff.id));
-                      }}
-                    >
-                      <View
-                        style={[
-                          styles.radioButton,
-                          isSelected && styles.radioButtonSelected,
-                        ]}
-                      >
-                        {isSelected && (
-                          <View style={styles.radioButtonInner} />
-                        )}
-                      </View>
-
-                      {isAnyone && (
-                        <TouchableOpacity
-                          style={styles.staffAnyoneInfoButton}
-                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                          onPress={() => setShowAnyoneHint(true)}
-                        >
-                          <MaterialIcons
-                            name="info-outline"
-                            size={moderateWidthScale(15)}
-                            color={theme.lightGreen}
-                          />
-                        </TouchableOpacity>
-                      )}
-
-                      {isAnyone ? (
-                        <View style={styles.staffAnyoneAvatar}>
-                          <Text style={styles.staffAnyoneAvatarText}>A</Text>
-                        </View>
-                      ) : (
-                        <View style={styles.staffImageWrapper}>
-                          <Image
-                            source={{ uri: staff.image || "" }}
-                            style={styles.staffImage}
-                          />
-                          <View
-                            style={[
-                              styles.staffStatusDot,
-                              isActive
-                                ? styles.staffStatusDotActive
-                                : styles.staffStatusDotInactive,
-                            ]}
-                          />
-                        </View>
-                      )}
-
-                      <View style={styles.staffInfo}>
-                        {isAnyone ? (
-                          <Text style={styles.staffNameAnyone}>
-                            {staff.name}
-                          </Text>
-                        ) : (
-                          <>
-                            <Text style={styles.staffName}>
-                              {staff.is_owner
-                                ? `${staff.name} · ${t("owner")}`
-                                : staff.name}
-                            </Text>
-                            {staff.experience ? (
-                              <Text
-                                style={styles.staffExperience}
-                                numberOfLines={2}
-                              >
-                                {staff.experience}
-                              </Text>
-                            ) : null}
-                          </>
-                        )}
-                      </View>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
+                {staffList.map((staff, index) => (
+                  <StaffFadeCard
+                    key={staff.id}
+                    staff={staff}
+                    cardOffset={staffCardOffsets[index] ?? 0}
+                    scrollX={staffScrollX}
+                    isSelected={selectedStaff === staff.id}
+                    styles={styles}
+                    theme={theme}
+                    ownerLabel={t("owner")}
+                    onSelect={(id) => dispatch(setSelectedStaff(id))}
+                    onAnyoneInfoPress={() => setShowAnyoneHint(true)}
+                  />
+                ))}
+              </Animated.ScrollView>
             )}
 
             <Modal
