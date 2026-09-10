@@ -20,21 +20,15 @@ import {
 import { fontSize, fonts } from "@/src/theme/fonts";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import AiChatBot from "@/src/components/AiChatBot";
-import {
-  setUserDetails,
-  setTotalUnreadChat,
-} from "@/src/state/slices/userSlice";
-import {
-  setChatContacts,
-  setChatContactsMeta,
-  resetChatContacts,
-} from "@/src/state/slices/generalSlice";
+import { setUserDetails } from "@/src/state/slices/userSlice";
+import { resetChatContacts } from "@/src/state/slices/generalSlice";
 import { ApiService } from "@/src/services/api";
 import Logger from "@/src/services/logger";
-import { userEndpoints, chatEndpoints } from "@/src/services/endpoints";
+import { userEndpoints } from "@/src/services/endpoints";
 import { getEcho } from "@/src/services/echo";
-import { fetchChatContactsApi } from "@/src/services/chatContacts";
+import { refreshChatInbox } from "@/src/state/thunks/chatThunks";
 import { parseDateOfBirth } from "@/src/constant/functions";
+import type { UserAffiliationFields } from "@/src/types/affiliation";
 
 const CHAT_MESSAGE_SENT = ".message.sent";
 
@@ -113,22 +107,7 @@ export default function DashboardLayout() {
     const channel = echo.private(channelName);
 
     channel.listen(CHAT_MESSAGE_SENT, () => {
-      ApiService.get<{ success: boolean; data?: { unread_count: number } }>(
-        chatEndpoints.unreadCount,
-      )
-        .then((res) => {
-          if (res?.success && res?.data != null)
-            dispatch(setTotalUnreadChat(res.data.unread_count));
-        })
-        .catch(() => {});
-      fetchChatContactsApi(1)
-        .then(({ list, current_page, last_page }) => {
-          dispatch(setChatContacts(list));
-          dispatch(
-            setChatContactsMeta({ page: current_page, lastPage: last_page }),
-          );
-        })
-        .catch(() => {});
+      dispatch(refreshChatInbox());
     });
 
     return () => {
@@ -152,7 +131,7 @@ export default function DashboardLayout() {
           business: { id: number; title: string };
           ai_quota?: number;
           date_of_birth: string | null;
-        };
+        } & UserAffiliationFields;
       }>(userEndpoints.details);
 
       if (response.success && response.data) {
@@ -167,6 +146,12 @@ export default function DashboardLayout() {
             profile_image_url: response.data.profile_image_url,
             business_id: response.data.business?.id ?? undefined,
             business_name: response.data.business?.title ?? undefined,
+            working_with_business_id:
+              response.data.working_with_business_id ?? null,
+            working_with_business:
+              response.data.working_with_business ?? null,
+            working_with_business_request:
+              response.data.working_with_business_request ?? null,
             ai_quota: response.data.ai_quota ?? 0,
             dateOfBirth: response.data.date_of_birth
               ? parseDateOfBirth(response.data.date_of_birth)
