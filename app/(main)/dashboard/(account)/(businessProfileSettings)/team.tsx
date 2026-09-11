@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useFocusEffect } from "expo-router";
 import {
   ScrollView,
@@ -6,8 +6,8 @@ import {
   Text,
   TouchableOpacity,
   View,
-  Alert,
   ActivityIndicator,
+  Image,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
@@ -16,13 +16,17 @@ import { useTranslation } from "react-i18next";
 import { Theme } from "@/src/theme/colors";
 import { fontSize, fonts } from "@/src/theme/fonts";
 import {
+  iconScale,
   moderateHeightScale,
   moderateWidthScale,
+  widthScale,
 } from "@/src/theme/dimensions";
 import StackHeader from "@/src/components/StackHeader";
 import FloatingInput from "@/src/components/floatingInput";
+import CustomToggle from "@/src/components/customToggle";
 import BuyBusinessPlanModal from "@/src/components/BuyBusinessPlanModal";
 import UpgradeToBusinessModal from "@/src/components/UpgradeToBusinessModal";
+import RemoveOwnerAsStaffModal from "@/src/components/removeOwnerAsStaffModal";
 import { Skeleton } from "@/src/components/skeletons";
 import {
   setStaffInvitationEmail,
@@ -169,16 +173,166 @@ const createStyles = (theme: Theme) =>
       textTransform: "lowercase",
       opacity: 0.7,
     },
-    ownerCtaRow: {
+    // Home-matching owner add/remove cards
+    ownerSectionTitle: {
+      fontSize: fontSize.size15,
+      fontFamily: fonts.fontBold,
+      color: theme.darkGreen,
+      marginBottom: moderateHeightScale(12),
+    },
+    emptyActionCard: {
+      backgroundColor: theme.white,
+      borderRadius: moderateWidthScale(16),
+      paddingHorizontal: moderateWidthScale(16),
+      paddingVertical: moderateHeightScale(16),
+      borderWidth: 1,
+      borderColor: theme.borderLight,
+      shadowColor: theme.shadow,
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: 0.1,
+      shadowRadius: 5,
+      elevation: 3,
+    },
+    emptyActionHeader: {
       flexDirection: "row",
       alignItems: "center",
-      justifyContent: "flex-end",
-      marginTop: moderateHeightScale(4),
+      gap: moderateWidthScale(12),
     },
-    ownerCtaText: {
-      fontSize: fontSize.size13,
-      fontFamily: fonts.fontMedium,
+    emptyActionCopy: {
+      flex: 1,
+      gap: moderateHeightScale(2),
+    },
+    emptyActionTitle: {
+      fontSize: fontSize.size15,
+      fontFamily: fonts.fontBold,
       color: theme.darkGreen,
+    },
+    emptyActionSubtitle: {
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontRegular,
+      color: theme.lightGreen,
+    },
+    emptyOutlineButton: {
+      width: "100%",
+      height: moderateHeightScale(44),
+      borderRadius: moderateWidthScale(10),
+      borderWidth: 1.5,
+      borderColor: theme.selectCard,
+      alignItems: "center",
+      justifyContent: "center",
+      marginTop: moderateHeightScale(14),
+      backgroundColor: theme.white,
+    },
+    emptyOutlineButtonText: {
+      fontSize: fontSize.size14,
+      fontFamily: fonts.fontBold,
+      color: theme.selectCard,
+    },
+    ownerProfileCard: {
+      paddingHorizontal: moderateWidthScale(16),
+      paddingTop: moderateHeightScale(16),
+      paddingBottom: moderateHeightScale(14),
+      backgroundColor: theme.white,
+      borderRadius: moderateWidthScale(18),
+      borderWidth: 1,
+      borderColor: theme.borderLight,
+      shadowColor: theme.shadow,
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: 0.1,
+      shadowRadius: 5,
+      elevation: 3,
+    },
+    ownerProfileRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(14),
+    },
+    ownerAvatarWrap: {
+      position: "relative",
+      width: widthScale(58),
+      height: widthScale(58),
+      marginBottom: moderateHeightScale(4),
+    },
+    ownerAvatarClip: {
+      width: widthScale(58),
+      height: widthScale(58),
+      borderRadius: widthScale(58) / 2,
+      overflow: "hidden",
+    },
+    ownerAvatar: {
+      width: widthScale(58),
+      height: widthScale(58),
+      borderRadius: widthScale(58) / 2,
+      backgroundColor: theme.emptyProfileImage,
+    },
+    ownerStatusDot: {
+      position: "absolute",
+      bottom: moderateHeightScale(2),
+      left: moderateWidthScale(2),
+      width: moderateWidthScale(12),
+      height: moderateWidthScale(12),
+      borderRadius: moderateWidthScale(6),
+      borderWidth: 2,
+      borderColor: theme.white,
+      zIndex: 2,
+      backgroundColor: theme.toggleActive,
+    },
+    ownerProfileName: {
+      flex: 1,
+      fontSize: fontSize.size17,
+      fontFamily: fonts.fontBold,
+      color: theme.darkGreen,
+      textTransform: "capitalize",
+    },
+    ownerBadge: {
+      position: "absolute",
+      bottom: -moderateHeightScale(2),
+      alignSelf: "center",
+      left: 0,
+      right: 0,
+      alignItems: "center",
+      zIndex: 3,
+    },
+    ownerBadgePill: {
+      backgroundColor: theme.selectCard,
+      paddingHorizontal: moderateWidthScale(8),
+      paddingVertical: moderateHeightScale(2),
+      borderRadius: moderateWidthScale(999),
+      borderWidth: 1.5,
+      borderColor: theme.white,
+    },
+    ownerBadgeText: {
+      fontSize: fontSize.size10,
+      fontFamily: fonts.fontBold,
+      color: theme.white,
+      textAlign: "center",
+      lineHeight: moderateHeightScale(13),
+    },
+    ownerProfileDivider: {
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: theme.borderLight,
+      marginTop: moderateHeightScale(14),
+      marginBottom: moderateHeightScale(12),
+    },
+    acceptRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(12),
+    },
+    acceptCopy: {
+      flex: 1,
+      gap: moderateHeightScale(3),
+      paddingRight: moderateWidthScale(4),
+    },
+    acceptTitle: {
+      fontSize: fontSize.size14,
+      fontFamily: fonts.fontBold,
+      color: theme.darkGreen,
+    },
+    acceptSubtitle: {
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontRegular,
+      color: theme.lightGreen,
     },
     ownerTag: {
       fontSize: fontSize.size11,
@@ -192,6 +346,19 @@ const createStyles = (theme: Theme) =>
       flexWrap: "wrap",
     },
   });
+
+function getImageUri(profileImage: string | null | undefined) {
+  if (!profileImage) {
+    return process.env.EXPO_PUBLIC_DEFAULT_AVATAR_IMAGE ?? "";
+  }
+  if (
+    profileImage.startsWith("http://") ||
+    profileImage.startsWith("https://")
+  ) {
+    return profileImage;
+  }
+  return process.env.EXPO_PUBLIC_API_BASE_URL + profileImage;
+}
 
 interface TeamMember {
   id: number;
@@ -219,6 +386,11 @@ export default function ManageTeamScreen() {
   const { staffInvitationEmail } = useAppSelector(
     (state) => state.completeProfile,
   );
+  const userId = useAppSelector((state) => state.user.id);
+  const userName = useAppSelector((state) => state.user.name);
+  const userProfileImage = useAppSelector(
+    (state) => state.user.profile_image_url,
+  );
   const businessStatus = useAppSelector((state) => state.user.businessStatus);
   const canAddStaff = canAddStaffMembers(businessStatus);
   const isSoloPlan = isSoloSubscription(businessStatus);
@@ -231,8 +403,9 @@ export default function ManageTeamScreen() {
   const [buyPlanModalVisible, setBuyPlanModalVisible] = useState(false);
   const [upgradeModalVisible, setUpgradeModalVisible] = useState(false);
   const [ownerBusy, setOwnerBusy] = useState(false);
+  const [removeModalVisible, setRemoveModalVisible] = useState(false);
 
-  const canInvite = React.useMemo(() => {
+  const canInvite = useMemo(() => {
     if (!staffInvitationEmail.trim()) {
       return false;
     }
@@ -433,6 +606,7 @@ export default function ManageTeamScreen() {
     try {
       const response = await disableOwnerAsStaff();
       if (response.success) {
+        setRemoveModalVisible(false);
         showBanner(
           t("success"),
           response.message || t("ownerRemovedAsStaffSuccess"),
@@ -462,30 +636,47 @@ export default function ManageTeamScreen() {
     }
   };
 
-  const handleOwnerCtaPress = () => {
+  const handleOwnerEnablePress = () => {
     if (ownerBusy) return;
+
     if (!isStripeOnboardingCompleted(businessStatus)) {
       dispatch(setStripeConnectModalVisible(true));
       return;
     }
-    if (!ownerEnabled) {
-      void runOwnerEnable();
+    if (isSoloPlan) {
+      setUpgradeModalVisible(true);
       return;
     }
-    Alert.alert(t("removeYourself"), t("removeYourselfConfirm"), [
-      { text: t("cancel"), style: "cancel" },
-      {
-        text: t("removeYourself"),
-        style: "destructive",
-        onPress: () => {
-          void runOwnerDisable();
-        },
-      },
-    ]);
+    if (!canAddStaff) {
+      setBuyPlanModalVisible(true);
+      return;
+    }
+
+    void runOwnerEnable();
+  };
+
+  const handleOwnerRemovePress = () => {
+    if (ownerBusy) return;
+    setRemoveModalVisible(true);
+  };
+
+  const handleOwnerToggle = (nextValue: boolean) => {
+    if (nextValue) {
+      handleOwnerEnablePress();
+      return;
+    }
+    handleOwnerRemovePress();
   };
 
   const isOwnerMember = (member: TeamMember) =>
-    member.is_owner === true || member.is_business_owner === true;
+    member.is_owner === true ||
+    member.is_business_owner === true ||
+    (ownerEnabled && userId != null && member.user_id === userId);
+
+  const ownerMember =
+    teamMembers.find((member) => isOwnerMember(member)) ?? null;
+  const ownerName = ownerMember?.name || userName || "";
+  const ownerImageUri = getImageUri(userProfileImage);
 
   return (
     <SafeAreaView edges={["bottom"]} style={styles.container}>
@@ -504,25 +695,91 @@ export default function ManageTeamScreen() {
               <Text style={styles.subtitle}>{t("inviteStaffSubtitle")}</Text>
             </View>
 
-            {showOwnerCta && (
-              <View style={styles.ownerCtaRow}>
+            {showOwnerCta && !ownerEnabled ? (
+              <View style={styles.emptyActionCard}>
+                <View style={styles.emptyActionHeader}>
+                  <Feather
+                    name="user"
+                    size={iconScale(22)}
+                    color={theme.selectCard}
+                  />
+                  <View style={styles.emptyActionCopy}>
+                    <Text style={styles.emptyActionTitle} numberOfLines={1}>
+                      {t("staffEmptyOwnerTitle")}
+                    </Text>
+                    <Text style={styles.emptyActionSubtitle} numberOfLines={2}>
+                      {t("staffEmptyOwnerSubtitle")}
+                    </Text>
+                  </View>
+                </View>
                 <TouchableOpacity
                   activeOpacity={0.7}
-                  onPress={handleOwnerCtaPress}
+                  onPress={handleOwnerEnablePress}
                   disabled={ownerBusy}
+                  style={styles.emptyOutlineButton}
                 >
                   {ownerBusy ? (
-                    <ActivityIndicator size="small" color={theme.darkGreen} />
+                    <ActivityIndicator size="small" color={theme.selectCard} />
                   ) : (
-                    <Text style={styles.ownerCtaText}>
-                      {ownerEnabled
-                        ? t("removeYourself")
-                        : t("addYourselfAsStaff")}
+                    <Text style={styles.emptyOutlineButtonText}>
+                      {t("addMyselfAsBarber")}
                     </Text>
                   )}
                 </TouchableOpacity>
               </View>
-            )}
+            ) : null}
+
+            {showOwnerCta && ownerEnabled ? (
+              <View>
+                <Text style={styles.ownerSectionTitle}>
+                  {t("myBookingProfile")}
+                </Text>
+                <View style={styles.ownerProfileCard}>
+                  <View style={styles.ownerProfileRow}>
+                    <View style={styles.ownerAvatarWrap}>
+                      <View style={styles.ownerAvatarClip}>
+                        <Image
+                          source={{ uri: ownerImageUri }}
+                          style={styles.ownerAvatar}
+                        />
+                      </View>
+                      <View style={styles.ownerStatusDot} />
+                      <View style={styles.ownerBadge}>
+                        <View style={styles.ownerBadgePill}>
+                          <Text style={styles.ownerBadgeText}>{t("owner")}</Text>
+                        </View>
+                      </View>
+                    </View>
+                    <Text style={styles.ownerProfileName} numberOfLines={1}>
+                      {ownerName}
+                    </Text>
+                  </View>
+
+                  <View style={styles.ownerProfileDivider} />
+
+                  <View style={styles.acceptRow}>
+                    <View style={styles.acceptCopy}>
+                      <Text style={styles.acceptTitle}>
+                        {t("acceptAppointments")}
+                      </Text>
+                      <Text style={styles.acceptSubtitle} numberOfLines={2}>
+                        {t("acceptAppointmentsSubtitle")}
+                      </Text>
+                    </View>
+                    {ownerBusy ? (
+                      <ActivityIndicator size="small" color={theme.darkGreen} />
+                    ) : (
+                      <CustomToggle
+                        value={ownerEnabled}
+                        onValueChange={handleOwnerToggle}
+                        activeTrackColor={theme.darkGreen}
+                        inactiveTrackColor={theme.lightGreen2}
+                      />
+                    )}
+                  </View>
+                </View>
+              </View>
+            ) : null}
 
             <View style={styles.inputSection}>
               <View style={styles.inputRowContainer}>
@@ -593,13 +850,13 @@ export default function ManageTeamScreen() {
                               </Text>
                             )}
                           </View>
-                          <Text style={styles.memberStatus}>
-                            {owner
-                              ? t("owner")
-                              : member.invitation_status === "accepted"
+                          {!owner ? (
+                            <Text style={styles.memberStatus}>
+                              {member.invitation_status === "accepted"
                                 ? "Invitation accepted"
                                 : "Invitation sent"}
-                          </Text>
+                            </Text>
+                          ) : null}
                         </View>
                       </View>
                       <View style={styles.divider} />
@@ -628,6 +885,17 @@ export default function ManageTeamScreen() {
           setUpgradeModalVisible(false);
           dispatch(setBusinessPlansModalBusinessOnly(true));
           dispatch(setBusinessPlansModalVisible(true));
+        }}
+      />
+
+      <RemoveOwnerAsStaffModal
+        visible={removeModalVisible}
+        loading={ownerBusy}
+        onClose={() => {
+          if (!ownerBusy) setRemoveModalVisible(false);
+        }}
+        onConfirm={() => {
+          void runOwnerDisable();
         }}
       />
     </SafeAreaView>
