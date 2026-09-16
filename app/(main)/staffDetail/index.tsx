@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   StyleSheet,
   View,
@@ -24,7 +24,7 @@ import {
   widthScale,
   heightScale,
 } from "@/src/theme/dimensions";
-import { MaterialIcons } from "@expo/vector-icons";
+import { Feather, MaterialIcons } from "@expo/vector-icons";
 import Svg, { Circle, Path, Rect } from "react-native-svg";
 import StackHeader from "@/src/components/StackHeader";
 import RetryButton from "@/src/components/retryButton";
@@ -128,7 +128,7 @@ function Staff3DActionButton({
   theme: Theme;
 }) {
   const [pressed, setPressed] = useState(false);
-  const faceRadius = moderateWidthScale(18);
+  const faceRadius = moderateWidthScale(12);
   const cream = theme.background;
 
   return (
@@ -145,10 +145,10 @@ function Staff3DActionButton({
       <View
         style={{
           borderRadius: faceRadius,
-          backgroundColor: theme.darkGreen,
+          backgroundColor: theme.black,
           paddingBottom: pressed
             ? moderateHeightScale(1)
-            : moderateHeightScale(5),
+            : moderateHeightScale(2),
           transform: [
             {
               translateY: pressed ? moderateHeightScale(4) : 0,
@@ -157,54 +157,68 @@ function Staff3DActionButton({
           shadowColor: theme.shadow,
           shadowOffset: {
             width: 0,
-            height: moderateHeightScale(3),
+            height: pressed ? moderateHeightScale(1) : moderateHeightScale(3),
           },
-          shadowOpacity: pressed ? 0.12 : 0.22,
-          shadowRadius: moderateWidthScale(4),
-          elevation: pressed ? 2 : 6,
+          shadowOpacity: pressed ? 0.12 : 0.35,
+          shadowRadius: pressed
+            ? moderateWidthScale(2)
+            : moderateWidthScale(4),
+          elevation: pressed ? 2 : 7,
         }}
       >
         <View
           style={{
-            minHeight: heightScale(100),
             borderRadius: faceRadius,
-            backgroundColor: theme.buttonBack,
-            alignItems: "center",
-            justifyContent: "center",
-            paddingTop: moderateHeightScale(14),
-            paddingBottom: moderateHeightScale(12),
-            paddingHorizontal: moderateWidthScale(6),
-            borderWidth: 1,
-            borderTopColor: theme.darkGreenLight,
-            borderLeftColor: theme.darkGreenLight,
-            borderRightColor: theme.darkGreen,
-            borderBottomColor: theme.darkGreen,
+            backgroundColor: theme.black,
+            paddingBottom: pressed
+              ? moderateHeightScale(1)
+              : moderateHeightScale(4),
           }}
         >
-          <View style={{ marginBottom: moderateHeightScale(8) }}>
-            <Staff3DActionIcon
-              type={icon}
-              size={widthScale(36)}
-              color={cream}
-              shade={theme.darkGreen}
-            />
-          </View>
-          <Text
+          <View
             style={{
-              fontSize: fontSize.size13,
-              fontFamily: fonts.fontBold,
-              color: theme.white,
-              textAlign: "center",
-              textTransform: "capitalize",
+              minHeight: heightScale(50),
+              borderRadius: faceRadius,
+              backgroundColor: theme.buttonBack,
+              alignItems: "center",
+              justifyContent: "center",
+              paddingTop: moderateHeightScale(6),
+              paddingBottom: moderateHeightScale(6),
+              paddingHorizontal: moderateWidthScale(4),
+              borderWidth: 1.5,
+              borderTopColor: theme.darkGreenLight,
+              borderLeftColor: theme.darkGreenLight,
+              borderRightColor: theme.darkGreen,
+              borderBottomColor: theme.darkGreen,
             }}
           >
-            {label}
-          </Text>
+            <View style={{ marginBottom: moderateHeightScale(3) }}>
+              <Staff3DActionIcon
+                type={icon}
+                size={widthScale(22)}
+                color={cream}
+                shade={theme.darkGreen}
+              />
+            </View>
+            <Text
+              style={{
+                fontSize: fontSize.size10,
+                fontFamily: fonts.fontBold,
+                color: theme.white,
+                textAlign: "center",
+                textTransform: "capitalize",
+              }}
+            >
+              {label}
+            </Text>
+          </View>
         </View>
       </View>
     </Pressable>
   );
 }
+
+const AVATAR_SIZE = widthScale(92);
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
@@ -231,180 +245,449 @@ const createStyles = (theme: Theme) =>
       marginBottom: moderateHeightScale(16),
     },
     scrollContent: {
-      paddingBottom: moderateHeightScale(40),
+      paddingBottom: moderateHeightScale(36),
+      paddingTop: 0,
     },
-    profileSection: {
+    heroWrap: {
+      marginHorizontal: 0,
+      marginBottom: moderateHeightScale(18),
+      width: "100%",
+      alignSelf: "stretch",
+      zIndex: 1,
+    },
+    heroCard: {
+      width: "100%",
+      alignSelf: "stretch",
+      overflow: "hidden",
+      backgroundColor: theme.darkGreen,
+      borderBottomLeftRadius: moderateWidthScale(28),
+      borderBottomRightRadius: moderateWidthScale(28),
+    },
+    heroTop: {
+      flexDirection: "row",
       alignItems: "center",
-      paddingTop: moderateHeightScale(20),
-      paddingBottom: moderateHeightScale(16),
-      paddingHorizontal: moderateWidthScale(20),
+      paddingHorizontal: moderateWidthScale(18),
+      paddingTop: moderateHeightScale(14),
+      paddingBottom: moderateHeightScale(12),
+      gap: moderateWidthScale(14),
+    },
+    avatarRing: {
+      width: AVATAR_SIZE + moderateWidthScale(8),
+      height: AVATAR_SIZE + moderateWidthScale(8),
+      borderRadius: (AVATAR_SIZE + moderateWidthScale(8)) / 2,
+      padding: moderateWidthScale(3),
+      backgroundColor: theme.white15,
+      borderWidth: 2,
+      borderColor: theme.white50,
     },
     avatar: {
-      width: widthScale(104),
-      height: widthScale(104),
-      borderRadius: widthScale(104 / 2),
-      borderWidth: 2,
-      borderColor: theme.borderLight,
-      marginBottom: moderateHeightScale(14),
+      width: AVATAR_SIZE,
+      height: AVATAR_SIZE,
+      borderRadius: AVATAR_SIZE / 2,
+      overflow: "hidden",
       position: "relative",
-      shadowColor: theme.shadow,
-      shadowOffset: { width: 0, height: moderateHeightScale(4) },
-      shadowOpacity: 0.12,
-      shadowRadius: moderateWidthScale(8),
-      elevation: 4,
+      backgroundColor: theme.darkGreenLight,
     },
     avatarImage: {
       width: "100%",
       height: "100%",
-      borderRadius: widthScale(104 / 2),
-    },
-    staffName: {
-      fontSize: fontSize.size24,
-      fontFamily: fonts.fontBold,
-      color: theme.darkGreen,
-      marginBottom: moderateHeightScale(4),
-    },
-    description: {
-      fontSize: fontSize.size14,
-      fontFamily: fonts.fontRegular,
-      color: theme.lightGreen,
-      textAlign: "center",
-      paddingHorizontal: moderateWidthScale(12),
-    },
-    card: {
-      backgroundColor: theme.lightGreen1,
-      marginHorizontal: moderateWidthScale(20),
-      marginBottom: moderateHeightScale(16),
-      paddingHorizontal: moderateWidthScale(18),
-      paddingVertical: moderateHeightScale(16),
-      borderRadius: moderateWidthScale(16),
-    },
-    headerRightIcons: {
-      flexDirection: "row",
-      alignItems: "center",
-    },
-    headerEditIcon: {
-      marginLeft: moderateWidthScale(10),
-    },
-    sectionTitle: {
-      fontSize: fontSize.size18,
-      fontFamily: fonts.fontBold,
-      color: theme.darkGreen,
-      marginHorizontal: moderateWidthScale(20),
-      marginBottom: moderateHeightScale(10),
-    },
-    row: {
-      flexDirection: "row",
-      alignItems: "flex-start",
-      marginBottom: moderateHeightScale(10),
-    },
-    rowLast: {
-      marginBottom: 0,
-    },
-    label: {
-      fontSize: fontSize.size13,
-      fontFamily: fonts.fontBold,
-      color: theme.darkGreen,
-      width: widthScale(130),
-      paddingRight: moderateWidthScale(8),
-    },
-    value: {
-      flex: 1,
-      fontSize: fontSize.size13,
-      fontFamily: fonts.fontRegular,
-      color: theme.lightGreen,
-    },
-    closedText: {
-      fontSize: fontSize.size13,
-      fontFamily: fonts.fontRegular,
-      color: theme.lightGreen,
-      fontStyle: "italic",
-    },
-    hoursScroll: {
-      marginTop: moderateHeightScale(4),
-    },
-    hoursCardsContainer: {
-      paddingVertical: moderateHeightScale(4),
-      paddingHorizontal: moderateWidthScale(2),
-      gap: moderateWidthScale(12),
-    },
-    hoursCard: {
-      minWidth: widthScale(118),
-      paddingHorizontal: moderateWidthScale(14),
-      paddingVertical: moderateHeightScale(12),
-      borderRadius: moderateWidthScale(12),
-      backgroundColor: theme.background,
-      borderWidth: 1,
-      borderColor: theme.borderLine,
-      justifyContent: "center",
-      gap: moderateHeightScale(4),
-    },
-    hoursDay: {
-      fontSize: fontSize.size13,
-      fontFamily: fonts.fontBold,
-      color: theme.darkGreen,
-      textTransform: "capitalize",
-    },
-    hoursTime: {
-      fontSize: fontSize.size12,
-      fontFamily: fonts.fontRegular,
-      color: theme.lightGreen,
-    },
-    hoursBreak: {
-      fontSize: fontSize.size11,
-      fontFamily: fonts.fontRegular,
-      color: theme.lightGreen5,
-      marginTop: moderateHeightScale(2),
-    },
-    leaveCard: {
-      minWidth: widthScale(100),
-      minHeight: heightScale(72),
-      paddingHorizontal: moderateWidthScale(12),
-      paddingVertical: moderateHeightScale(12),
-      borderRadius: moderateWidthScale(12),
-      backgroundColor: theme.background,
-      borderWidth: 1,
-      borderColor: theme.borderLine,
-      justifyContent: "center",
-      gap: moderateHeightScale(4),
+      borderRadius: AVATAR_SIZE / 2,
     },
     statusDot: {
       position: "absolute",
-      right: moderateWidthScale(6),
-      bottom: moderateHeightScale(6),
-      width: widthScale(14),
-      height: widthScale(14),
-      borderRadius: widthScale(7),
-      borderWidth: 2,
-      borderColor: theme.background,
-      zIndex: 9999,
+      right: moderateWidthScale(2),
+      bottom: moderateHeightScale(2),
+      width: widthScale(15),
+      height: widthScale(15),
+      borderRadius: widthScale(8),
+      borderWidth: 2.5,
+      borderColor: theme.darkGreen,
+      zIndex: 2,
     },
-    invitationStatus: {
-      fontSize: fontSize.size13,
+    heroInfo: {
+      flex: 1,
+      justifyContent: "center",
+      gap: moderateHeightScale(6),
+    },
+    staffName: {
+      fontSize: fontSize.size22,
+      fontFamily: fonts.fontBold,
+      color: theme.white,
+      textTransform: "capitalize",
+    },
+    badgesRow: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      alignItems: "center",
+      gap: moderateWidthScale(6),
+    },
+    statusPill: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(5),
+      paddingHorizontal: moderateWidthScale(10),
+      paddingVertical: moderateHeightScale(5),
+      borderRadius: moderateWidthScale(999),
+      backgroundColor: theme.white15,
+    },
+    statusPillInactive: {
+      backgroundColor: theme.white15,
+    },
+    statusPillDot: {
+      width: widthScale(7),
+      height: widthScale(7),
+      borderRadius: widthScale(4),
+    },
+    statusPillText: {
+      fontSize: fontSize.size11,
       fontFamily: fonts.fontMedium,
-      color: theme.lightGreen,
+      color: theme.white,
+    },
+    ownerPill: {
+      paddingHorizontal: moderateWidthScale(10),
+      paddingVertical: moderateHeightScale(5),
+      borderRadius: moderateWidthScale(999),
+      backgroundColor: theme.selectCard,
+    },
+    ownerPillText: {
+      fontSize: fontSize.size11,
+      fontFamily: fonts.fontBold,
+      color: theme.white,
+    },
+    description: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontRegular,
+      color: theme.white70,
+      lineHeight: fontSize.size13 * 1.4,
+    },
+    heroStatsLine: {
+      flexDirection: "row",
+      alignItems: "center",
+      flexWrap: "wrap",
+      gap: moderateWidthScale(8),
+      marginTop: moderateHeightScale(2),
+    },
+    heroStatText: {
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontMedium,
+      color: theme.white70,
+    },
+    heroStatValue: {
+      fontFamily: fonts.fontBold,
+      color: theme.white,
+    },
+    heroStatDivider: {
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontMedium,
+      color: theme.white50,
+    },
+    heroMetrics: {
+      flexDirection: "row",
+      marginHorizontal: moderateWidthScale(16),
+      marginBottom: moderateHeightScale(14),
+      borderRadius: moderateWidthScale(14),
+      borderWidth: 1,
+      borderColor: theme.white15,
+      backgroundColor: theme.white15,
+      overflow: "hidden",
+    },
+    heroMetric: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+      paddingVertical: moderateHeightScale(10),
+      paddingHorizontal: moderateWidthScale(8),
+      gap: moderateHeightScale(2),
+    },
+    heroMetricDivider: {
+      borderRightWidth: 1,
+      borderRightColor: theme.white15,
+    },
+    heroMetricValue: {
+      fontSize: fontSize.size17,
+      fontFamily: fonts.fontBold,
+      color: theme.white,
+    },
+    heroMetricLabel: {
+      fontSize: fontSize.size11,
+      fontFamily: fonts.fontMedium,
+      color: theme.white70,
       textAlign: "center",
-      marginTop: moderateHeightScale(8),
-      paddingHorizontal: moderateWidthScale(16),
     },
-    invitationStatusPending: {
-      color: theme.orangeBrown,
+    inviteBanner: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingVertical: moderateHeightScale(12),
+      paddingHorizontal: moderateWidthScale(14),
+      borderRadius: moderateWidthScale(14),
+      backgroundColor: theme.lightGreen05,
+      borderWidth: 1,
+      borderColor: theme.borderLight,
+      gap: moderateWidthScale(10),
     },
-    reinviteLink: {
+    inviteBannerLeft: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(8),
+    },
+    inviteBannerText: {
+      flex: 1,
       fontSize: fontSize.size13,
       fontFamily: fonts.fontMedium,
-      color: theme.lightGreen,
-      textDecorationLine: "underline",
-      textDecorationColor: theme.lightGreen,
+      color: theme.darkGreen,
+    },
+    reinviteButton: {
+      paddingHorizontal: moderateWidthScale(14),
+      paddingVertical: moderateHeightScale(8),
+      borderRadius: moderateWidthScale(8),
+      backgroundColor: theme.selectCard,
+      minWidth: widthScale(78),
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    reinviteButtonDisabled: {
+      opacity: 0.7,
+    },
+    reinviteButtonText: {
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontBold,
+      color: theme.white,
     },
     actionsRow: {
       flexDirection: "row",
       alignItems: "stretch",
       justifyContent: "space-between",
-      marginHorizontal: moderateWidthScale(20),
-      marginBottom: moderateHeightScale(24),
-      marginTop: moderateHeightScale(2),
-      gap: moderateWidthScale(14),
+      paddingHorizontal: moderateWidthScale(16),
+      paddingBottom: moderateHeightScale(20),
+      gap: moderateWidthScale(10),
+    },
+    sectionContainer: {
+      marginBottom: moderateHeightScale(18),
+      paddingHorizontal: moderateWidthScale(16),
+      zIndex: 2,
+    },
+    sectionContainerFlush: {
+      marginBottom: moderateHeightScale(18),
+      paddingHorizontal: 0,
+      zIndex: 2,
+    },
+    sectionHeaderRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      marginBottom: moderateHeightScale(12),
+    },
+    sectionHeaderPadded: {
+      paddingHorizontal: moderateWidthScale(16),
+    },
+    sectionTitle: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontBold,
+      color: theme.darkGreen,
+      textTransform: "uppercase",
+      letterSpacing: 0.8,
+    },
+    sectionHint: {
+      fontSize: fontSize.size11,
+      fontFamily: fonts.fontMedium,
+      color: theme.lightGreen5,
+    },
+    contactPanel: {
+      backgroundColor: theme.lightGreen05,
+      borderRadius: moderateWidthScale(18),
+      borderWidth: 1,
+      borderColor: theme.borderLight,
+      overflow: "hidden",
+    },
+    contactRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      paddingVertical: moderateHeightScale(13),
+      paddingHorizontal: moderateWidthScale(14),
+      gap: moderateWidthScale(12),
+    },
+    contactRowDivider: {
+      borderBottomWidth: 1,
+      borderBottomColor: theme.borderLight,
+    },
+    contactIconWrap: {
+      width: moderateWidthScale(40),
+      height: moderateWidthScale(40),
+      borderRadius: moderateWidthScale(12),
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: theme.darkGreenLight,
+    },
+    contactTextWrap: {
+      flex: 1,
+      gap: moderateHeightScale(2),
+    },
+    contactLabel: {
+      fontSize: fontSize.size11,
+      fontFamily: fonts.fontMedium,
+      color: theme.lightGreen5,
+    },
+    contactValue: {
+      fontSize: fontSize.size15,
+      fontFamily: fonts.fontBold,
+      color: theme.darkGreen,
+    },
+    headerRightIcons: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(6),
+    },
+    headerIconButton: {
+      width: moderateWidthScale(32),
+      height: moderateWidthScale(32),
+      borderRadius: moderateWidthScale(10),
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: theme.white15,
+    },
+    hoursScroll: {
+      gap: moderateWidthScale(12),
+      paddingHorizontal: moderateWidthScale(16),
+    },
+    hoursCard: {
+      width: widthScale(144),
+      borderRadius: moderateWidthScale(16),
+      overflow: "hidden",
+      backgroundColor: theme.lightGreen05,
+      borderWidth: 1,
+      borderColor: theme.borderLight,
+    },
+    hoursCardToday: {
+      borderColor: theme.darkGreen,
+    },
+    hoursCardClosed: {
+      opacity: 0.72,
+    },
+    hoursDayBand: {
+      paddingHorizontal: moderateWidthScale(12),
+      paddingVertical: moderateHeightScale(9),
+      backgroundColor: theme.darkGreenLight,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: moderateWidthScale(8),
+    },
+    hoursDayBandToday: {
+      backgroundColor: theme.buttonBack,
+    },
+    hoursDayBandClosed: {
+      backgroundColor: theme.lightGreen4,
+    },
+    hoursDay: {
+      fontSize: fontSize.size14,
+      fontFamily: fonts.fontBold,
+      color: theme.white,
+      textTransform: "capitalize",
+      flex: 1,
+    },
+    hoursTodayTag: {
+      paddingHorizontal: moderateWidthScale(8),
+      paddingVertical: moderateHeightScale(3),
+      borderRadius: moderateWidthScale(999),
+      backgroundColor: theme.orangeBrown,
+    },
+    hoursTodayTagText: {
+      fontSize: fontSize.size10,
+      fontFamily: fonts.fontBold,
+      color: theme.white,
+    },
+    hoursBody: {
+      paddingHorizontal: moderateWidthScale(12),
+      paddingVertical: moderateHeightScale(12),
+      gap: moderateHeightScale(8),
+      minHeight: heightScale(92),
+    },
+    hoursTimeRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(6),
+    },
+    hoursTime: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontMedium,
+      color: theme.darkGreen,
+      flex: 1,
+      lineHeight: fontSize.size13 * 1.35,
+    },
+    hoursBreakChip: {
+      alignSelf: "flex-start",
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(4),
+      backgroundColor: theme.apptPeachBg,
+      borderRadius: moderateWidthScale(999),
+      paddingHorizontal: moderateWidthScale(10),
+      paddingVertical: moderateHeightScale(5),
+    },
+    hoursBreak: {
+      fontSize: fontSize.size11,
+      fontFamily: fonts.fontMedium,
+      color: theme.apptPeachAccent,
+    },
+    closedText: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontMedium,
+      color: theme.lightGreen5,
+      fontStyle: "italic",
+    },
+    leaveScroll: {
+      gap: moderateWidthScale(12),
+      paddingHorizontal: moderateWidthScale(16),
+    },
+    leaveCard: {
+      width: widthScale(168),
+      borderRadius: moderateWidthScale(16),
+      overflow: "hidden",
+      backgroundColor: theme.lightGreen05,
+      borderWidth: 1,
+      borderColor: theme.borderLight,
+    },
+    leaveTypeBand: {
+      paddingHorizontal: moderateWidthScale(12),
+      paddingVertical: moderateHeightScale(9),
+      backgroundColor: theme.darkGreenLight,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(8),
+    },
+    leaveTypeBandBreak: {
+      backgroundColor: theme.orangeBrown,
+    },
+    leaveType: {
+      fontSize: fontSize.size14,
+      fontFamily: fonts.fontBold,
+      color: theme.white,
+      flex: 1,
+    },
+    leaveBody: {
+      paddingHorizontal: moderateWidthScale(12),
+      paddingVertical: moderateHeightScale(12),
+      gap: moderateHeightScale(8),
+      minHeight: heightScale(92),
+    },
+    leaveRangeRow: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      gap: moderateWidthScale(6),
+    },
+    leaveRange: {
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontMedium,
+      color: theme.darkGreen,
+      flex: 1,
+      lineHeight: fontSize.size12 * 1.4,
+    },
+    leaveReason: {
+      fontSize: fontSize.size11,
+      fontFamily: fonts.fontRegular,
+      color: theme.lightGreen5,
     },
   });
 
@@ -475,6 +758,19 @@ function formatTime(time: string | null | undefined): string {
   return `${displayHour}:${minutes} ${ampm}`;
 }
 
+function getTodayDayName(): string {
+  const days = [
+    "sunday",
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+  ];
+  return days[new Date().getDay()];
+}
+
 export default function StaffDetail() {
   const { colors } = useTheme();
   const theme = colors as Theme;
@@ -493,16 +789,29 @@ export default function StaffDetail() {
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<StaffDetailData | null>(null);
   const [reinviting, setReinviting] = useState(false);
+  const dataRef = React.useRef<StaffDetailData | null>(null);
+  dataRef.current = data;
+
+  useEffect(() => {
+    setData(null);
+    setError(null);
+    setLoading(true);
+  }, [staffId]);
 
   const fetchStaffDetails = useCallback(async () => {
     if (!staffId) {
       setError(t("staffProfileNotFound"));
       setLoading(false);
+      setData(null);
       return;
     }
-    setLoading(true);
-    setError(null);
-    setData(null);
+
+    const hasExistingData = dataRef.current != null;
+    if (!hasExistingData) {
+      setLoading(true);
+      setError(null);
+    }
+
     try {
       const response = await ApiService.get<{
         success: boolean;
@@ -511,16 +820,20 @@ export default function StaffDetail() {
       }>(staffEndpoints.details(staffId));
 
       if (!response?.success || !response.data) {
-        setError(response?.message || t("staffProfileNotFound"));
-        setData(null);
+        if (!hasExistingData) {
+          setError(response?.message || t("staffProfileNotFound"));
+          setData(null);
+        }
       } else {
         setData(response.data);
         setError(null);
       }
     } catch (err: any) {
-      const apiMessage = err?.data?.message || err?.data?.error;
-      setError(apiMessage || err?.message || t("staffProfileNotFound"));
-      setData(null);
+      if (!hasExistingData) {
+        const apiMessage = err?.data?.message || err?.data?.error;
+        setError(apiMessage || err?.message || t("staffProfileNotFound"));
+        setData(null);
+      }
     } finally {
       setLoading(false);
     }
@@ -529,7 +842,7 @@ export default function StaffDetail() {
   useFocusEffect(
     useCallback(() => {
       fetchStaffDetails();
-    }, []),
+    }, [fetchStaffDetails]),
   );
 
   const handleEditPress = () => {
@@ -751,7 +1064,7 @@ export default function StaffDetail() {
     return (
       <View style={styles.container}>
         <StatusBar barStyle="light-content" />
-        <StackHeader title={t("staffDetail")} />
+        <StackHeader title="" showLine={false} />
         <View style={styles.loaderContainer}>
           <ActivityIndicator size="large" color={theme.primary} />
         </View>
@@ -763,7 +1076,7 @@ export default function StaffDetail() {
     return (
       <View style={styles.container}>
         <StatusBar barStyle="light-content" />
-        <StackHeader title={t("staffDetail")} />
+        <StackHeader title="" showLine={false} />
         <View style={styles.errorContainer}>
           <Text style={styles.errorText}>{error}</Text>
           <RetryButton onPress={fetchStaffDetails} loading={loading} />
@@ -776,7 +1089,7 @@ export default function StaffDetail() {
     return (
       <View style={styles.container}>
         <StatusBar barStyle="light-content" />
-        <StackHeader title={t("staffDetail")} />
+        <StackHeader title="" showLine={false} />
         <View style={styles.errorContainer}>
           <Text style={styles.errorText}>{t("staffProfileNotFound")}</Text>
           <RetryButton onPress={fetchStaffDetails} loading={loading} />
@@ -809,6 +1122,9 @@ export default function StaffDetail() {
 
   const isActive = Boolean(data.active);
   const totalAppointments = data.completed_appointments_count ?? 0;
+  const todayDay = getTodayDayName();
+  const openDaysCount = sortedHours.filter((wh) => !wh.closed).length;
+  const leaveCount = data.leaves?.length ?? 0;
   const isOwnerStaff =
     data.is_owner === true ||
     data.is_business_owner === true ||
@@ -820,11 +1136,54 @@ export default function StaffDetail() {
     data.invitation_token != null &&
     data.invitation_token !== "";
 
+  const contactRows: Array<{
+    key: string;
+    label: string;
+    value: string;
+    icon: React.ComponentProps<typeof MaterialIcons>["name"];
+    accent: string;
+    iconBg: string;
+  }> = [
+    {
+      key: "email",
+      label: t("email"),
+      value: data.email,
+      icon: "mail-outline",
+      accent: theme.buttonBack,
+      iconBg: theme.apptMintBg,
+    },
+    ...(data.business
+      ? [
+          {
+            key: "business",
+            label: t("business"),
+            value: data.business.title,
+            icon: "storefront" as const,
+            accent: theme.apptPeachAccent,
+            iconBg: theme.apptPeachBg,
+          },
+        ]
+      : []),
+    ...(staffPhone
+      ? [
+          {
+            key: "phone",
+            label: t("phone"),
+            value: staffPhone,
+            icon: "phone" as const,
+            accent: theme.darkGreen,
+            iconBg: theme.lightGreen1,
+          },
+        ]
+      : []),
+  ];
+
   return (
     <View style={styles.container}>
       <StatusBar barStyle="light-content" />
       <StackHeader
-        title={t("staffDetail")}
+        title=""
+        showLine={false}
         rightIcon={
           isBusinessRole ? (
             <View style={styles.headerRightIcons}>
@@ -832,10 +1191,11 @@ export default function StaffDetail() {
                 <TouchableOpacity
                   activeOpacity={0.7}
                   onPress={confirmRemoveYourself}
+                  style={styles.headerIconButton}
                 >
-                  <MaterialIcons
-                    name="person-remove"
-                    size={moderateWidthScale(20)}
+                  <Feather
+                    name="user-minus"
+                    size={moderateWidthScale(17)}
                     color={theme.white}
                   />
                 </TouchableOpacity>
@@ -843,10 +1203,11 @@ export default function StaffDetail() {
                 <TouchableOpacity
                   activeOpacity={0.7}
                   onPress={confirmDeleteStaff}
+                  style={styles.headerIconButton}
                 >
-                  <MaterialIcons
-                    name="delete-outline"
-                    size={moderateWidthScale(20)}
+                  <Feather
+                    name="trash-2"
+                    size={moderateWidthScale(17)}
                     color={theme.white}
                   />
                 </TouchableOpacity>
@@ -854,11 +1215,11 @@ export default function StaffDetail() {
               <TouchableOpacity
                 activeOpacity={0.7}
                 onPress={handleEditPress}
-                style={styles.headerEditIcon}
+                style={styles.headerIconButton}
               >
-                <MaterialIcons
-                  name="edit"
-                  size={moderateWidthScale(20)}
+                <Feather
+                  name="edit-3"
+                  size={moderateWidthScale(17)}
                   color={theme.white}
                 />
               </TouchableOpacity>
@@ -871,185 +1232,335 @@ export default function StaffDetail() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.profileSection}>
-          <View style={styles.avatar}>
-            <Image
-              source={{ uri: profileImageUrl }}
-              style={styles.avatarImage}
-              resizeMode="cover"
-            />
-            <View
-              style={[
-                styles.statusDot,
-                {
-                  backgroundColor: isActive
-                    ? theme.toggleActive
-                    : theme.lightGreen5,
-                },
-              ]}
-            />
-          </View>
-          <Text style={styles.staffName}>{data.name}</Text>
-          {isOwnerStaff ? (
-            <Text style={styles.invitationStatus}>{t("owner")}</Text>
-          ) : null}
-          {data.description ? (
-            <Text style={styles.description}>{data.description}</Text>
-          ) : null}
-          {showPendingInvite ? (
-            <>
-              <Text
-                style={[
-                  styles.invitationStatus,
-                  styles.invitationStatusPending,
-                ]}
-              >
-                {t("staffInvitationPending")}
-              </Text>
+        <View style={styles.heroWrap}>
+          <View style={styles.heroCard}>
+            <View style={styles.heroTop}>
+              <View style={styles.avatarRing}>
+                <View style={styles.avatar}>
+                  <Image
+                    source={{ uri: profileImageUrl }}
+                    style={styles.avatarImage}
+                    resizeMode="cover"
+                  />
+                  <View
+                    style={[
+                      styles.statusDot,
+                      {
+                        backgroundColor: isActive
+                          ? theme.toggleActive
+                          : theme.lightGreen5,
+                      },
+                    ]}
+                  />
+                </View>
+              </View>
 
+              <View style={styles.heroInfo}>
+                <Text style={styles.staffName} numberOfLines={2}>
+                  {data.name}
+                </Text>
+
+                <View style={styles.badgesRow}>
+                  <View
+                    style={[
+                      styles.statusPill,
+                      !isActive && styles.statusPillInactive,
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.statusPillDot,
+                        {
+                          backgroundColor: isActive
+                            ? theme.toggleActive
+                            : theme.lightGreen5,
+                        },
+                      ]}
+                    />
+                    <Text style={styles.statusPillText}>
+                      {isActive ? "Active" : "Inactive"}
+                    </Text>
+                  </View>
+                  {isOwnerStaff ? (
+                    <View style={styles.ownerPill}>
+                      <Text style={styles.ownerPillText}>{t("owner")}</Text>
+                    </View>
+                  ) : null}
+                </View>
+
+                {data.description ? (
+                  <Text style={styles.description} numberOfLines={2}>
+                    {data.description}
+                  </Text>
+                ) : null}
+              </View>
+            </View>
+
+            <View style={styles.heroMetrics}>
+              <View
+                style={[styles.heroMetric, styles.heroMetricDivider]}
+              >
+                <Text style={styles.heroMetricValue}>
+                  {String(totalAppointments)}
+                </Text>
+                <Text style={styles.heroMetricLabel}>{t("appointments")}</Text>
+              </View>
+              <View style={styles.heroMetric}>
+                <Text style={styles.heroMetricValue}>
+                  {String(openDaysCount)}
+                </Text>
+                <Text style={styles.heroMetricLabel}>{t("workingHours")}</Text>
+              </View>
+            </View>
+
+            <View style={styles.actionsRow}>
+              {!hideSelfStaffMessage && data?.user?.id != null ? (
+                <Staff3DActionButton
+                  label={t("message") || "Message"}
+                  icon="message"
+                  onPress={handleChatPress}
+                  theme={theme}
+                />
+              ) : null}
+
+              {staffPhone ? (
+                <Staff3DActionButton
+                  label={t("call") || "Call"}
+                  icon="call"
+                  onPress={handleCallNow}
+                  theme={theme}
+                />
+              ) : null}
+
+              <Staff3DActionButton
+                label={t("email") || "Email"}
+                icon="email"
+                onPress={handleEmailNow}
+                disabled={!data.email}
+                theme={theme}
+              />
+            </View>
+          </View>
+        </View>
+
+        {showPendingInvite ? (
+          <View style={styles.sectionContainer}>
+            <View style={styles.inviteBanner}>
+              <View style={styles.inviteBannerLeft}>
+                <MaterialIcons
+                  name="mail-outline"
+                  size={moderateWidthScale(18)}
+                  color={theme.darkGreen}
+                />
+                <Text style={styles.inviteBannerText} numberOfLines={2}>
+                  {t("staffInvitationPending")}
+                </Text>
+              </View>
               <TouchableOpacity
+                style={[
+                  styles.reinviteButton,
+                  reinviting && styles.reinviteButtonDisabled,
+                ]}
                 onPress={handleReinvite}
                 disabled={reinviting}
-                activeOpacity={0.7}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                activeOpacity={0.8}
               >
-                <Text style={[styles.invitationStatus, styles.reinviteLink]}>
-                  {reinviting ? t("sendingInvite") : t("reinvite")}
-                </Text>
+                {reinviting ? (
+                  <ActivityIndicator size="small" color={theme.white} />
+                ) : (
+                  <Text style={styles.reinviteButtonText}>
+                    {t("reinvite")}
+                  </Text>
+                )}
               </TouchableOpacity>
-            </>
-          ) : null}
-        </View>
-
-        <View style={styles.card}>
-          <View style={styles.row}>
-            <Text style={styles.label}>{t("email")}</Text>
-            <Text style={styles.value}>{data.email}</Text>
+            </View>
           </View>
-          {data.business ? (
-            <View style={styles.row}>
-              <Text style={styles.label}>{t("business")}</Text>
-              <Text style={styles.value}>{data.business.title}</Text>
+        ) : null}
+
+        <View style={styles.sectionContainer}>
+          <View style={styles.sectionHeaderRow}>
+            <Text style={styles.sectionTitle}>Contact info</Text>
+          </View>
+          {contactRows.length > 0 ? (
+            <View style={styles.contactPanel}>
+              {contactRows.map((row, index) => (
+                <View
+                  key={row.key}
+                  style={[
+                    styles.contactRow,
+                    index < contactRows.length - 1
+                      ? styles.contactRowDivider
+                      : null,
+                  ]}
+                >
+                  <View style={styles.contactIconWrap}>
+                    <MaterialIcons
+                      name={row.icon}
+                      size={moderateWidthScale(18)}
+                      color={theme.white}
+                    />
+                  </View>
+                  <View style={styles.contactTextWrap}>
+                    <Text style={styles.contactLabel}>{row.label}</Text>
+                    <Text style={styles.contactValue} numberOfLines={2}>
+                      {row.value}
+                    </Text>
+                  </View>
+                </View>
+              ))}
             </View>
           ) : null}
-          <View style={styles.row}>
-            <Text style={styles.label}>{t("completedAppointmentsCount")}</Text>
-            <Text style={styles.value}>{String(totalAppointments)}</Text>
-          </View>
-          <View style={[styles.row, !staffPhone ? styles.rowLast : null]}>
-            <Text style={styles.label}>{t("status")}</Text>
-            <Text style={styles.value}>{isActive ? "Active" : "Inactive"}</Text>
-          </View>
-          {staffPhone ? (
-            <View style={[styles.row, styles.rowLast]}>
-              <Text style={styles.label}>{t("phone")}</Text>
-              <Text style={styles.value}>{staffPhone}</Text>
-            </View>
-          ) : null}
-        </View>
-
-        <View style={styles.actionsRow}>
-          {!hideSelfStaffMessage && data?.user?.id != null ? (
-            <Staff3DActionButton
-              label={t("message") || "Message"}
-              icon="message"
-              onPress={handleChatPress}
-              theme={theme}
-            />
-          ) : null}
-
-          <Staff3DActionButton
-            label={t("call") || "Call"}
-            icon="call"
-            onPress={handleCallNow}
-            disabled={!staffPhone}
-            theme={theme}
-          />
-
-          <Staff3DActionButton
-            label={t("email") || "Email"}
-            icon="email"
-            onPress={handleEmailNow}
-            disabled={!data.email}
-            theme={theme}
-          />
         </View>
 
         {sortedHours.length > 0 ? (
-          <>
-            <Text style={styles.sectionTitle}>{t("workingHours")}</Text>
-            <View style={styles.card}>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={styles.hoursScroll}
-                contentContainerStyle={styles.hoursCardsContainer}
-              >
-                {sortedHours.map((wh) => {
-                  const breakHours = wh.break_hours || [];
-                  const hasBreaks = breakHours.length > 0;
+          <View style={styles.sectionContainerFlush}>
+            <View
+              style={[styles.sectionHeaderRow, styles.sectionHeaderPadded]}
+            >
+              <Text style={styles.sectionTitle}>{t("workingHours")}</Text>
+              <Text style={styles.sectionHint}>
+                {openDaysCount}/{sortedHours.length} open
+              </Text>
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.hoursScroll}
+            >
+              {sortedHours.map((wh) => {
+                const breakHours = wh.break_hours || [];
+                const hasBreaks = breakHours.length > 0;
+                const isToday = wh.day.toLowerCase() === todayDay;
 
-                  return (
-                    <View key={wh.id} style={styles.hoursCard}>
-                      <Text style={styles.hoursDay}>
+                return (
+                  <View
+                    key={wh.id}
+                    style={[
+                      styles.hoursCard,
+                      wh.closed && styles.hoursCardClosed,
+                      isToday && styles.hoursCardToday,
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.hoursDayBand,
+                        wh.closed && styles.hoursDayBandClosed,
+                        isToday && styles.hoursDayBandToday,
+                      ]}
+                    >
+                      <Text style={styles.hoursDay} numberOfLines={1}>
                         {capitalizeDay(wh.day)}
                       </Text>
+                      {isToday ? (
+                        <View style={styles.hoursTodayTag}>
+                          <Text style={styles.hoursTodayTagText}>Today</Text>
+                        </View>
+                      ) : null}
+                    </View>
+                    <View style={styles.hoursBody}>
                       {wh.closed ? (
                         <Text style={styles.closedText}>{t("closed")}</Text>
                       ) : (
                         <>
-                          <Text style={styles.hoursTime}>
-                            {formatTime(wh.opening_time)} –{" "}
-                            {formatTime(wh.closing_time)}
-                          </Text>
-                          {hasBreaks && (
-                            <Text style={styles.hoursBreak}>
-                              {`Break: ${formatTime(
-                                breakHours[0].start,
-                              )} – ${formatTime(breakHours[0].end)}${
-                                breakHours.length > 1
-                                  ? ` (+${breakHours.length - 1} more)`
-                                  : ""
-                              }`}
+                          <View style={styles.hoursTimeRow}>
+                            <MaterialIcons
+                              name="schedule"
+                              size={moderateWidthScale(14)}
+                              color={theme.buttonBack}
+                            />
+                            <Text style={styles.hoursTime}>
+                              {formatTime(wh.opening_time)} –{" "}
+                              {formatTime(wh.closing_time)}
                             </Text>
-                          )}
+                          </View>
+                          {hasBreaks ? (
+                            <View style={styles.hoursBreakChip}>
+                              <MaterialIcons
+                                name="free-breakfast"
+                                size={moderateWidthScale(12)}
+                                color={theme.apptPeachAccent}
+                              />
+                              <Text style={styles.hoursBreak}>
+                                {`${formatTime(breakHours[0].start)} – ${formatTime(
+                                  breakHours[0].end,
+                                )}${
+                                  breakHours.length > 1
+                                    ? ` (+${breakHours.length - 1})`
+                                    : ""
+                                }`}
+                              </Text>
+                            </View>
+                          ) : null}
                         </>
                       )}
                     </View>
-                  );
-                })}
-              </ScrollView>
-            </View>
-          </>
+                  </View>
+                );
+              })}
+            </ScrollView>
+          </View>
         ) : null}
 
-        {(data.leaves?.length ?? 0) > 0 ? (
-          <>
-            <Text style={styles.sectionTitle}>
-              {t("closeBreak") || "Close/Break"}
-            </Text>
-            <View style={styles.card}>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={styles.hoursScroll}
-                contentContainerStyle={styles.hoursCardsContainer}
-              >
-                {data.leaves!.map((leave) => (
-                  <View key={leave.id} style={styles.leaveCard}>
-                    <Text style={styles.hoursDay}>
-                      {leave.type === "break"
-                        ? t("break") || "Break"
-                        : t("close") || "Close"}
-                    </Text>
-                    <Text style={styles.hoursTime}>
-                      {formatLeaveRangeDisplay(leave)}
-                    </Text>
-                  </View>
-                ))}
-              </ScrollView>
+        {leaveCount > 0 ? (
+          <View style={styles.sectionContainerFlush}>
+            <View
+              style={[styles.sectionHeaderRow, styles.sectionHeaderPadded]}
+            >
+              <Text style={styles.sectionTitle}>
+                {t("closeBreak") || "Close/Break"}
+              </Text>
+              <Text style={styles.sectionHint}>{leaveCount}</Text>
             </View>
-          </>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.leaveScroll}
+            >
+              {data.leaves!.map((leave) => {
+                const isBreak = leave.type === "break";
+                return (
+                  <View key={leave.id} style={styles.leaveCard}>
+                    <View
+                      style={[
+                        styles.leaveTypeBand,
+                        isBreak ? styles.leaveTypeBandBreak : null,
+                      ]}
+                    >
+                      <MaterialIcons
+                        name={isBreak ? "free-breakfast" : "event-busy"}
+                        size={moderateWidthScale(16)}
+                        color={theme.white}
+                      />
+                      <Text style={styles.leaveType} numberOfLines={1}>
+                        {isBreak
+                          ? t("break") || "Break"
+                          : t("close") || "Close"}
+                      </Text>
+                    </View>
+                    <View style={styles.leaveBody}>
+                      <View style={styles.leaveRangeRow}>
+                        <MaterialIcons
+                          name="schedule"
+                          size={moderateWidthScale(14)}
+                          color={
+                            isBreak ? theme.apptPeachAccent : theme.buttonBack
+                          }
+                        />
+                        <Text style={styles.leaveRange}>
+                          {formatLeaveRangeDisplay(leave)}
+                        </Text>
+                      </View>
+                      {leave.reason ? (
+                        <Text style={styles.leaveReason} numberOfLines={2}>
+                          {leave.reason}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </View>
+                );
+              })}
+            </ScrollView>
+          </View>
         ) : null}
       </ScrollView>
     </View>

@@ -19,6 +19,7 @@ import {
   Linking,
   Dimensions,
   Modal,
+  Platform,
 } from "react-native";
 import { useRouter, useLocalSearchParams, useFocusEffect } from "expo-router";
 import { useTheme, useAppSelector, useAppDispatch } from "@/src/hooks/hooks";
@@ -74,22 +75,22 @@ import {
   EveningIcon,
   NightIcon,
   CloseIcon,
-  PeopleIcon,
 } from "@/assets/icons";
 import Button from "@/src/components/button";
 import FloatingInput from "@/src/components/floatingInput";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { MaterialIcons, Octicons } from "@expo/vector-icons";
 import { Feather } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
 import Animated, {
-  Extrapolation,
   interpolate,
-  useAnimatedScrollHandler,
   useAnimatedStyle,
   useSharedValue,
-  type SharedValue,
+  withSpring,
 } from "react-native-reanimated";
 import AddServiceBottomSheet from "@/src/components/AddServiceBottomSheet";
+import ImagePickerModal from "@/src/components/imagePickerModal";
+import { IMAGES } from "@/src/constant/images";
 import dayjs from "dayjs";
 import weekOfYear from "dayjs/plugin/weekOfYear";
 import isoWeek from "dayjs/plugin/isoWeek";
@@ -97,10 +98,11 @@ import isoWeek from "dayjs/plugin/isoWeek";
 dayjs.extend(weekOfYear);
 dayjs.extend(isoWeek);
 
-const STAFF_CARD_WIDTH = widthScale(152);
-const STAFF_CARD_GAP = moderateWidthScale(22);
+const STAFF_CARD_WIDTH = widthScale(140);
+const STAFF_CARD_HEIGHT = heightScale(168);
+const STAFF_CARD_GAP = moderateWidthScale(14);
 const STAFF_LIST_PADDING = moderateWidthScale(20);
-const STAFF_SCREEN_WIDTH = Dimensions.get("window").width;
+const DEFAULT_AVATAR_URL = process.env.EXPO_PUBLIC_DEFAULT_AVATAR_IMAGE ?? "";
 
 type StaffCarouselItem = {
   id: string;
@@ -461,20 +463,57 @@ const createStyles = (theme: Theme) => {
       flexDirection: "row",
       gap: STAFF_CARD_GAP,
       paddingHorizontal: STAFF_LIST_PADDING,
-      paddingBottom: moderateHeightScale(6),
+      paddingBottom: moderateHeightScale(10),
+      paddingTop: moderateHeightScale(4),
+    },
+    staffCardWrap: {
+      width: STAFF_CARD_WIDTH,
+    },
+    staffCardShell: {
+      width: STAFF_CARD_WIDTH,
+      borderRadius: moderateWidthScale(14),
+      backgroundColor:
+        Platform.OS === "android" ? theme.lightGreen05 : theme.lightGreen1,
+      paddingBottom:
+        Platform.OS === "android"
+          ? moderateHeightScale(2)
+          : moderateHeightScale(3),
     },
     staffCard: {
       width: STAFF_CARD_WIDTH,
-      minHeight: heightScale(176),
-      backgroundColor: theme.white,
-      borderRadius: moderateWidthScale(18),
-      paddingTop: moderateHeightScale(16),
-      paddingBottom: moderateHeightScale(14),
-      paddingHorizontal: moderateWidthScale(12),
-      alignItems: "center",
+      height: STAFF_CARD_HEIGHT,
+      backgroundColor: theme.emptyProfileImage,
+      borderRadius: moderateWidthScale(14),
+      overflow: "hidden",
       borderWidth: 1.5,
       borderColor: theme.borderLight,
       position: "relative",
+    },
+    staffCardShadow: {
+      ...Platform.select({
+        ios: {
+          shadowColor: theme.shadow,
+          shadowOffset: {
+            width: 0,
+            height: moderateHeightScale(2),
+          },
+          shadowOpacity: 0.1,
+          shadowRadius: moderateWidthScale(3),
+        },
+        android: {
+          elevation: 1,
+          shadowColor: theme.lightGreen2,
+        },
+        default: {
+          shadowColor: theme.shadow,
+          shadowOffset: {
+            width: 0,
+            height: moderateHeightScale(2),
+          },
+          shadowOpacity: 0.1,
+          shadowRadius: moderateWidthScale(3),
+        },
+      }),
     },
     shadow: {
       shadowColor: theme.shadow,
@@ -488,92 +527,116 @@ const createStyles = (theme: Theme) => {
     },
     staffCardSelected: {
       borderColor: theme.orangeBrown,
-      backgroundColor: theme.orangeBrown01,
+      borderWidth: 2,
     },
-    staffImageWrapper: {
-      position: "relative",
-      width: widthScale(78),
-      height: widthScale(78),
-      justifyContent: "center",
-      alignItems: "center",
-      marginBottom: moderateHeightScale(12),
+    staffCardSelectedShadow: {
+      ...Platform.select({
+        ios: {
+          shadowColor: theme.orangeBrown,
+          shadowOffset: {
+            width: 0,
+            height: moderateHeightScale(4),
+          },
+          shadowOpacity: 0.28,
+          shadowRadius: moderateWidthScale(8),
+        },
+        android: {
+          elevation: 4,
+          shadowColor: theme.orangeBrown,
+        },
+        default: {
+          shadowColor: theme.orangeBrown,
+          shadowOffset: {
+            width: 0,
+            height: moderateHeightScale(4),
+          },
+          shadowOpacity: 0.28,
+          shadowRadius: moderateWidthScale(8),
+        },
+      }),
     },
     staffImage: {
-      width: widthScale(78),
-      height: widthScale(78),
-      borderRadius: widthScale(78 / 2),
+      ...StyleSheet.absoluteFillObject,
+      width: "100%",
+      height: "100%",
       backgroundColor: theme.emptyProfileImage,
-      borderWidth: 2,
-      borderColor: theme.borderLight,
-      overflow: "hidden",
     },
-    staffAnyoneAvatar: {
-      width: widthScale(78),
-      height: widthScale(78),
-      borderRadius: widthScale(78 / 2),
-      backgroundColor: theme.lightGreen07,
-      alignItems: "center",
-      justifyContent: "center",
-      borderWidth: 2,
-      borderColor: theme.borderLight,
-      overflow: "hidden",
-    },
-    staffStatusDot: {
+    staffRadio: {
       position: "absolute",
-      bottom: 2,
-      right: 2,
-      width: moderateWidthScale(12),
-      height: moderateWidthScale(12),
-      borderRadius: moderateWidthScale(12) / 2,
+      top: moderateHeightScale(8),
+      right: moderateWidthScale(8),
+      width: moderateWidthScale(20),
+      height: moderateWidthScale(20),
+      borderRadius: moderateWidthScale(10),
       borderWidth: 2,
       borderColor: theme.white,
-      zIndex: 9999,
-    },
-    staffStatusDotActive: {
-      backgroundColor: theme.toggleActive,
-    },
-    staffStatusDotInactive: {
-      backgroundColor: theme.lightGreen5,
-    },
-    staffInfo: {
-      width: "100%",
+      backgroundColor: theme.lightGreen22,
       alignItems: "center",
-      paddingHorizontal: moderateWidthScale(2),
+      justifyContent: "center",
+      zIndex: 2,
+    },
+    staffRadioSelected: {
+      borderColor: theme.orangeBrown,
+      backgroundColor: theme.white,
+    },
+    staffRadioInner: {
+      width: moderateWidthScale(10),
+      height: moderateWidthScale(10),
+      borderRadius: moderateWidthScale(5),
+      backgroundColor: theme.orangeBrown,
+    },
+    staffInfoStrip: {
+      position: "absolute",
+      left: 0,
+      right: 0,
+      bottom: 0,
+      paddingHorizontal: moderateWidthScale(10),
+      paddingTop: moderateHeightScale(52),
+      paddingBottom: moderateHeightScale(10),
+      justifyContent: "flex-end",
+      gap: moderateHeightScale(2),
     },
     staffNameRow: {
       flexDirection: "row",
       alignItems: "center",
-      justifyContent: "center",
       gap: moderateWidthScale(4),
-      marginBottom: moderateHeightScale(4),
+      width: "100%",
     },
     staffName: {
-      fontSize: fontSize.size15,
+      flexShrink: 1,
+      fontSize: fontSize.size13,
       fontFamily: fonts.fontBold,
-      color: theme.darkGreen,
-      marginBottom: moderateHeightScale(4),
-      textAlign: "center",
+      color: theme.white,
       textTransform: "capitalize",
+      textShadowColor: theme.black,
+      textShadowOffset: { width: 0, height: 1 },
+      textShadowRadius: 6,
     },
     staffNameAnyone: {
-      fontSize: fontSize.size15,
+      flexShrink: 1,
+      fontSize: fontSize.size13,
       fontFamily: fonts.fontBold,
-      color: theme.darkGreen,
-      textAlign: "center",
+      color: theme.white,
       textTransform: "none",
+      textShadowColor: theme.black,
+      textShadowOffset: { width: 0, height: 1 },
+      textShadowRadius: 6,
     },
     staffAnyoneInfoButton: {
-      width: moderateWidthScale(18),
-      height: moderateWidthScale(18),
-      borderRadius: moderateWidthScale(9),
+      width: moderateWidthScale(16),
+      height: moderateWidthScale(16),
+      borderRadius: moderateWidthScale(8),
       alignItems: "center",
       justifyContent: "center",
     },
     staffExperience: {
-      fontSize: fontSize.size13,
+      fontSize: fontSize.size11,
       fontFamily: fonts.fontRegular,
-      color: theme.lightGreen,
-      textAlign: "center",
+      color: theme.white,
+      width: "100%",
+      textShadowColor: theme.black,
+      textShadowOffset: { width: 0, height: 1 },
+      textShadowRadius: 6,
     },
     staffEmptyText: {
       fontSize: fontSize.size14,
@@ -581,29 +644,6 @@ const createStyles = (theme: Theme) => {
       color: theme.lightGreen,
       paddingHorizontal: moderateWidthScale(20),
       paddingVertical: moderateHeightScale(8),
-    },
-    radioButton: {
-      position: "absolute",
-      top: moderateHeightScale(10),
-      right: moderateWidthScale(10),
-      width: moderateWidthScale(22),
-      height: moderateWidthScale(22),
-      borderRadius: moderateWidthScale(11),
-      borderWidth: 2,
-      borderColor: theme.lightGreen2,
-      alignItems: "center",
-      justifyContent: "center",
-      backgroundColor: theme.white,
-      zIndex: 2,
-    },
-    radioButtonSelected: {
-      borderColor: theme.orangeBrown,
-    },
-    radioButtonInner: {
-      width: moderateWidthScale(10),
-      height: moderateWidthScale(10),
-      borderRadius: moderateWidthScale(5),
-      backgroundColor: theme.orangeBrown,
     },
     anyoneHintOverlay: {
       flex: 1,
@@ -1357,10 +1397,8 @@ const createStyles = (theme: Theme) => {
   });
 };
 
-type StaffFadeCardProps = {
+type StaffCardProps = {
   staff: StaffCarouselItem;
-  cardOffset: number;
-  scrollX: SharedValue<number>;
   isSelected: boolean;
   styles: ReturnType<typeof createStyles>;
   theme: Theme;
@@ -1369,122 +1407,134 @@ type StaffFadeCardProps = {
   onAnyoneInfoPress: () => void;
 };
 
-function StaffFadeCard({
+function StaffCard({
   staff,
-  cardOffset,
-  scrollX,
   isSelected,
   styles,
   theme,
   ownerLabel,
   onSelect,
   onAnyoneInfoPress,
-}: StaffFadeCardProps) {
+}: StaffCardProps) {
   const isAnyone = staff.id === "anyone";
-  const isActive = staff.active;
+  const imageUri = staff.image || DEFAULT_AVATAR_URL;
+  const selectProgress = useSharedValue(isSelected ? 1 : 0);
+  const pressScale = useSharedValue(1);
 
-  const fadeStyle = useAnimatedStyle(() => {
-    const x = STAFF_LIST_PADDING + cardOffset - scrollX.value;
-    const fadeZone = STAFF_CARD_WIDTH * 0.55;
-    const opacity = interpolate(
-      x,
-      [
-        -fadeZone,
-        0,
-        STAFF_LIST_PADDING,
-        STAFF_SCREEN_WIDTH - STAFF_CARD_WIDTH - STAFF_LIST_PADDING,
-        STAFF_SCREEN_WIDTH - STAFF_CARD_WIDTH,
-        STAFF_SCREEN_WIDTH + fadeZone,
-      ],
-      [0.35, 0.55, 1, 1, 0.55, 0.35],
-      Extrapolation.CLAMP,
-    );
+  useEffect(() => {
+    selectProgress.value = withSpring(isSelected ? 1 : 0, {
+      damping: 16,
+      stiffness: 220,
+      mass: 0.7,
+    });
+  }, [isSelected, selectProgress]);
 
-    return { opacity };
-  });
+  const pressStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: pressScale.value }],
+  }));
+
+  const radioInnerStyle = useAnimatedStyle(() => ({
+    opacity: selectProgress.value,
+    transform: [
+      {
+        scale: interpolate(selectProgress.value, [0, 1], [0.4, 1]),
+      },
+    ],
+  }));
+
+  const handlePressIn = () => {
+    pressScale.value = withSpring(0.97, {
+      damping: 18,
+      stiffness: 320,
+    });
+  };
+
+  const handlePressOut = () => {
+    pressScale.value = withSpring(1, {
+      damping: 14,
+      stiffness: 260,
+    });
+  };
 
   return (
-    <Animated.View style={fadeStyle}>
-      <TouchableOpacity
-        activeOpacity={0.7}
+    <Animated.View style={[styles.staffCardWrap, pressStyle]}>
+      <View
         style={[
-          styles.staffCard,
-          styles.shadow,
-          isSelected && styles.staffCardSelected,
+          styles.staffCardShell,
+          isSelected ? styles.staffCardSelectedShadow : styles.staffCardShadow,
         ]}
-        onPress={() => onSelect(staff.id)}
       >
-        <View
-          style={[
-            styles.radioButton,
-            isSelected && styles.radioButtonSelected,
-          ]}
+        <Pressable
+          style={[styles.staffCard, isSelected && styles.staffCardSelected]}
+          onPress={() => onSelect(staff.id)}
+          onPressIn={handlePressIn}
+          onPressOut={handlePressOut}
         >
-          {isSelected && <View style={styles.radioButtonInner} />}
-        </View>
+          <Image
+            source={isAnyone ? IMAGES.anyoneStaff : { uri: imageUri }}
+            style={styles.staffImage}
+            resizeMode="cover"
+          />
 
-        {isAnyone ? (
-          <View style={styles.staffImageWrapper}>
-            <View style={styles.staffAnyoneAvatar}>
-              <PeopleIcon
-                width={widthScale(34)}
-                height={heightScale(34)}
-                color={theme.darkGreen}
-              />
-            </View>
+          <View
+            style={[
+              styles.staffRadio,
+              isSelected && styles.staffRadioSelected,
+            ]}
+          >
+            <Animated.View style={[styles.staffRadioInner, radioInnerStyle]} />
           </View>
-        ) : (
-          <View style={styles.staffImageWrapper}>
-            <Image
-              source={{ uri: staff.image || "" }}
-              style={styles.staffImage}
-            />
-            <View
-              style={[
-                styles.staffStatusDot,
-                isActive
-                  ? styles.staffStatusDotActive
-                  : styles.staffStatusDotInactive,
-              ]}
-            />
-          </View>
-        )}
 
-        <View style={styles.staffInfo}>
-          {isAnyone ? (
-            <>
-              <View style={styles.staffNameRow}>
-                <Text style={styles.staffNameAnyone}>Anyone</Text>
-                <TouchableOpacity
-                  style={styles.staffAnyoneInfoButton}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  onPress={onAnyoneInfoPress}
-                >
-                  <MaterialIcons
-                    name="info-outline"
-                    size={moderateWidthScale(14)}
-                    color={theme.lightGreen}
-                  />
-                </TouchableOpacity>
-              </View>
-              <Text style={styles.staffExperience} numberOfLines={2}>
-                Any available staff
-              </Text>
-            </>
-          ) : (
-            <>
-              <Text style={styles.staffName}>
-                {staff.is_owner ? `${staff.name} · ${ownerLabel}` : staff.name}
-              </Text>
-              {staff.experience ? (
-                <Text style={styles.staffExperience} numberOfLines={2}>
-                  {staff.experience}
+          <LinearGradient
+            colors={[
+              "transparent",
+              theme.lightGreen5,
+              theme.lightGreen,
+              theme.black,
+            ]}
+            locations={[0, 0.35, 0.7, 1]}
+            style={styles.staffInfoStrip}
+            pointerEvents="box-none"
+          >
+            {isAnyone ? (
+              <>
+                <View style={styles.staffNameRow}>
+                  <Text style={styles.staffNameAnyone} numberOfLines={1}>
+                    Anyone
+                  </Text>
+                  <TouchableOpacity
+                    style={styles.staffAnyoneInfoButton}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    onPress={onAnyoneInfoPress}
+                  >
+                    <MaterialIcons
+                      name="info-outline"
+                      size={moderateWidthScale(14)}
+                      color={theme.white}
+                    />
+                  </TouchableOpacity>
+                </View>
+                <Text style={styles.staffExperience} numberOfLines={1}>
+                  Any available staff
                 </Text>
-              ) : null}
-            </>
-          )}
-        </View>
-      </TouchableOpacity>
+              </>
+            ) : (
+              <>
+                <Text style={styles.staffName} numberOfLines={1}>
+                  {staff.is_owner
+                    ? `${staff.name} · ${ownerLabel}`
+                    : staff.name}
+                </Text>
+                {staff.experience ? (
+                  <Text style={styles.staffExperience} numberOfLines={1}>
+                    {staff.experience}
+                  </Text>
+                ) : null}
+              </>
+            )}
+          </LinearGradient>
+        </Pressable>
+      </View>
     </Animated.View>
   );
 }
@@ -1614,6 +1664,8 @@ export default function BookingNow() {
   const [slotsError, setSlotsError] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [tryOnImageUrls, setTryOnImageUrls] = useState<string[]>([]);
+  const [galleryImageUris, setGalleryImageUris] = useState<string[]>([]);
+  const [imagePickerVisible, setImagePickerVisible] = useState(false);
   const [rescheduleLoading, setRescheduleLoading] = useState(false);
   const hasInitializedReschedulePreset = useRef(false);
   const hasScrolledToRescheduleSlot = useRef(false);
@@ -1636,7 +1688,9 @@ export default function BookingNow() {
   useFocusEffect(
     useCallback(() => {
       if (bookingTryOnFromRedux?.length) {
-        setTryOnImageUrls([...bookingTryOnFromRedux]);
+        setTryOnImageUrls(
+          bookingTryOnFromRedux.filter((u) => /^https?:\/\//i.test(u)),
+        );
         dispatch(clearBookingTryOnImageUrls());
       }
     }, [bookingTryOnFromRedux, dispatch]),
@@ -1882,9 +1936,6 @@ export default function BookingNow() {
           .filter((staff: any) => staff.invitation_status === "accepted")
           .map((staff: any) => {
             // Construct image URL from API response
-            const DEFAULT_AVATAR_URL =
-              process.env.EXPO_PUBLIC_DEFAULT_AVATAR_IMAGE ?? "";
-
             let image = DEFAULT_AVATAR_URL;
             if (staff.avatar) {
               const isAbsoluteUrl =
@@ -2328,7 +2379,7 @@ export default function BookingNow() {
       id: "anyone",
       name: "Anyone",
       experience: "Any available staff" as string | number | null,
-      image: null as string | null,
+      image: null,
       active: null as boolean | null,
       is_owner: false,
     };
@@ -2354,20 +2405,6 @@ export default function BookingNow() {
 
     return showAnyone ? [anyoneItem, ...filteredStaff] : filteredStaff;
   }, [staffMembers, staffSearchQuery]);
-
-  const staffScrollX = useSharedValue(0);
-  const staffScrollHandler = useAnimatedScrollHandler({
-    onScroll: (event) => {
-      staffScrollX.value = event.contentOffset.x;
-    },
-  });
-  const staffCardOffsets = useMemo(() => {
-    return staffList.map((_, index) => index * (STAFF_CARD_WIDTH + STAFF_CARD_GAP));
-  }, [staffList]);
-
-  useEffect(() => {
-    staffScrollX.value = 0;
-  }, [staffSearchQuery, staffScrollX]);
 
   const totalPrice = selectedServices.reduce(
     (sum, service) => sum + service.price,
@@ -2542,20 +2579,17 @@ export default function BookingNow() {
             {staffList.length === 0 ? (
               <Text style={styles.staffEmptyText}>No staff members found</Text>
             ) : (
-              <Animated.ScrollView
+              <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.staffList}
-                onScroll={staffScrollHandler}
-                scrollEventThrottle={16}
                 nestedScrollEnabled
+                decelerationRate="fast"
               >
-                {staffList.map((staff, index) => (
-                  <StaffFadeCard
+                {staffList.map((staff) => (
+                  <StaffCard
                     key={staff.id}
                     staff={staff}
-                    cardOffset={staffCardOffsets[index] ?? 0}
-                    scrollX={staffScrollX}
                     isSelected={selectedStaff === staff.id}
                     styles={styles}
                     theme={theme}
@@ -2564,7 +2598,7 @@ export default function BookingNow() {
                     onAnyoneInfoPress={() => setShowAnyoneHint(true)}
                   />
                 ))}
-              </Animated.ScrollView>
+              </ScrollView>
             )}
 
             <Modal
@@ -3015,16 +3049,13 @@ export default function BookingNow() {
                   size={moderateWidthScale(14)}
                   color={theme.darkGreen}
                 />
-                <Text style={styles.sectionTitleTryon}>
-                  Attach try-on image{" "}
-                  <Text style={styles.sectionSubTitleTryon}>(optional)</Text>
-                </Text>
+                <Text style={styles.sectionTitleTryon}>Attach image</Text>
               </View>
             </View>
 
             <View style={styles.tryOnImagesRow}>
               {tryOnImageUrls.map((uri, index) => (
-                <View key={`${uri}-${index}`} style={styles.tryOnImageBox}>
+                <View key={`tryon-${uri}-${index}`} style={styles.tryOnImageBox}>
                   <Image
                     source={{ uri }}
                     style={styles.tryOnImageThumb}
@@ -3047,15 +3078,36 @@ export default function BookingNow() {
                   </TouchableOpacity>
                 </View>
               ))}
+              {galleryImageUris.map((uri, index) => (
+                <View
+                  key={`gallery-${uri}-${index}`}
+                  style={styles.tryOnImageBox}
+                >
+                  <Image
+                    source={{ uri }}
+                    style={styles.tryOnImageThumb}
+                    resizeMode="cover"
+                  />
+                  <TouchableOpacity
+                    style={styles.tryOnImageRemoveBtn}
+                    onPress={() =>
+                      setGalleryImageUris((prev) =>
+                        prev.filter((_, i) => i !== index),
+                      )
+                    }
+                    activeOpacity={0.7}
+                  >
+                    <Feather
+                      name="x"
+                      size={moderateWidthScale(14)}
+                      color={theme.white}
+                    />
+                  </TouchableOpacity>
+                </View>
+              ))}
               <TouchableOpacity
                 style={styles.tryOnPlusBox}
-                onPress={() => {
-                  dispatch(setBookingTryOnPreselectedUrls(tryOnImageUrls));
-                  router.push({
-                    pathname: "/aiRequests",
-                    params: { returnTo: "booking" },
-                  });
-                }}
+                onPress={() => setImagePickerVisible(true)}
                 activeOpacity={0.7}
               >
                 <Feather
@@ -3505,6 +3557,10 @@ export default function BookingNow() {
                       tryOnImageUrls.length > 0
                         ? JSON.stringify(tryOnImageUrls)
                         : "",
+                    gallery_image_uris:
+                      galleryImageUris.length > 0
+                        ? JSON.stringify(galleryImageUris)
+                        : "",
                     selected_subscription_service_ids: JSON.stringify(
                       selectedSubscriptionServiceIds,
                     ),
@@ -3542,6 +3598,10 @@ export default function BookingNow() {
                     tryOnImageUrls.length > 0
                       ? JSON.stringify(tryOnImageUrls)
                       : "",
+                  gallery_image_uris:
+                    galleryImageUris.length > 0
+                      ? JSON.stringify(galleryImageUris)
+                      : "",
                   subscription_plan_type: subscriptionPlanType ?? "",
                 },
               });
@@ -3557,6 +3617,27 @@ export default function BookingNow() {
         services={allServices}
         selectedServiceIds={selectedServiceIds}
         onUpdateServices={handleUpdateSelectedServices}
+      />
+      <ImagePickerModal
+        visible={imagePickerVisible}
+        onClose={() => setImagePickerVisible(false)}
+        allowsMultipleSelection
+        showCameraOption={false}
+        showTryOnOption
+        onFromTryOnPress={() => {
+          setImagePickerVisible(false);
+          dispatch(setBookingTryOnPreselectedUrls(tryOnImageUrls));
+          router.push({
+            pathname: "/aiRequests",
+            params: { returnTo: "booking" },
+          });
+        }}
+        onImageSelected={(uri) => {
+          setGalleryImageUris((prev) => [...prev, uri]);
+        }}
+        onImagesSelected={(uris) => {
+          setGalleryImageUris((prev) => [...prev, ...uris]);
+        }}
       />
     </SafeAreaView>
   );

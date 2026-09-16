@@ -9,6 +9,12 @@ export type NotificationSubType =
   | "appointment_cancelled_refunded"
   | "appointment_reminder"
   | "appointment_completed"
+  | "appointment_outcome_needed"
+  | "appointment_outcome_summary"
+  | "appointment_no_show"
+  | "appointment_outcome_corrected"
+  | "appointment_fee_charge_failed"
+  | "appointment_cancelled_fee_charged"
   | "payment_request"
   | "review_request"
   | "tip_request"
@@ -20,7 +26,8 @@ export type NotificationSubType =
   | "affiliation_request_cancelled"
   | "affiliation_removed"
   | "plan_upgraded"
-  | "solo_switch";
+  | "solo_switch"
+  | "business_availability_sync";
 
 export type NotificationNavigationData = {
   type?: string | null;
@@ -51,11 +58,14 @@ function getNotificationSubType(
  * and pendingNotificationNavigation (cold start after splash).
  * - type "message" + model_id + sender → chatBox
  * - type "appointment" + model_id → bookingDetailsById
+ * - type "appointment_outcomes" + model_id → bookingDetailsById (else home)
  * - type "ai_memory" → Profile → AI Tools → Memories (panel: back first, then chain)
  * - type "airequest" + job_id → aiRequests, then aiResults for that job
  * - type "manageSubscriptionList" → no navigation (Stripe Connect Setup Complete; informational only)
  * - type "subscription" (customer role) → Profile → Customer subscriptions
  * - type "subscription" (business role) → Profile → Subscription
+ * - type "availability" (staff) → Profile → Staff availability
+ * - type "availability" (business) → Profile → Business setup availability
  * - type "affiliation" (host) → Profile → Affiliation requests
  * - type "affiliation" (solo) → Profile → Edit profile
  * - type "business" | "service" + model_id (customer role) → businessDetail
@@ -68,6 +78,10 @@ const AFFILIATION_REQUESTS_PATH =
   "/(main)/dashboard/(account)/(businessProfileSettings)/affiliationRequests";
 const EDIT_PROFILE_PATH =
   "/(main)/dashboard/(account)/(profile)/editProfile";
+const STAFF_AVAILABILITY_PATH =
+  "/(main)/dashboard/(account)/staffAvailability";
+const BUSINESS_AVAILABILITY_PATH =
+  "/(main)/dashboard/(account)/(businessProfileSettings)/setupAvailability";
 
 function navigateToAiMemoriesViaProfileAndTools(router: Router): void {
   router.push("/(main)/dashboard/(account)");
@@ -229,6 +243,27 @@ export function navigateFromNotificationData(
     }
   }
 
+  if (type === "appointment_outcomes") {
+    const modelId = data.model_id as number | undefined;
+    if (modelId != null) {
+      router.push({
+        pathname: "/(main)/bookingDetailsById",
+        params: { bookingId: String(modelId) },
+      });
+      Logger.log(
+        "------>navigateFromNotificationData (appointment_outcomes) -> bookingDetailsById",
+        { bookingId: modelId, subType, count: data.count },
+      );
+      return;
+    }
+    router.push("/(main)/dashboard/(home)");
+    Logger.log(
+      "------>navigateFromNotificationData (appointment_outcomes) -> home",
+      { count: data.count },
+    );
+    return;
+  }
+
   if (type === "appointment") {
     const modelId = data.model_id as number | undefined;
     if (modelId != null) {
@@ -262,6 +297,20 @@ export function navigateFromNotificationData(
           });
           Logger.log(
             "------>navigateFromNotificationData (payment_request) -> bookingDetailsById",
+            { bookingId: modelId },
+          );
+          return;
+
+        case "appointment_outcome_needed":
+          router.push({
+            pathname: "/(main)/bookingDetailsById",
+            params: {
+              bookingId: String(modelId),
+              openOutcome: "1",
+            },
+          });
+          Logger.log(
+            "------>navigateFromNotificationData (appointment_outcome_needed) -> bookingDetailsById",
             { bookingId: modelId },
           );
           return;
@@ -374,6 +423,35 @@ export function navigateFromNotificationData(
         {
           model_id: data.model_id,
           event: data.event,
+          userRole,
+          fromInAppList: options?.fromInAppList ?? false,
+        },
+      );
+      return;
+    }
+  }
+
+  if (type === "availability") {
+    const userRole = store.getState().user.userRole;
+    const availabilityPath =
+      userRole === "staff"
+        ? STAFF_AVAILABILITY_PATH
+        : userRole === "business"
+          ? BUSINESS_AVAILABILITY_PATH
+          : null;
+
+    if (availabilityPath) {
+      navigateViaProfileFromNotification(
+        router,
+        availabilityPath,
+        options?.fromInAppList,
+      );
+      Logger.log(
+        `------>navigateFromNotificationData (availability) -> account -> ${
+          userRole === "staff" ? "staffAvailability" : "setupAvailability"
+        }`,
+        {
+          subType,
           userRole,
           fromInAppList: options?.fromInAppList ?? false,
         },
