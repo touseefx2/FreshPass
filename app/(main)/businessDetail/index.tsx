@@ -24,6 +24,7 @@ import {
   TextInput,
 } from "react-native";
 import { MaterialIcons, FontAwesome5, Ionicons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
 import dayjs from "dayjs";
 import { useTheme, useAppDispatch, useAppSelector } from "@/src/hooks/hooks";
 import { useTranslation } from "react-i18next";
@@ -64,6 +65,8 @@ import Button from "@/src/components/button";
 import { ApiService, checkInternetConnection } from "@/src/services/api";
 import Logger from "@/src/services/logger";
 import { businessEndpoints, reviewsEndpoints } from "@/src/services/endpoints";
+import { followBusiness, unfollowBusiness } from "@/src/services/followService";
+import { reportReelEvent } from "@/src/services/reelsService";
 import RetryButton from "@/src/components/retryButton";
 import { formatLeaveRangeDisplay } from "@/src/utils/leaveDateTime";
 import { resolveApiImageUrl } from "@/src/utils/media";
@@ -283,6 +286,37 @@ const createStyles = (theme: Theme) =>
       fontFamily: fonts.fontBold,
       color: theme.white,
       textTransform: "capitalize",
+    },
+    followRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(10),
+      marginBottom: moderateHeightScale(10),
+    },
+    followButton: {
+      minWidth: widthScale(90),
+      paddingHorizontal: moderateWidthScale(16),
+      paddingVertical: moderateHeightScale(7),
+      borderRadius: moderateWidthScale(16),
+      backgroundColor: theme.buttonBack,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    followButtonActive: {
+      backgroundColor: theme.white,
+    },
+    followButtonText: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontBold,
+      color: theme.buttonText,
+    },
+    followButtonTextActive: {
+      color: theme.darkGreen,
+    },
+    followersText: {
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontRegular,
+      color: theme.white70,
     },
     addressRow: {
       flexDirection: "row",
@@ -785,16 +819,17 @@ const createStyles = (theme: Theme) =>
     staffGrid: {
       flexDirection: "row",
       flexWrap: "wrap",
-      gap: moderateWidthScale(12),
+      gap: moderateWidthScale(10),
     },
     staffCard: {
-      backgroundColor: theme.white,
-      borderRadius: moderateWidthScale(12),
-      padding: moderateWidthScale(12),
-      flexDirection: "row",
-      alignItems: "center",
-      width: (SCREEN_WIDTH - moderateWidthScale(52)) / 2,
-      gap: moderateWidthScale(12),
+      width: (SCREEN_WIDTH - moderateWidthScale(60)) / 3,
+      height: heightScale(132),
+      backgroundColor: theme.emptyProfileImage,
+      borderRadius: moderateWidthScale(14),
+      overflow: "hidden",
+      borderWidth: 1.5,
+      borderColor: theme.borderLight,
+      position: "relative",
     },
     shadow: {
       shadowColor: theme.shadow,
@@ -806,31 +841,22 @@ const createStyles = (theme: Theme) =>
       shadowRadius: 1.0,
       elevation: 1,
     },
-    staffImageWrapper: {
-      position: "relative",
-      width: widthScale(35),
-      height: widthScale(35),
-      justifyContent: "center",
-      alignItems: "center",
-    },
     staffProfileImage: {
-      width: widthScale(35),
-      height: widthScale(35),
-      borderRadius: widthScale(35) / 2,
+      ...StyleSheet.absoluteFillObject,
+      width: "100%",
+      height: "100%",
       backgroundColor: theme.emptyProfileImage,
-      borderWidth: 1,
-      borderColor: theme.borderLight,
-      overflow: "hidden",
     },
     staffStatusDot: {
       position: "absolute",
-      bottom: moderateHeightScale(-2),
-      right: moderateWidthScale(-2),
+      top: moderateHeightScale(8),
+      right: moderateWidthScale(8),
       width: moderateWidthScale(10),
       height: moderateWidthScale(10),
       borderRadius: moderateWidthScale(10) / 2,
-      borderWidth: 1,
+      borderWidth: 2,
       borderColor: theme.white,
+      zIndex: 2,
     },
     staffStatusDotActive: {
       backgroundColor: theme.toggleActive,
@@ -838,20 +864,33 @@ const createStyles = (theme: Theme) =>
     staffStatusDotInactive: {
       backgroundColor: theme.lightGreen5,
     },
-    staffInfo: {
-      flex: 1,
+    staffInfoStrip: {
+      position: "absolute",
+      left: 0,
+      right: 0,
+      bottom: 0,
+      paddingHorizontal: moderateWidthScale(8),
+      paddingTop: moderateHeightScale(36),
+      paddingBottom: moderateHeightScale(8),
+      justifyContent: "flex-end",
+      gap: moderateHeightScale(2),
     },
     staffName: {
       fontSize: fontSize.size12,
-      fontFamily: fonts.fontMedium,
-      color: theme.darkGreen,
-      marginBottom: moderateHeightScale(2),
+      fontFamily: fonts.fontBold,
+      color: theme.white,
       textTransform: "capitalize",
+      textShadowColor: theme.black,
+      textShadowOffset: { width: 0, height: 1 },
+      textShadowRadius: 6,
     },
     staffExperience: {
-      fontSize: fontSize.size11,
+      fontSize: fontSize.size10,
       fontFamily: fonts.fontRegular,
-      color: theme.lightGreen,
+      color: theme.white,
+      textShadowColor: theme.black,
+      textShadowOffset: { width: 0, height: 1 },
+      textShadowRadius: 6,
     },
     loadMoreButton: {
       alignItems: "center",
@@ -1323,7 +1362,21 @@ export default function BusinessDetailScreen() {
   const router = useRouter();
   const dispatch = useAppDispatch();
   const insets = useSafeAreaInsets();
-  const params = useLocalSearchParams<{ business_id?: string }>();
+  const params = useLocalSearchParams<{
+    business_id?: string;
+    reel_id?: string;
+  }>();
+  const attributionReelId = params.reel_id
+    ? Number(params.reel_id)
+    : null;
+  const profileTapSentRef = useRef(false);
+
+  useEffect(() => {
+    if (!attributionReelId || profileTapSentRef.current) return;
+    profileTapSentRef.current = true;
+    reportReelEvent(attributionReelId, "profile_tap");
+  }, [attributionReelId]);
+
   const [activeTab, setActiveTab] = useState<
     "Details" | "Service" | "Ratings" | "Staff"
   >("Service");
@@ -1388,6 +1441,9 @@ export default function BusinessDetailScreen() {
   const [subscriptionPlanType, setSubscriptionPlanType] = useState<
     "Solo" | "Business" | null
   >(null);
+  const isSoloPlan =
+    typeof subscriptionPlanType === "string" &&
+    subscriptionPlanType.toLowerCase() === "solo";
   const [subscriptionStatus, setSubscriptionStatus] = useState<
     "active" | "inactive"
   >("inactive");
@@ -1415,7 +1471,11 @@ export default function BusinessDetailScreen() {
   const [reviewsTotal, setReviewsTotal] = useState(0);
   const [reviewsAverageRating, setReviewsAverageRating] = useState(0);
 
-  const [isFavorited, setIsFavorited] = useState<boolean | null>(null);
+  // "Favourite" and "Follow" are the same row server-side; `is_following` is
+  // the current field, `is_favorited` the legacy alias.
+  const [isFollowing, setIsFollowing] = useState<boolean | null>(null);
+  const [followersCount, setFollowersCount] = useState<number | null>(null);
+  const [followLoading, setFollowLoading] = useState(false);
 
   // Fetch business details
   const fetchBusinessDetails = async () => {
@@ -1456,10 +1516,18 @@ export default function BusinessDetailScreen() {
             response.data.business.working_with_business ??
             null,
         );
-        setIsFavorited(
-          typeof response.data.business.is_favorited === "boolean"
-            ? response.data.business.is_favorited
-            : false,
+        const business = response.data.business;
+        setIsFollowing(
+          typeof business.is_following === "boolean"
+            ? business.is_following
+            : typeof business.is_favorited === "boolean"
+              ? business.is_favorited
+              : false,
+        );
+        setFollowersCount(
+          typeof business.followers_count === "number"
+            ? business.followers_count
+            : null,
         );
       } else {
         setError("Failed to load business details");
@@ -1478,53 +1546,59 @@ export default function BusinessDetailScreen() {
     }, []),
   );
 
-  const handleToggleFavorite = async () => {
+  const applyFollowState = (following: boolean, followers: number | null) => {
+    setIsFollowing(following);
+    setFollowersCount(followers);
+    setBusinessData((prev: any) =>
+      prev
+        ? {
+            ...prev,
+            is_following: following,
+            is_favorited: following,
+            ...(followers != null ? { followers_count: followers } : {}),
+          }
+        : prev,
+    );
+  };
+
+  const handleToggleFollow = async () => {
     const isInternetConnected = await checkInternetConnection();
     if (!isInternetConnected) {
       Alert.alert(t("error"), t("noInternetConnection"));
       return;
     }
 
-    if (!params.business_id || isFavorited === null) {
+    if (!params.business_id || isFollowing === null || followLoading) {
       return;
     }
 
-    const previousValue = isFavorited;
-    const nextValue = !previousValue;
+    const previousFollowing = isFollowing;
+    const previousCount = followersCount;
+    const nextFollowing = !previousFollowing;
 
     // Optimistic UI update
-    setIsFavorited(nextValue);
-    setBusinessData((prev: any) =>
-      prev ? { ...prev, is_favorited: nextValue } : prev,
+    setFollowLoading(true);
+    applyFollowState(
+      nextFollowing,
+      previousCount != null
+        ? Math.max(0, previousCount + (nextFollowing ? 1 : -1))
+        : null,
     );
 
     try {
-      const response = await ApiService.post<{
-        success: boolean;
-        favorited?: boolean;
-      }>(businessEndpoints.favorite(params.business_id));
-
-      if (!response?.success) {
-        // Revert on failure
-        setIsFavorited(previousValue);
-        setBusinessData((prev: any) =>
-          prev ? { ...prev, is_favorited: previousValue } : prev,
-        );
-        return;
-      }
-
-      if (typeof response.favorited === "boolean") {
-        setIsFavorited(response.favorited);
-        setBusinessData((prev: any) =>
-          prev ? { ...prev, is_favorited: response.favorited } : prev,
-        );
-      }
-    } catch (error) {
-      // Revert on error
-      setIsFavorited(previousValue);
-      setBusinessData((prev: any) =>
-        prev ? { ...prev, is_favorited: previousValue } : prev,
+      const result = nextFollowing
+        ? await followBusiness(params.business_id)
+        : await unfollowBusiness(params.business_id);
+      applyFollowState(result.following, result.followers ?? previousCount);
+    } catch (error: any) {
+      applyFollowState(previousFollowing, previousCount);
+      Alert.alert(
+        t("error"),
+        error?.message ||
+          (nextFollowing ? t("failedToFollow") : t("failedToUnfollow")),
       );
+    } finally {
+      setFollowLoading(false);
     }
   };
 
@@ -2204,6 +2278,7 @@ export default function BusinessDetailScreen() {
   const textWrapLength = 115;
 
   const handleTabPress = (tab: "Details" | "Service" | "Ratings" | "Staff") => {
+    if (isSoloPlan && tab === "Staff") return;
     setActiveTab(tab);
     const sectionKey = tab.toLowerCase();
     const position = sectionPositions.current[sectionKey];
@@ -2214,6 +2289,12 @@ export default function BusinessDetailScreen() {
       });
     }
   };
+
+  useEffect(() => {
+    if (isSoloPlan && activeTab === "Staff") {
+      setActiveTab("Service");
+    }
+  }, [isSoloPlan, activeTab]);
 
   const measureSectionPosition = (
     sectionRef: React.RefObject<View | null>,
@@ -2867,6 +2948,9 @@ export default function BusinessDetailScreen() {
                                   businessName: businessData?.name || "",
                                   businessLogo: businessData?.logo_url || "",
                                   screenName: "businessDetail",
+                                  ...(attributionReelId
+                                    ? { reel_id: String(attributionReelId) }
+                                    : {}),
                                 },
                               });
                             }}
@@ -3240,9 +3324,12 @@ export default function BusinessDetailScreen() {
                                   dispatch(
                                     setBusinessDataAction(businessPayload),
                                   );
-                                  // Navigate to bookingNow without params
+                                  // Navigate to bookingNow; forward reel attribution when present
                                   router.push({
                                     pathname: "/(main)/bookingNow",
+                                    params: attributionReelId
+                                      ? { reel_id: String(attributionReelId) }
+                                      : undefined,
                                   });
                                 }}
                               >
@@ -3367,7 +3454,7 @@ export default function BusinessDetailScreen() {
             {displayedStaff.map((staff: any) => (
               <TouchableOpacity
                 key={staff.id}
-                style={[styles.staffCard, styles.shadow]}
+                style={styles.staffCard}
                 activeOpacity={0.7}
                 onPress={() =>
                   router.push({
@@ -3376,34 +3463,41 @@ export default function BusinessDetailScreen() {
                   })
                 }
               >
-                <View style={styles.staffImageWrapper}>
-                  <Image
-                    source={{ uri: staff.image }}
-                    style={styles.staffProfileImage}
-                  />
-                  <View
-                    style={[
-                      styles.staffStatusDot,
-                      staff.active
-                        ? styles.staffStatusDotActive
-                        : styles.staffStatusDotInactive,
-                    ]}
-                  />
-                </View>
-                <View style={styles.staffInfo}>
+                <Image
+                  source={{ uri: staff.image }}
+                  style={styles.staffProfileImage}
+                  resizeMode="cover"
+                />
+                <View
+                  style={[
+                    styles.staffStatusDot,
+                    staff.active
+                      ? styles.staffStatusDotActive
+                      : styles.staffStatusDotInactive,
+                  ]}
+                />
+                <LinearGradient
+                  colors={[
+                    "transparent",
+                    theme.lightGreen5,
+                    theme.lightGreen,
+                    theme.black,
+                  ]}
+                  locations={[0, 0.35, 0.7, 1]}
+                  style={styles.staffInfoStrip}
+                  pointerEvents="none"
+                >
                   <Text style={styles.staffName} numberOfLines={1}>
-                    {staff.name}
+                    {staff.is_owner
+                      ? `${staff.name} · ${t("owner")}`
+                      : staff.name}
                   </Text>
-                  {staff.is_owner ? (
-                    <Text numberOfLines={1} style={styles.staffExperience}>
-                      {t("owner")}
-                    </Text>
-                  ) : staff.experience ? (
+                  {staff.experience ? (
                     <Text numberOfLines={1} style={styles.staffExperience}>
                       {staff.experience}
                     </Text>
                   ) : null}
-                </View>
+                </LinearGradient>
               </TouchableOpacity>
             ))}
           </View>
@@ -3724,12 +3818,12 @@ export default function BusinessDetailScreen() {
               ? undefined
               : isGuest
                 ? () => dispatch(setGuestModeModalVisible(true))
-                : handleToggleFavorite
+                : handleToggleFollow
           }
           disabled={!actionsEnabled || isBusinessOwnerView}
         >
           <MaterialIcons
-            name={isFavorited ? "favorite" : "favorite-border"}
+            name={isFollowing ? "favorite" : "favorite-border"}
             size={widthScale(16)}
             color={theme.lightGreen}
           />
@@ -3901,6 +3995,44 @@ export default function BusinessDetailScreen() {
               />
               <Text style={styles.businessName}>{businessName}</Text>
             </View>
+            {!isBusinessOwnerView && (
+              <View style={styles.followRow}>
+                <TouchableOpacity
+                  style={[
+                    styles.followButton,
+                    isFollowing && styles.followButtonActive,
+                  ]}
+                  activeOpacity={0.8}
+                  disabled={followLoading || (!isGuest && isFollowing === null)}
+                  onPress={
+                    isGuest
+                      ? () => dispatch(setGuestModeModalVisible(true))
+                      : handleToggleFollow
+                  }
+                >
+                  {followLoading ? (
+                    <ActivityIndicator
+                      size="small"
+                      color={isFollowing ? theme.darkGreen : theme.buttonText}
+                    />
+                  ) : (
+                    <Text
+                      style={[
+                        styles.followButtonText,
+                        isFollowing && styles.followButtonTextActive,
+                      ]}
+                    >
+                      {isFollowing ? t("following") : t("follow")}
+                    </Text>
+                  )}
+                </TouchableOpacity>
+                {followersCount != null && (
+                  <Text style={styles.followersText}>
+                    {t("followersCount", { count: followersCount })}
+                  </Text>
+                )}
+              </View>
+            )}
             <View style={styles.addressRow}>
               <LocationPinIconBusinessDetail
                 width={widthScale(12)}
@@ -3943,74 +4075,81 @@ export default function BusinessDetailScreen() {
                 </Text>
               </TouchableOpacity>
             )}
-            <View style={styles.staffRow}>
-              <View style={styles.staffRowLeft}>
-                <PeopleIcon
-                  width={widthScale(12)}
-                  height={heightScale(12)}
-                  color={theme.selectCard}
-                />
-                <Text style={styles.staffText}>
-                  {t("staffMembersCount", {
-                    count: businessData?.staffCount || staffMembers.length,
-                  })}
-                </Text>
+            {(!!businessData?.social_media_links?.facebook ||
+              !!businessData?.social_media_links?.instagram ||
+              !!businessData?.social_media_links?.tiktok ||
+              !isSoloPlan) && (
+              <View style={styles.staffRow}>
+                {!isSoloPlan && (
+                  <View style={styles.staffRowLeft}>
+                    <PeopleIcon
+                      width={widthScale(12)}
+                      height={heightScale(12)}
+                      color={theme.selectCard}
+                    />
+                    <Text style={styles.staffText}>
+                      {t("staffMembersCount", {
+                        count: businessData?.staffCount || staffMembers.length,
+                      })}
+                    </Text>
+                  </View>
+                )}
+                {(businessData?.social_media_links?.facebook ||
+                  businessData?.social_media_links?.instagram ||
+                  businessData?.social_media_links?.tiktok) && (
+                  <View style={styles.staffRowSocialIcons}>
+                    {businessData?.social_media_links?.facebook ? (
+                      <TouchableOpacity
+                        onPress={() =>
+                          Linking.openURL(
+                            businessData.social_media_links!.facebook!,
+                          ).catch(() => {})
+                        }
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      >
+                        <FontAwesome5
+                          name="facebook"
+                          size={widthScale(16)}
+                          color={theme.orangeBrown}
+                        />
+                      </TouchableOpacity>
+                    ) : null}
+                    {businessData?.social_media_links?.instagram ? (
+                      <TouchableOpacity
+                        onPress={() =>
+                          Linking.openURL(
+                            businessData.social_media_links!.instagram!,
+                          ).catch(() => {})
+                        }
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      >
+                        <FontAwesome5
+                          name="instagram"
+                          size={widthScale(16)}
+                          color={theme.orangeBrown}
+                        />
+                      </TouchableOpacity>
+                    ) : null}
+                    {businessData?.social_media_links?.tiktok ? (
+                      <TouchableOpacity
+                        onPress={() =>
+                          Linking.openURL(
+                            businessData.social_media_links!.tiktok!,
+                          ).catch(() => {})
+                        }
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      >
+                        <FontAwesome5
+                          name="tiktok"
+                          size={widthScale(16)}
+                          color={theme.orangeBrown}
+                        />
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                )}
               </View>
-              {(businessData?.social_media_links?.facebook ||
-                businessData?.social_media_links?.instagram ||
-                businessData?.social_media_links?.tiktok) && (
-                <View style={styles.staffRowSocialIcons}>
-                  {businessData?.social_media_links?.facebook ? (
-                    <TouchableOpacity
-                      onPress={() =>
-                        Linking.openURL(
-                          businessData.social_media_links!.facebook!,
-                        ).catch(() => {})
-                      }
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    >
-                      <FontAwesome5
-                        name="facebook"
-                        size={widthScale(16)}
-                        color={theme.orangeBrown}
-                      />
-                    </TouchableOpacity>
-                  ) : null}
-                  {businessData?.social_media_links?.instagram ? (
-                    <TouchableOpacity
-                      onPress={() =>
-                        Linking.openURL(
-                          businessData.social_media_links!.instagram!,
-                        ).catch(() => {})
-                      }
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    >
-                      <FontAwesome5
-                        name="instagram"
-                        size={widthScale(16)}
-                        color={theme.orangeBrown}
-                      />
-                    </TouchableOpacity>
-                  ) : null}
-                  {businessData?.social_media_links?.tiktok ? (
-                    <TouchableOpacity
-                      onPress={() =>
-                        Linking.openURL(
-                          businessData.social_media_links!.tiktok!,
-                        ).catch(() => {})
-                      }
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    >
-                      <FontAwesome5
-                        name="tiktok"
-                        size={widthScale(16)}
-                        color={theme.orangeBrown}
-                      />
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
-              )}
-            </View>
+            )}
           </View>
 
           {/* Tabs */}
@@ -4022,7 +4161,9 @@ export default function BusinessDetailScreen() {
                 ["Staff", t("tabStaff")],
                 ["Ratings", t("tabRatings")],
               ] as const
-            ).map(([tab, label]) => (
+            )
+              .filter(([tab]) => !(isSoloPlan && tab === "Staff"))
+              .map(([tab, label]) => (
               <TouchableOpacity
                 key={tab}
                 style={styles.tab}
@@ -4046,8 +4187,12 @@ export default function BusinessDetailScreen() {
           <View style={styles.divider} />
           {renderDetailsContent()}
           <View style={styles.divider} />
-          {renderStaffContent()}
-          <View style={styles.divider} />
+          {!isSoloPlan && (
+            <>
+              {renderStaffContent()}
+              <View style={styles.divider} />
+            </>
+          )}
           {renderRatingsContent()}
         </View>
       </ScrollView>

@@ -1,4 +1,4 @@
-/** Shared types for cancellation / no-show fee flows (one-time services). */
+/** Shared types for cancellation / no-show / membership visit flows. */
 
 export type CancellationCutoffOption = "12" | "24" | "48" | "always";
 
@@ -9,6 +9,8 @@ export interface BusinessCancellationPolicy {
   cancellation_fee_percent: number;
   no_show_fee_percent: number;
   cutoff_options: CancellationCutoffOption[] | string[];
+  membership_late_cancel_forfeits_visit?: boolean;
+  membership_no_show_forfeits_visit?: boolean;
 }
 
 export interface AppointmentCancellationPolicy {
@@ -21,33 +23,49 @@ export interface AppointmentCancellationPolicy {
   acceptedAt?: string | null;
 }
 
-export interface CancellationPolicyQuote {
+export interface MembershipPolicy {
   cutoffHours: number | null;
-  alwaysCharge: boolean;
-  cancellationFeePercent: number;
-  noShowFeePercent: number;
-  servicePrice: number;
-  cancellationFeeAmount: number;
-  noShowFeeAmount: number;
+  alwaysLate: boolean;
+  lateCancelForfeitsVisit: boolean;
+  noShowForfeitsVisit: boolean;
   freeCancellationUntil: string | null;
-  currency: string;
+  text: string;
+  acceptedAt?: string | null;
+}
+
+export interface CancellationPolicyQuote {
+  appointmentType?: "service" | "subscription" | string;
+  cutoffHours: number | null;
+  alwaysCharge?: boolean;
+  alwaysLate?: boolean;
+  cancellationFeePercent?: number;
+  noShowFeePercent?: number;
+  servicePrice?: number;
+  cancellationFeeAmount?: number;
+  noShowFeeAmount?: number;
+  lateCancelForfeitsVisit?: boolean;
+  noShowForfeitsVisit?: boolean;
+  freeCancellationUntil: string | null;
+  currency?: string;
   policyText: string;
 }
 
 export interface CancellationPreview {
   type: string;
-  paid: boolean;
+  appointmentType?: "service" | "subscription" | string;
+  paid?: boolean;
   byCustomer: boolean;
   isLate: boolean;
-  cutoffHours: number | null;
-  feePercent: number;
-  servicePrice: number;
-  feeAmount: number;
-  refundAmount: number;
-  chargeAmount: number;
-  hasSavedCard: boolean;
-  freeCancellationUntil: string | null;
-  currency: string;
+  cutoffHours?: number | null;
+  feePercent?: number;
+  servicePrice?: number;
+  feeAmount?: number;
+  refundAmount?: number;
+  chargeAmount?: number;
+  hasSavedCard?: boolean;
+  forfeitsVisit?: boolean;
+  freeCancellationUntil?: string | null;
+  currency?: string;
   message: string;
 }
 
@@ -56,15 +74,18 @@ export interface OutcomePreview {
   title: string;
   question: string;
   message: string;
-  paid: boolean;
-  servicePrice: number;
-  feePercent: number;
-  feeAmount: number;
-  chargeAmount: number;
-  refundAmount: number;
-  hasSavedCard: boolean;
-  policyApplies: boolean;
-  currency: string;
+  type?: string;
+  appointmentType?: "service" | "subscription" | string;
+  paid?: boolean;
+  servicePrice?: number;
+  feePercent?: number;
+  feeAmount?: number;
+  chargeAmount?: number;
+  refundAmount?: number;
+  hasSavedCard?: boolean;
+  policyApplies?: boolean;
+  forfeitsVisit?: boolean;
+  currency?: string;
 }
 
 export interface OutcomeCorrectionPreview {
@@ -87,7 +108,13 @@ export interface CardSetupResponse {
   connectedAccountId: string;
 }
 
-export type OutcomeSummaryOutcome = "completed" | "no_show" | "corrected";
+export type OutcomeSummaryOutcome =
+  | "completed"
+  | "no_show"
+  | "corrected"
+  | "cancelled";
+
+export type OutcomeCancelledBy = "customer" | "business";
 
 export type OutcomeFeeStatus =
   | "none"
@@ -107,6 +134,13 @@ export type OutcomePaymentStatus =
   | "no_charge"
   | "membership";
 
+export type AppointmentVisitStatus =
+  | "reserved"
+  | "used"
+  | "forfeited"
+  | "returned"
+  | "restored";
+
 export type OutcomeVisitStatus =
   | "used"
   | "forfeited"
@@ -117,6 +151,14 @@ export interface OutcomeSummary {
   outcome: OutcomeSummaryOutcome | string;
   markedAt: string | null;
   markedByName: string | null;
+  /** Cancellations only. Who cancelled. Null for other outcomes. */
+  cancelledBy?: OutcomeCancelledBy | string | null;
+  /** Cancellations only. True when after free-cancel deadline. */
+  isLate?: boolean | null;
+  /** Cancellations only. Cutoff hours that applied (12/24/48). */
+  cutoffHours?: number | null;
+  /** Cancellations only. Reason typed when cancelling. */
+  cancelReason?: string | null;
   servicePrice: number | null;
   feePercent: number;
   feeAmount: number;

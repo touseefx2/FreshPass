@@ -34,6 +34,19 @@ export const staffEndpoints = {
   },
   leaveCancel: (id: number) => `/api/leaves/${id}`,
   breaks: `/api/breaks`,
+  workImages: `/api/staff/work-images`,
+  workImage: (imageId: number | string) =>
+    `/api/staff/work-images/${imageId}`,
+  images: (
+    staffId: number | string,
+    page = 1,
+    perPage = 20,
+  ) => {
+    const queryParams = new URLSearchParams();
+    queryParams.append("page", page.toString());
+    queryParams.append("per_page", perPage.toString());
+    return `/api/staff/${staffId}/images?${queryParams.toString()}`;
+  },
 };
 
 /**
@@ -107,6 +120,8 @@ export const businessEndpoints = {
     `/api/business/details?business_id=${businessId}`,
   favorite: (businessId: string | number) =>
     `/api/businesses/${businessId}/favorite`,
+  follow: (businessId: string | number) =>
+    `/api/businesses/${businessId}/follow`,
   generateSubscription: `/api/subscription/generate`,
   stripeConnectCongratsSeen: `/api/business/stripe-connect-congrats/seen`,
   cancellationPolicy: `/api/business/cancellation-policy`,
@@ -351,14 +366,20 @@ export const appointmentsEndpoints = {
     business_id: number;
     appointment_date: string;
     appointment_time: string;
-    service_ids: number[];
+    service_ids?: number[];
+    appointment_type?: "service" | "subscription";
   }) => {
     const q = new URLSearchParams({
       business_id: String(params.business_id),
       appointment_date: params.appointment_date,
       appointment_time: params.appointment_time,
     });
-    params.service_ids.forEach((id) => q.append("service_ids[]", String(id)));
+    if (params.appointment_type) {
+      q.append("appointment_type", params.appointment_type);
+    }
+    (params.service_ids ?? []).forEach((id) =>
+      q.append("service_ids[]", String(id)),
+    );
     return `/api/appointments/cancellation-policy?${q.toString()}`;
   },
   cardSetup: `/api/appointments/card-setup`,
@@ -381,6 +402,8 @@ export const appointmentsEndpoints = {
     `/api/appointments/${id}/outcome-correction-preview`,
   correctOutcome: (id: string | number) =>
     `/api/appointments/${id}/outcome/correct`,
+  restoreVisit: (id: string | number) =>
+    `/api/appointments/${id}/restore-visit`,
   availableSlots: (params: {
     business_id: number;
     date: string;
@@ -648,4 +671,158 @@ export const memoriesEndpoints = {
     const query = queryParams.toString();
     return `/api/memories${query ? `?${query}` : ""}`;
   },
+};
+
+/**
+ * Media library (business video) endpoints — R-01 / R-02
+ */
+export const mediaEndpoints = {
+  list: (params?: {
+    page?: number;
+    per_page?: number;
+    status?: string;
+  }) => {
+    const queryParams = new URLSearchParams();
+    if (params?.page != null)
+      queryParams.append("page", params.page.toString());
+    if (params?.per_page != null)
+      queryParams.append("per_page", params.per_page.toString());
+    if (params?.status) queryParams.append("status", params.status);
+    const query = queryParams.toString();
+    return `/api/media${query ? `?${query}` : ""}`;
+  },
+  getById: (id: number | string) => `/api/media/${id}`,
+  upload: `/api/media`,
+  deleteOne: (id: number | string) => `/api/media/${id}`,
+  deleteBulk: `/api/media`,
+  limits: `/api/media/limits`,
+};
+
+/**
+ * Reels endpoints — R-03 / R-04 / R-09 / R-10 / R-11
+ */
+export const reelsEndpoints = {
+  create: `/api/reels`,
+  mine: (params?: {
+    status?: string;
+    page?: number;
+    per_page?: number;
+  }) => {
+    const queryParams = new URLSearchParams();
+    if (params?.status) queryParams.append("status", params.status);
+    if (params?.page != null)
+      queryParams.append("page", params.page.toString());
+    if (params?.per_page != null)
+      queryParams.append("per_page", params.per_page.toString());
+    const query = queryParams.toString();
+    return `/api/reels/mine${query ? `?${query}` : ""}`;
+  },
+  mineById: (id: number | string) => `/api/reels/mine/${id}`,
+  update: (id: number | string) => `/api/reels/${id}`,
+  publish: (id: number | string) => `/api/reels/${id}/publish`,
+  unpublish: (id: number | string) => `/api/reels/${id}/unpublish`,
+  delete: (id: number | string) => `/api/reels/${id}`,
+  mineStats: `/api/reels/mine/stats`,
+  mineReelStats: (id: number | string) => `/api/reels/mine/${id}/stats`,
+  categories: `/api/reels/categories`,
+  feed: (params?: {
+    category_id?: number | string;
+    first_reel_id?: number | string;
+    per_page?: number;
+    cursor?: string;
+    latitude?: number;
+    longitude?: number;
+  }) => {
+    const queryParams = new URLSearchParams();
+    if (params?.category_id != null)
+      queryParams.append("category_id", String(params.category_id));
+    if (params?.first_reel_id != null)
+      queryParams.append("first_reel_id", String(params.first_reel_id));
+    if (params?.per_page != null)
+      queryParams.append("per_page", String(params.per_page));
+    if (params?.cursor) queryParams.append("cursor", params.cursor);
+    if (params?.latitude != null)
+      queryParams.append("latitude", String(params.latitude));
+    if (params?.longitude != null)
+      queryParams.append("longitude", String(params.longitude));
+    const query = queryParams.toString();
+    return `/api/reels/feed${query ? `?${query}` : ""}`;
+  },
+  getById: (
+    id: number | string,
+    params?: { latitude?: number; longitude?: number },
+  ) => {
+    const queryParams = new URLSearchParams();
+    if (params?.latitude != null)
+      queryParams.append("latitude", String(params.latitude));
+    if (params?.longitude != null)
+      queryParams.append("longitude", String(params.longitude));
+    const query = queryParams.toString();
+    return `/api/reels/${id}${query ? `?${query}` : ""}`;
+  },
+  view: (id: number | string) => `/api/reels/${id}/view`,
+  events: (id: number | string) => `/api/reels/${id}/events`,
+  like: (id: number | string) => `/api/reels/${id}/like`,
+  save: (id: number | string) => `/api/reels/${id}/save`,
+  share: (id: number | string) => `/api/reels/${id}/share`,
+  report: (id: number | string) => `/api/reels/${id}/report`,
+  comments: (
+    id: number | string,
+    params?: { per_page?: number; cursor?: string },
+  ) => {
+    const queryParams = new URLSearchParams();
+    if (params?.per_page != null)
+      queryParams.append("per_page", String(params.per_page));
+    if (params?.cursor) queryParams.append("cursor", params.cursor);
+    const query = queryParams.toString();
+    return `/api/reels/${id}/comments${query ? `?${query}` : ""}`;
+  },
+  commentDelete: (id: number | string, commentId: number | string) =>
+    `/api/reels/${id}/comments/${commentId}`,
+  commentReport: (id: number | string, commentId: number | string) =>
+    `/api/reels/${id}/comments/${commentId}/report`,
+};
+
+/**
+ * Saved reels — R-12 "My Looks"
+ */
+export const myLooksEndpoints = {
+  list: (params?: {
+    per_page?: number;
+    cursor?: string;
+    latitude?: number;
+    longitude?: number;
+  }) => {
+    const queryParams = new URLSearchParams();
+    if (params?.per_page != null)
+      queryParams.append("per_page", String(params.per_page));
+    if (params?.cursor) queryParams.append("cursor", params.cursor);
+    if (params?.latitude != null)
+      queryParams.append("latitude", String(params.latitude));
+    if (params?.longitude != null)
+      queryParams.append("longitude", String(params.longitude));
+    const query = queryParams.toString();
+    return `/api/my-looks${query ? `?${query}` : ""}`;
+  },
+};
+
+/**
+ * Follow businesses — R-15
+ */
+export const followingEndpoints = {
+  list: (params?: { page?: number; per_page?: number }) => {
+    const queryParams = new URLSearchParams();
+    if (params?.page != null) queryParams.append("page", String(params.page));
+    if (params?.per_page != null)
+      queryParams.append("per_page", String(params.per_page));
+    const query = queryParams.toString();
+    return `/api/following${query ? `?${query}` : ""}`;
+  },
+};
+
+/**
+ * Flagged content — R-14
+ */
+export const reportsEndpoints = {
+  reasons: `/api/reports/reasons`,
 };

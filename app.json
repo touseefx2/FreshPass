@@ -2,7 +2,7 @@
   "expo": {
     "name": "FreshPass",
     "slug": "fresh-pass",
-    "version": "1.0.7",
+    "version": "1.0.8",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "com.freshpass",
@@ -58,7 +58,7 @@
       "googleServicesFile": "./google-services.json"
     },
     "web": {
-      "output": "static",
+      "output": "single",
       "favicon": "./assets/images/favicon.png",
       "bundler": "metro",
       "viewport": "width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, viewport-fit=cover"
@@ -115,6 +115,7 @@
         {
           "android": { "usesCleartextTraffic": true },
           "ios": {
+            "deploymentTarget": "16.0",
             "useFrameworks": "static",
             "forceStaticLinking": [
               "RNFBApp",

@@ -736,18 +736,6 @@ export const createStyles = (theme: Theme) =>
       color: theme.lightGreen,
       lineHeight: fontSize.size16,
     },
-    policyLink: {
-      flexDirection: "row",
-      justifyContent: "space-between",
-      alignItems: "center",
-      paddingVertical: moderateHeightScale(4),
-      paddingHorizontal: moderateWidthScale(4),
-    },
-    policyText: {
-      fontSize: fontSize.size14,
-      fontFamily: fonts.fontMedium,
-      color: theme.darkGreen,
-    },
     cancellationPolicyCard: {
       backgroundColor: theme.orangeBrown01,
       borderRadius: moderateWidthScale(14),
@@ -813,6 +801,34 @@ export const createStyles = (theme: Theme) =>
       textAlign: "right",
       lineHeight: fontSize.size17,
     },
+    cancellationPolicyBodyText: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontRegular,
+      color: theme.darkGreen,
+      lineHeight: fontSize.size18,
+      marginTop: moderateHeightScale(12),
+    },
+    visitStatusCard: {
+      marginTop: moderateHeightScale(16),
+      backgroundColor: theme.white,
+      borderRadius: moderateWidthScale(12),
+      borderWidth: 1,
+      borderColor: theme.lightGreen2,
+      paddingHorizontal: moderateWidthScale(14),
+      paddingVertical: moderateHeightScale(12),
+    },
+    visitStatusLabel: {
+      fontSize: fontSize.size14,
+      fontFamily: fonts.fontMedium,
+      color: theme.darkGreen,
+    },
+    visitStatusReason: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontRegular,
+      color: theme.lightGreen5,
+      marginTop: moderateHeightScale(6),
+      lineHeight: fontSize.size18,
+    },
     bottomActions: {
       paddingHorizontal: moderateWidthScale(16),
       paddingBottom: moderateHeightScale(14),
@@ -825,14 +841,6 @@ export const createStyles = (theme: Theme) =>
     completeButton: {
       height: heightScale(54),
       borderRadius: moderateWidthScale(14),
-    },
-    completeIcon: {
-      width: widthScale(24),
-      height: widthScale(24),
-      borderRadius: widthScale(12),
-      backgroundColor: theme.white,
-      alignItems: "center",
-      justifyContent: "center",
     },
     outcomeActionsRow: {
       flexDirection: "row",

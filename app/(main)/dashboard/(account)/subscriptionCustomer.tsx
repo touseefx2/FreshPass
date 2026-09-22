@@ -63,6 +63,7 @@ interface AdditionalService {
 interface SubscriptionVisits {
   remaining: number;
   total: number;
+  bookable?: number;
 }
 
 interface SubscriptionData {
@@ -78,7 +79,8 @@ interface SubscriptionData {
   subscriptionPlanDescription: string;
   userId: number;
   user: string;
-  businessId: number;
+  businessId: number | null;
+  business_id?: number | null;
   business: string;
   subscriber: string;
   status: string;
@@ -111,6 +113,22 @@ interface SubscriptionResponse {
     };
   };
 }
+
+const resolveBusinessIdParam = (
+  ...candidates: Array<string | number | null | undefined>
+): string => {
+  for (const candidate of candidates) {
+    if (candidate == null || candidate === "") continue;
+    const raw = String(candidate).trim();
+    if (!raw || raw === "null" || raw === "undefined" || raw === "NaN") {
+      continue;
+    }
+    const numeric = Number(raw);
+    if (!Number.isFinite(numeric) || numeric <= 0) continue;
+    return String(Math.trunc(numeric));
+  }
+  return "";
+};
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
@@ -907,10 +925,23 @@ export default function subscriptionCustomer() {
   }, [loadingMore, currentPage, totalPages, fetchSubscriptions]);
 
   const handleBookAppointment = (subscription: SubscriptionData) => {
+    const businessId = resolveBusinessIdParam(
+      subscription.businessId,
+      subscription.business_id,
+    );
+    if (!businessId) {
+      showBanner(
+        t("error"),
+        "Business ID is missing for this subscription. Please try again later.",
+        "error",
+        4000,
+      );
+      return;
+    }
     router.push({
       pathname: "/(main)/bookingNow",
       params: {
-        business_id: subscription.businessId.toString(),
+        business_id: businessId,
         subscription_id: subscription.id.toString(),
         item: JSON.stringify(subscription),
       },
@@ -1003,8 +1034,11 @@ export default function subscriptionCustomer() {
       const canCancel = canCancelCustomerSubscription(item);
       const showCancelledBanner = pill.label === "Cancelled" && canBook;
       const visits = resolveVisits(item);
-      const hasBookableService = visits
-        ? visits.remaining > 0
+      const visitsLeft = visits
+        ? (visits.bookable ?? visits.remaining)
+        : null;
+      const hasBookableService = visitsLeft != null
+        ? visitsLeft > 0
         : (item.subscriptionPlanServices?.some(
             (svc) => (svc.quantity ?? 1) > 0,
           ) ?? false);
@@ -1098,7 +1132,8 @@ export default function subscriptionCustomer() {
             {visits && (
               <View style={styles.visitsBanner}>
                 <Text style={styles.visitsBannerText}>
-                  Visits remaining: {visits.remaining} of {visits.total}
+                  Visits remaining: {visits.bookable ?? visits.remaining} of{" "}
+                  {visits.total}
                 </Text>
               </View>
             )}
@@ -1109,8 +1144,7 @@ export default function subscriptionCustomer() {
                     <View key={svc.id} style={styles.serviceItem}>
                       <View style={styles.serviceNameContainer}>
                         <Text style={styles.serviceName}>
-                          {svc.name}
-                          {!visits ? ` x ${svc.quantity ?? 1}` : ""}
+                          {svc.name} x {svc.quantity ?? 1}
                         </Text>
                         {(svc.durationHours > 0 ||
                           svc.durationMinutes > 0) && (

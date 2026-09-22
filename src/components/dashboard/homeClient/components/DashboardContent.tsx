@@ -35,6 +35,7 @@ import ShowFavorites, {
 } from "./ShowFavorites";
 import ShowAppointments from "./ShowAppointments";
 import ShowProTips from "./ShowProTips";
+import HomeReelsSection from "@/src/components/homeReelsSection";
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
 const createStyles = (theme: Theme) =>
@@ -471,6 +472,7 @@ interface Appointment {
     upcoming: number;
     total: number;
     remaining: number;
+    bookable?: number;
   } | null;
   staffId: number | null;
   staffName: string | null;
@@ -872,10 +874,12 @@ export default function DashboardContent() {
   const formatMembershipInfo = (appointment: Appointment): string => {
     if (appointment.appointmentType === "subscription") {
       if (appointment.subscriptionVisits) {
-        const { remaining } = appointment.subscriptionVisits;
+        const left =
+          appointment.subscriptionVisits.bookable ??
+          appointment.subscriptionVisits.remaining;
         const subscriptionName = "Subscription";
-        return `${subscriptionName} • ${remaining} visit${
-          remaining !== 1 ? "s" : ""
+        return `${subscriptionName} • ${left} visit${
+          left !== 1 ? "s" : ""
         } left`;
       }
       return appointment.subscription || "Subscription";
@@ -1096,6 +1100,8 @@ export default function DashboardContent() {
           onRetry={fetchBusinesses}
         />
       </View>
+
+      <HomeReelsSection />
 
       {(proTipData?.cards?.length ?? 0) > 0 || proTipLoading || proTipError ? (
         <View style={styles.section}>

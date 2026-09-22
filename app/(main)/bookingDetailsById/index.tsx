@@ -29,10 +29,11 @@ import {
 import { Theme } from "@/src/theme/colors";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { moderateHeightScale, moderateWidthScale, iconScale } from "@/src/theme/dimensions";
-import { Ionicons, Entypo, Feather, MaterialCommunityIcons } from "@expo/vector-icons";
+import { Ionicons, Feather, MaterialCommunityIcons } from "@expo/vector-icons";
 import Button from "@/src/components/button";
 import CancelBookingBottomSheet from "@/src/components/CancelBookingBottomSheet";
 import OutcomeConfirmSheet from "@/src/components/OutcomeConfirmSheet";
+import RestoreVisitSheet from "@/src/components/RestoreVisitSheet";
 import RetryButton from "@/src/components/retryButton";
 import { ApiService } from "@/src/services/api";
 import Logger from "@/src/services/logger";
@@ -50,6 +51,7 @@ import {
 import {
   CalendarIcon,
   ContactIcon,
+  PersonIcon,
   SupportIcon,
   WalletIcon,
 } from "@/assets/icons";
@@ -72,6 +74,8 @@ import { resolveApiImageUrl } from "@/src/utils/media";
 import type { AffiliatedBusiness } from "@/src/types/affiliation";
 import type {
   AppointmentCancellationPolicy,
+  AppointmentVisitStatus,
+  MembershipPolicy,
   OutcomeCorrectionPreview,
   OutcomePreview,
   OutcomeSummary,
@@ -113,6 +117,41 @@ function getFreeCancellationLabel(
     return translate("freeCancellationUntil", { date: formatted });
   }
   return translate("freeCancellationNotAvailable");
+}
+
+function getMembershipFreeCancellationLabel(
+  policy: MembershipPolicy,
+  translate: (key: string, options?: Record<string, string>) => string,
+): string {
+  const formatted = formatPolicyDateTime(policy.freeCancellationUntil);
+  if (formatted) {
+    return translate("freeCancellationUntil", { date: formatted });
+  }
+  if (!policy.lateCancelForfeitsVisit) {
+    return translate("visitReturned");
+  }
+  return translate("freeCancellationNotAvailable");
+}
+
+function getVisitStatusLabel(
+  visitStatus: AppointmentVisitStatus | string | null | undefined,
+  translate: (key: string) => string,
+): string | null {
+  if (!visitStatus) return null;
+  switch (visitStatus) {
+    case "forfeited":
+      return translate("visitStatusForfeited");
+    case "returned":
+      return translate("visitStatusReturned");
+    case "restored":
+      return translate("visitStatusRestored");
+    case "used":
+      return translate("outcomeVisitUsed");
+    case "reserved":
+      return translate("visitStatusReserved");
+    default:
+      return String(visitStatus);
+  }
 }
 type PotentialContactsResponse = {
   success: boolean;
@@ -182,6 +221,7 @@ interface BookingItem {
     upcoming: number;
     total: number;
     remaining: number;
+    bookable?: number;
   } | null;
   owner?: {
     id: number;
@@ -214,12 +254,16 @@ interface BookingItem {
     size?: number | null;
   }>;
   cancellationPolicy?: AppointmentCancellationPolicy | null;
+  membershipPolicy?: MembershipPolicy | null;
+  visitStatus?: AppointmentVisitStatus | string | null;
+  visitRestoreReason?: string | null;
   hasSavedCard?: boolean;
   cardLastFour?: string | null;
   outcomeMarkedAt?: string | null;
   outcomeMarkedById?: number | null;
   canMarkOutcome?: boolean;
   canCorrectOutcome?: boolean;
+  canRestoreVisit?: boolean;
   outcomeSummary?: OutcomeSummary | null;
 }
 
@@ -275,6 +319,7 @@ interface ApiBookingResponse {
     upcoming: number;
     total: number;
     remaining: number;
+    bookable?: number;
   } | null;
   staffId: number | null;
   staffName: string | null;
@@ -308,6 +353,9 @@ interface ApiBookingResponse {
   tip?: PaidTip | null;
   pendingTip?: PendingTip | null;
   cancellationPolicy?: AppointmentCancellationPolicy | null;
+  membershipPolicy?: MembershipPolicy | null;
+  visitStatus?: AppointmentVisitStatus | string | null;
+  visitRestoreReason?: string | null;
   hasSavedCard?: boolean;
   cardLastFour?: string | null;
   card_last_four?: string | null;
@@ -315,6 +363,7 @@ interface ApiBookingResponse {
   outcomeMarkedById?: number | null;
   canMarkOutcome?: boolean;
   canCorrectOutcome?: boolean;
+  canRestoreVisit?: boolean;
   outcomeSummary?: OutcomeSummary | null;
 }
 
@@ -346,6 +395,9 @@ export default function BookingDetailsById() {
   const [correctionConfirming, setCorrectionConfirming] = useState(false);
   const [correctionPreview, setCorrectionPreview] =
     useState<OutcomeCorrectionPreview | null>(null);
+  const [restoreVisitSheetVisible, setRestoreVisitSheetVisible] =
+    useState(false);
+  const [restoreVisitSubmitting, setRestoreVisitSubmitting] = useState(false);
   const [showReviewModal, setShowReviewModal] = useState(false);
   const hasShownReviewPromptForVisit = useRef(false);
   const [shareSheetVisible, setShareSheetVisible] = useState(false);
@@ -410,6 +462,48 @@ export default function BookingDetailsById() {
       });
     }
   }, [booking, router, staffClientname, userRole]);
+
+  const hasAssignedStaff =
+    (userRole === "business" || userRole === "staff") &&
+    booking?.staffId != null;
+
+  const assignedStaffDisplayName = useMemo(() => {
+    const name =
+      typeof booking?.staffName === "string" ? booking.staffName.trim() : "";
+    if (!name || name.toLowerCase() === "anyone") {
+      return null;
+    }
+    if (booking?.staffIsOwner) {
+      return `${name} · ${t("owner")}`;
+    }
+    return name;
+  }, [booking?.staffIsOwner, booking?.staffName, t]);
+
+  const assignedStaffImageUri = useMemo(() => {
+    const resolved = resolveApiImageUrl(booking?.staffImage);
+    const fallback = process.env.EXPO_PUBLIC_DEFAULT_AVATAR_IMAGE?.trim() ?? "";
+    return resolved || fallback || null;
+  }, [booking?.staffImage]);
+
+  // Business can open staff detail, except when assigned staff is the owner.
+  const canOpenAssignedStaff =
+    userRole === "business" && booking?.staffIsOwner !== true;
+
+  const handleAssignedStaffPress = useCallback(() => {
+    if (!canOpenAssignedStaff) {
+      return;
+    }
+
+    const staffId = booking?.staffId;
+    if (staffId == null) {
+      return;
+    }
+
+    router.push({
+      pathname: "/(main)/staffDetail",
+      params: { id: String(staffId) },
+    });
+  }, [booking?.staffId, canOpenAssignedStaff, router]);
 
   const mapApiStatusToBookingStatus = (apiStatus: string): BookingStatus => {
     switch (apiStatus.toLowerCase()) {
@@ -686,6 +780,9 @@ export default function BookingDetailsById() {
       tip: apiData.tip ?? null,
       pendingTip: apiData.pendingTip ?? null,
       cancellationPolicy: apiData.cancellationPolicy ?? null,
+      membershipPolicy: apiData.membershipPolicy ?? null,
+      visitStatus: apiData.visitStatus ?? null,
+      visitRestoreReason: apiData.visitRestoreReason ?? null,
       hasSavedCard: apiData.hasSavedCard ?? false,
       cardLastFour: normalizeCardLastFour(
         apiData.cardLastFour ?? apiData.card_last_four,
@@ -694,6 +791,7 @@ export default function BookingDetailsById() {
       outcomeMarkedById: apiData.outcomeMarkedById ?? null,
       canMarkOutcome: apiData.canMarkOutcome ?? false,
       canCorrectOutcome: apiData.canCorrectOutcome ?? false,
+      canRestoreVisit: apiData.canRestoreVisit ?? false,
       outcomeSummary: apiData.outcomeSummary ?? null,
       images:
         Array.isArray(apiData.images) && apiData.images.length > 0
@@ -1074,28 +1172,60 @@ export default function BookingDetailsById() {
     });
   };
 
+  const getAppointmentStartDate = (): Date | null => {
+    if (!booking?.appointmentDate || !booking?.appointmentTime) return null;
+    try {
+      const [month, day, year] = booking.appointmentDate.split("/").map(Number);
+      const [hours, minutes] = booking.appointmentTime.split(":").map(Number);
+      if (
+        !month ||
+        !day ||
+        !year ||
+        Number.isNaN(hours) ||
+        Number.isNaN(minutes)
+      ) {
+        return null;
+      }
+      const dateObj = new Date(year, month - 1, day, hours, minutes);
+      return Number.isNaN(dateObj.getTime()) ? null : dateObj;
+    } catch {
+      return null;
+    }
+  };
+
+  const appointmentStart = getAppointmentStartDate();
+  const now = new Date();
+  const RESCHEDULE_CUTOFF_MS = 30 * 60 * 1000; // 30 minutes before start
+  const isBeforeAppointmentStart =
+    !appointmentStart || now.getTime() < appointmentStart.getTime();
+  const isBeforeRescheduleCutoff =
+    !appointmentStart ||
+    now.getTime() < appointmentStart.getTime() - RESCHEDULE_CUTOFF_MS;
+
   // Cancel: customer, owner, and assigned staff (MD §6.3). Hidden after
-  // outcome / cancel / complete.
+  // appointment start, and after outcome / cancel / complete.
   const canShowBottomCancel =
-    !isCancelled && !isComplete && !isAwaitingOutcome;
+    !isCancelled &&
+    !isComplete &&
+    !isAwaitingOutcome &&
+    isBeforeAppointmentStart;
   // Reschedule is customer-only (business/staff manage time via cancel + rebook).
+  // Hidden within 30 minutes of appointment start.
   const canShowBottomReschedule =
     userRole === "customer" &&
     !isCancelled &&
     !isComplete &&
     !isAwaitingOutcome &&
-    booking?.status === "ongoing";
-  // Memberships are outside the outcome flow — keep the old complete action.
-  // One-time services use Mark Completed / Mark No-Show via canMarkOutcome.
-  const canShowMarkComplete =
-    booking?.type === "subscription" &&
-    !booking?.canMarkOutcome &&
     booking?.status === "ongoing" &&
-    (userRole === "business" || userRole === "staff");
+    isBeforeRescheduleCutoff;
+  // Mark Completed / Mark No-Show only when backend allows (canMarkOutcome).
   const canShowOutcomeActions = !!booking?.canMarkOutcome;
   const canShowCorrectOutcome = !!booking?.canCorrectOutcome;
+  const canShowRestoreVisit = !!booking?.canRestoreVisit;
   const canShowBottomButtonRow =
     canShowBottomReschedule || canShowBottomCancel;
+
+  const visitStatusLabel = getVisitStatusLabel(booking?.visitStatus, t);
 
   const businessName = booking?.businessName || booking?.location || "---";
   const businessLatitude = booking?.businessLatitude
@@ -1502,41 +1632,43 @@ export default function BookingDetailsById() {
     }
   };
 
-  const handleCompleteBooking = async () => {
-    if (!bookingId) return;
-
-    dispatch(setActionLoader(true));
+  const handleRestoreVisit = async (reason: string) => {
+    if (!bookingId || restoreVisitSubmitting) return;
+    setRestoreVisitSubmitting(true);
     try {
-      const response = await ApiService.patch<{
+      const response = await ApiService.post<{
         success: boolean;
-        message: string;
-      }>(appointmentsEndpoints.complete(bookingId), {});
-
+        message?: string;
+      }>(appointmentsEndpoints.restoreVisit(bookingId), { reason });
       if (response.success) {
         showBanner(
           t("success"),
-          response.message || "Booking marked as completed.",
+          response.message || t("restoreVisitSuccess"),
           "success",
           2500,
         );
+        setRestoreVisitSheetVisible(false);
         await fetchBookingDetails();
       } else {
         showBanner(
           t("error"),
-          response.message || "Unable to complete this booking.",
+          response.message || t("restoreVisitFailed"),
           "error",
-          2500,
+          3000,
         );
       }
-    } catch (completeError: any) {
+    } catch (error: any) {
+      Logger.error("Restore visit error:", error);
       showBanner(
         t("error"),
-        completeError?.message || "Unable to complete this booking.",
+        error?.response?.data?.message ||
+          error?.message ||
+          t("restoreVisitFailed"),
         "error",
-        2500,
+        3000,
       );
     } finally {
-      dispatch(setActionLoader(false));
+      setRestoreVisitSubmitting(false);
     }
   };
 
@@ -1559,8 +1691,12 @@ export default function BookingDetailsById() {
 
       if (response.success) {
         showBanner(t("success"), t("bookingCancelledSuccess"), "success", 2500);
-        // Fetch booking details again to update the UI
-        await fetchBookingDetails();
+        // Prefer cancel response (includes outcomeSummary) so the card shows immediately.
+        if (response.data) {
+          setBooking(mapApiResponseToBookingItem(response.data));
+        } else {
+          await fetchBookingDetails();
+        }
       } else {
         showBanner(
           t("error"),
@@ -1789,6 +1925,15 @@ export default function BookingDetailsById() {
             </View>
           </View>
 
+          {booking.outcomeSummary ? (
+            <OutcomeSummaryCard
+              summary={booking.outcomeSummary}
+              isBusinessView={
+                userRole === "business" || userRole === "staff"
+              }
+            />
+          ) : null}
+
           {/* Service / Plan card */}
           <View style={[styles.serviceCard, styles.cardShadow]}>
             <View style={styles.serviceCardRow}>
@@ -1931,6 +2076,51 @@ export default function BookingDetailsById() {
               </TouchableOpacity>
             </View>
           </View>
+
+          {/* Assigned staff — business & staff roles, when a staff member is assigned.
+              Business can open staff detail (except owner); staff role is view-only. */}
+          {hasAssignedStaff && (
+            <TouchableOpacity
+              style={[styles.assignedStaffRow, styles.cardShadow]}
+              activeOpacity={canOpenAssignedStaff ? 0.7 : 1}
+              onPress={
+                canOpenAssignedStaff ? handleAssignedStaffPress : undefined
+              }
+              disabled={!canOpenAssignedStaff}
+            >
+              <View style={styles.assignedStaffAvatar}>
+                {assignedStaffImageUri ? (
+                  <Image
+                    source={{ uri: assignedStaffImageUri }}
+                    style={styles.assignedStaffAvatarImage}
+                  />
+                ) : (
+                  <PersonIcon
+                    width={moderateWidthScale(18)}
+                    height={moderateWidthScale(18)}
+                    color={theme.darkGreen}
+                  />
+                )}
+              </View>
+              <View style={styles.assignedStaffTextContainer}>
+                <Text style={styles.assignedStaffLabel}>
+                  {t("assignedStaff")}
+                </Text>
+                {assignedStaffDisplayName ? (
+                  <Text style={styles.assignedStaffName} numberOfLines={1}>
+                    {assignedStaffDisplayName}
+                  </Text>
+                ) : null}
+              </View>
+              {canOpenAssignedStaff ? (
+                <Ionicons
+                  name="chevron-forward"
+                  size={moderateWidthScale(14)}
+                  color={theme.lightGreen4}
+                />
+              ) : null}
+            </TouchableOpacity>
+          )}
 
           {/* Location / Business */}
           <View style={styles.locationCard}>
@@ -2147,7 +2337,9 @@ export default function BookingDetailsById() {
                 />
               </View>
               <View style={styles.paymentTextCol}>
-                <Text style={styles.paymentLabel}>{t("paymentMethod")}</Text>
+                <Text style={styles.paymentLabel}>
+                  {isSubscription ? t("planName") : t("paymentMethod")}
+                </Text>
                 <Text style={styles.paymentTitle}>{paymentHeadline}</Text>
                 {paymentSubline ? (
                   <Text style={styles.paymentSubtitle}>{paymentSubline}</Text>
@@ -2175,7 +2367,9 @@ export default function BookingDetailsById() {
             </View>
             <View style={styles.paymentDivider} />
             <View style={styles.paymentRight}>
-              <Text style={styles.paymentLabel}>Total Amount</Text>
+              <Text style={styles.paymentLabel}>
+                {isSubscription ? t("remaining") : t("totalAmount")}
+              </Text>
               {booking.type === "service" ? (
                 paidTipBreakdown &&
                 !booking.owesPayment &&
@@ -2218,7 +2412,7 @@ export default function BookingDetailsById() {
               ) : (
                 <Text style={styles.paymentAmount}>
                   {booking.subscriptionVisits
-                    ? `${booking.subscriptionVisits.remaining}/${booking.subscriptionVisits.total} left`
+                    ? `${booking.subscriptionVisits.bookable ?? booking.subscriptionVisits.remaining}/${booking.subscriptionVisits.total} left`
                     : booking.price}
                 </Text>
               )}
@@ -2327,9 +2521,10 @@ export default function BookingDetailsById() {
               />
             )}
 
-          {/* Agreed cancellation policy */}
+          {/* Agreed cancellation / membership policy */}
           {userRole === "customer" &&
             booking.cancellationPolicy &&
+            booking.type !== "subscription" &&
             (booking.status === "ongoing" || booking.status === "active") && (
               <View style={styles.cancellationPolicyCard}>
                 <View style={styles.cancellationPolicyAccent} />
@@ -2375,35 +2570,85 @@ export default function BookingDetailsById() {
               </View>
             )}
 
-          {/* Policy Link */}
-          {!isCancelled && !isComplete && !isAwaitingOutcome && userRole === "customer" && (
-            <TouchableOpacity
-              onPress={handleSupportPress}
-              activeOpacity={0.7}
-              style={styles.policyLink}
-            >
-              <Text style={styles.policyText}>{t("bookingCancelPolicy")}</Text>
-              <Entypo
-                name="chevron-small-right"
-                size={moderateWidthScale(22)}
-                color={theme.darkGreen}
-              />
-            </TouchableOpacity>
-          )}
+          {userRole === "customer" &&
+            booking.membershipPolicy &&
+            booking.type === "subscription" &&
+            (booking.status === "ongoing" || booking.status === "active") && (
+              <View style={styles.cancellationPolicyCard}>
+                <View style={styles.cancellationPolicyAccent} />
+                <View style={styles.cancellationPolicyHeader}>
+                  <View style={styles.cancellationPolicyIconWrap}>
+                    <MaterialCommunityIcons
+                      name="shield-check-outline"
+                      size={iconScale(18)}
+                      color={theme.white}
+                    />
+                  </View>
+                  <Text style={styles.cancellationPolicyTitle}>
+                    {t("cancellationPolicy")}
+                  </Text>
+                </View>
 
-          {booking.outcomeSummary ? (
-            <OutcomeSummaryCard
-              summary={booking.outcomeSummary}
-              isBusinessView={
-                userRole === "business" || userRole === "staff"
-              }
-            />
-          ) : null}
+                <View style={styles.cancellationPolicyRow}>
+                  <Text style={styles.cancellationPolicyRowLabel}>
+                    {t("freeCancellation")}
+                  </Text>
+                  <Text style={styles.cancellationPolicyRowValue}>
+                    {getMembershipFreeCancellationLabel(
+                      booking.membershipPolicy,
+                      t,
+                    )}
+                  </Text>
+                </View>
+
+                <View style={styles.cancellationPolicyRow}>
+                  <Text style={styles.cancellationPolicyRowLabel}>
+                    {t("lateCancellation")}
+                  </Text>
+                  <Text style={styles.cancellationPolicyRowValue}>
+                    {booking.membershipPolicy.lateCancelForfeitsVisit
+                      ? t("usesOneVisit")
+                      : t("visitReturned")}
+                  </Text>
+                </View>
+
+                <View style={styles.cancellationPolicyRow}>
+                  <Text style={styles.cancellationPolicyRowLabel}>
+                    {t("statusNoShow")}
+                  </Text>
+                  <Text style={styles.cancellationPolicyRowValue}>
+                    {booking.membershipPolicy.noShowForfeitsVisit
+                      ? t("usesOneVisit")
+                      : t("visitReturned")}
+                  </Text>
+                </View>
+
+                {booking.membershipPolicy.text ? (
+                  <Text style={styles.cancellationPolicyBodyText}>
+                    {booking.membershipPolicy.text}
+                  </Text>
+                ) : null}
+              </View>
+            )}
+
+          {visitStatusLabel &&
+            (isCancelled || isComplete) &&
+            booking.type === "subscription" && (
+              <View style={styles.visitStatusCard}>
+                <Text style={styles.visitStatusLabel}>{visitStatusLabel}</Text>
+                {booking.visitRestoreReason ? (
+                  <Text style={styles.visitStatusReason}>
+                    {booking.visitRestoreReason}
+                  </Text>
+                ) : null}
+              </View>
+            )}
+
         </ScrollView>
 
-        {(canShowMarkComplete ||
-          canShowOutcomeActions ||
+        {(canShowOutcomeActions ||
           canShowCorrectOutcome ||
+          canShowRestoreVisit ||
           canShowBottomReschedule ||
           canShowBottomCancel) && (
           <View
@@ -2412,22 +2657,6 @@ export default function BookingDetailsById() {
               { paddingBottom: Math.max(insets.bottom, moderateHeightScale(14)) },
             ]}
           >
-            {canShowMarkComplete ? (
-              <Button
-                title="Mark as Completed"
-                onPress={handleCompleteBooking}
-                containerStyle={styles.completeButton}
-                leftIcon={
-                  <View style={styles.completeIcon}>
-                    <Ionicons
-                      name="checkmark"
-                      size={moderateWidthScale(16)}
-                      color={theme.buttonBack}
-                    />
-                  </View>
-                }
-              />
-            ) : null}
             {canShowOutcomeActions ? (
               <View style={styles.outcomeActionsRow}>
                 <TouchableOpacity
@@ -2454,6 +2683,13 @@ export default function BookingDetailsById() {
               <Button
                 title={t("correctToCompleted")}
                 onPress={openCorrectionPreview}
+                containerStyle={styles.completeButton}
+              />
+            ) : null}
+            {canShowRestoreVisit ? (
+              <Button
+                title={t("restoreVisit")}
+                onPress={() => setRestoreVisitSheetVisible(true)}
                 containerStyle={styles.completeButton}
               />
             ) : null}
@@ -2501,6 +2737,17 @@ export default function BookingDetailsById() {
           onClose={handleCloseCancelModal}
           onSubmit={handleCancelBooking}
           feeNotice={cancelFeeNotice}
+        />
+
+        <RestoreVisitSheet
+          visible={restoreVisitSheetVisible}
+          onClose={() => {
+            if (!restoreVisitSubmitting) {
+              setRestoreVisitSheetVisible(false);
+            }
+          }}
+          onSubmit={handleRestoreVisit}
+          submitting={restoreVisitSubmitting}
         />
 
         <OutcomeConfirmSheet

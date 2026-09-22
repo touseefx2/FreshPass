@@ -110,6 +110,29 @@ const parseStringArrayParam = (raw?: string): string[] => {
   }
 };
 
+const resolveRouteParam = (
+  value: string | string[] | undefined | null,
+): string => {
+  if (Array.isArray(value)) return value[0] ?? "";
+  return value ?? "";
+};
+
+const resolveBusinessIdParam = (
+  ...candidates: Array<string | number | null | undefined>
+): string => {
+  for (const candidate of candidates) {
+    if (candidate == null || candidate === "") continue;
+    const raw = String(candidate).trim();
+    if (!raw || raw === "null" || raw === "undefined" || raw === "NaN") {
+      continue;
+    }
+    const numeric = Number(raw);
+    if (!Number.isFinite(numeric) || numeric <= 0) continue;
+    return String(Math.trunc(numeric));
+  }
+  return "";
+};
+
 const backArrowIconSvg = `
 <svg width="{{WIDTH}}" height="{{HEIGHT}}" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
 <path d="M20 11H7.83L13.42 5.41L12 4L4 12L12 20L13.41 18.59L7.83 13H20V11Z" fill="{{COLOR}}"/>
@@ -198,6 +221,7 @@ interface SubscriptionData {
 }
 
 const formatSlotTo12h = (time24: string): string => {
+  if (typeof time24 !== "string" || !/^\d{1,2}:\d{2}/.test(time24)) return "";
   const [h, m] = time24.split(":").map(Number);
   const h12 = h === 0 ? 12 : h > 12 ? h - 12 : h === 12 ? 12 : h;
   return `${h12}:${m.toString().padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
@@ -1464,7 +1488,10 @@ function CheckoutContent() {
     try_on_image_urls?: string;
     gallery_image_uris?: string;
     selected_subscription_service_ids?: string;
+    reel_id?: string;
   }>();
+
+  const attributionReelId = params.reel_id ? Number(params.reel_id) : null;
 
   // Prefer try-on URLs from route params (passed from bookingNow) so they're always in sync
   const tryOnImageUrls = useMemo(() => {
@@ -1602,24 +1629,31 @@ function CheckoutContent() {
     }
   }, [selectedStaffId, assignedStaffId, staffMembers]);
 
-  const subscriptionId = params.subscription_id
-    ? parseInt(params.subscription_id, 10)
+  const subscriptionIdRaw = resolveRouteParam(params.subscription_id);
+  const subscriptionId = subscriptionIdRaw
+    ? parseInt(subscriptionIdRaw, 10)
     : undefined;
   const subscriptionData: SubscriptionData | null = useMemo(() => {
-    if (params.item) {
+    const itemRaw = resolveRouteParam(params.item);
+    if (itemRaw) {
       try {
-        return JSON.parse(params.item);
+        return JSON.parse(itemRaw);
       } catch (e) {
         return null;
       }
     }
     return null;
   }, [params.item]);
+  const resolvedCheckoutBusinessId = resolveBusinessIdParam(
+    resolveRouteParam(params.business_id),
+    businessId,
+    subscriptionData?.businessId,
+  );
   const isSubscriptionMode = Boolean(
     subscriptionId != null && subscriptionData,
   );
   const selectedSubscriptionServiceIds = useMemo(() => {
-    const raw = params.selected_subscription_service_ids;
+    const raw = resolveRouteParam(params.selected_subscription_service_ids);
     if (!raw || typeof raw !== "string") {
       return [] as number[];
     }
@@ -1660,7 +1694,139 @@ function CheckoutContent() {
     [],
   );
 
+  const completeSubscriptionBooking = async () => {
+    if (!resolvedCheckoutBusinessId) {
+      showBanner(
+        "Booking Failed",
+        "Business ID is missing. Please go back and try again.",
+        "error",
+        4000,
+      );
+      return;
+    }
+    const resolvedStaffId = resolveAppointmentStaffId({
+      selectedStaff: selectedStaffId,
+      assignedStaffId,
+      selectedTimeSlot: reduxSelectedTimeSlot,
+    });
+    const requestBody: {
+      business_id: number;
+      appointment_type: string;
+      appointment_date: string;
+      appointment_time: string;
+      notes?: string;
+      staff_id?: number;
+      subscription_id?: number;
+      service_ids: number[];
+      image_urls?: string[];
+      policy_accepted: boolean;
+    } = {
+      business_id: parseInt(resolvedCheckoutBusinessId, 10),
+      appointment_type: "subscription",
+      appointment_date: reduxSelectedDate || "",
+      appointment_time: reduxSelectedTimeSlot || "",
+      service_ids: selectedSubscriptionServiceIds,
+      policy_accepted: true,
+    };
+    if (note && note.trim()) {
+      requestBody.notes = note.trim();
+    }
+    if (resolvedStaffId != null) {
+      requestBody.staff_id = resolvedStaffId;
+    }
+    if (subscriptionId != null) {
+      requestBody.subscription_id = subscriptionId;
+    }
+    Logger.log("requestBody (subscription)", requestBody);
+    dispatch(setActionLoader(true));
+    try {
+      const response = (await postCreateAppointment(requestBody)) as {
+        success?: boolean;
+        message?: string;
+        data?: {
+          success: boolean;
+          message: string;
+          data: { id: number; appointmentDate?: string; [key: string]: any };
+        };
+      } | null;
+      if (!response) {
+        dispatch(setActionLoader(false));
+        return;
+      }
+      dispatch(setActionLoader(false));
+      const isSuccess = response?.success || response?.data?.success;
+      if (isSuccess) {
+        const appointmentId =
+          (response?.data as any)?.id ||
+          (response?.data as any)?.data?.id ||
+          null;
+        const appointmentDate =
+          (response?.data as any)?.appointmentDate ||
+          (response?.data as any)?.data?.appointmentDate ||
+          null;
+        let dateFormatted = "";
+        if (appointmentDate) {
+          const dateParts = String(appointmentDate).split("/");
+          if (dateParts.length === 3) {
+            const [month, day, year] = dateParts;
+            dateFormatted = `${year}${month.padStart(2, "0")}${day.padStart(2, "0")}`;
+          }
+        }
+        const bookingId =
+          appointmentId && dateFormatted
+            ? `${dateFormatted}${appointmentId}`
+            : `${Date.now()}${Math.floor(Math.random() * 10000)}`;
+        showBanner("Success", "Your booking is confirmed.", "success", 3000);
+        router.push({
+          pathname: "/(main)/bookingDetail",
+          params: {
+            appointmentId: appointmentId ? String(appointmentId) : "",
+            bookingId: bookingId,
+            selectedStaff: selectedStaffId,
+            selectedStaffMember: selectedStaffMember
+              ? JSON.stringify(selectedStaffMember)
+              : "",
+            selectedDate: reduxSelectedDate || "",
+            selectedTimeSlot: reduxSelectedTimeSlot || "",
+            businessId: resolvedCheckoutBusinessId,
+            business_id: resolvedCheckoutBusinessId,
+            subscriptionId:
+              subscriptionId != null ? String(subscriptionId) : "",
+            note: note || "",
+            fromCheckoutBooking: "true",
+          },
+        });
+      } else {
+        showBanner(
+          "Booking Failed",
+          response?.message ||
+            "Failed to book appointment. Please try again.",
+          "error",
+          4000,
+        );
+      }
+    } catch (error: any) {
+      dispatch(setActionLoader(false));
+      Logger.error("Appointment API Error:", error);
+      showBanner(
+        "Booking Failed",
+        getAppointmentImageErrorMessage(error),
+        "error",
+        4000,
+      );
+    }
+  };
+
   const handleBookNow = async () => {
+    if (!resolvedCheckoutBusinessId) {
+      showBanner(
+        "Booking Failed",
+        "Business ID is missing. Please go back and try again.",
+        "error",
+        4000,
+      );
+      return;
+    }
     if (isSubscriptionMode) {
       if (!reduxSelectedTimeSlot) {
         showBanner(
@@ -1693,114 +1859,51 @@ function CheckoutContent() {
         dispatch(setGuestModeModalVisible(true));
         return;
       }
-      const resolvedStaffId = resolveAppointmentStaffId({
-        selectedStaff: selectedStaffId,
-        assignedStaffId,
-        selectedTimeSlot: reduxSelectedTimeSlot,
-      });
-      const requestBody: {
-        business_id: number;
-        appointment_type: string;
-        appointment_date: string;
-        appointment_time: string;
-        notes?: string;
-        staff_id?: number;
-        subscription_id?: number;
-        service_ids: number[];
-        image_urls?: string[];
-      } = {
-        business_id: parseInt(params.business_id || businessId || "0", 10),
-        appointment_type: "subscription",
-        appointment_date: reduxSelectedDate || "",
-        appointment_time: reduxSelectedTimeSlot || "",
-        service_ids: selectedSubscriptionServiceIds,
-      };
-      if (note && note.trim()) {
-        requestBody.notes = note.trim();
-      }
-      if (resolvedStaffId != null) {
-        requestBody.staff_id = resolvedStaffId;
-      }
-      if (subscriptionId != null) {
-        requestBody.subscription_id = subscriptionId;
-      }
-      Logger.log("requestBody (subscription)", requestBody);
+
       dispatch(setActionLoader(true));
       try {
-        const response = (await postCreateAppointment(requestBody)) as {
-          success?: boolean;
+        const quoteResponse = await ApiService.get<{
+          success: boolean;
           message?: string;
-          data?: {
-            success: boolean;
-            message: string;
-            data: { id: number; appointmentDate?: string; [key: string]: any };
-          };
-        } | null;
-        if (!response) {
-          dispatch(setActionLoader(false));
-          return;
-        }
-        dispatch(setActionLoader(false));
-        const isSuccess = response?.success || response?.data?.success;
-        if (isSuccess) {
-          const appointmentId =
-            (response?.data as any)?.id ||
-            (response?.data as any)?.data?.id ||
-            null;
-          const appointmentDate =
-            (response?.data as any)?.appointmentDate ||
-            (response?.data as any)?.data?.appointmentDate ||
-            null;
-          let dateFormatted = "";
-          if (appointmentDate) {
-            const dateParts = String(appointmentDate).split("/");
-            if (dateParts.length === 3) {
-              const [month, day, year] = dateParts;
-              dateFormatted = `${year}${month.padStart(2, "0")}${day.padStart(2, "0")}`;
-            }
-          }
-          const bookingId =
-            appointmentId && dateFormatted
-              ? `${dateFormatted}${appointmentId}`
-              : `${Date.now()}${Math.floor(Math.random() * 10000)}`;
-          showBanner("Success", "Your booking is confirmed.", "success", 3000);
-          router.push({
-            pathname: "/(main)/bookingDetail",
-            params: {
-              appointmentId: appointmentId ? String(appointmentId) : "",
-              bookingId: bookingId,
-              selectedStaff: selectedStaffId,
-              selectedStaffMember: selectedStaffMember
-                ? JSON.stringify(selectedStaffMember)
-                : "",
-              selectedDate: reduxSelectedDate || "",
-              selectedTimeSlot: reduxSelectedTimeSlot || "",
-              businessId: params.business_id || businessId || "",
-              business_id: params.business_id || businessId || "",
-              subscriptionId:
-                subscriptionId != null ? String(subscriptionId) : "",
-              note: note || "",
-              fromCheckoutBooking: "true",
-            },
-          });
-        } else {
+          data: CancellationPolicyQuote;
+        }>(
+          appointmentsEndpoints.cancellationPolicyQuote({
+            business_id: parseInt(resolvedCheckoutBusinessId, 10),
+            appointment_date: reduxSelectedDate || "",
+            appointment_time: reduxSelectedTimeSlot || "",
+            appointment_type: "subscription",
+          }),
+        );
+
+        if (!quoteResponse?.success || !quoteResponse.data) {
           showBanner(
-            "Booking Failed",
-            response?.message ||
-              "Failed to book appointment. Please try again.",
+            "Error",
+            quoteResponse?.message ||
+              "Could not load the cancellation policy. Please try again.",
             "error",
             4000,
           );
+          return;
         }
+
+        setPolicyQuote({
+          ...quoteResponse.data,
+          appointmentType:
+            quoteResponse.data.appointmentType || "subscription",
+        });
+        setPolicySheetVisible(true);
       } catch (error: any) {
-        dispatch(setActionLoader(false));
-        Logger.error("Appointment API Error:", error);
+        Logger.error("Membership cancellation policy quote error:", error);
         showBanner(
-          "Booking Failed",
-          getAppointmentImageErrorMessage(error),
+          "Error",
+          error?.response?.data?.message ||
+            error?.message ||
+            "Could not load the cancellation policy. Please try again.",
           "error",
           4000,
         );
+      } finally {
+        dispatch(setActionLoader(false));
       }
       return;
     }
@@ -1837,7 +1940,7 @@ function CheckoutContent() {
         data: CancellationPolicyQuote;
       }>(
         appointmentsEndpoints.cancellationPolicyQuote({
-          business_id: parseInt(businessId || "0", 10),
+          business_id: parseInt(resolvedCheckoutBusinessId, 10),
           appointment_date: reduxSelectedDate || "",
           appointment_time: reduxSelectedTimeSlot || "",
           service_ids: selectedServices.map((service) => service.id),
@@ -1873,6 +1976,15 @@ function CheckoutContent() {
   };
 
   const completeServiceBooking = async (setupIntentId?: string) => {
+    if (!resolvedCheckoutBusinessId) {
+      showBanner(
+        "Booking Failed",
+        "Business ID is missing. Please go back and try again.",
+        "error",
+        4000,
+      );
+      return;
+    }
     const resolvedStaffId = resolveAppointmentStaffId({
       selectedStaff: selectedStaffId,
       assignedStaffId,
@@ -1892,8 +2004,9 @@ function CheckoutContent() {
       image_urls?: string[];
       policy_accepted: boolean;
       setup_intent_id?: string;
+      reel_id?: number;
     } = {
-      business_id: parseInt(businessId || "0", 10),
+      business_id: parseInt(resolvedCheckoutBusinessId, 10),
       appointment_type: "service",
       payment_method: paymentMethod === "payNow" ? "pay_now" : "pay_later",
       service_ids: selectedServices.map((service) => service.id),
@@ -1912,6 +2025,10 @@ function CheckoutContent() {
 
     if (setupIntentId) {
       requestBody.setup_intent_id = setupIntentId;
+    }
+
+    if (attributionReelId) {
+      requestBody.reel_id = attributionReelId;
     }
 
     Logger.log("requestBody", requestBody);
@@ -2090,8 +2207,8 @@ function CheckoutContent() {
                     totalPrice: chargedService.toFixed(2),
                     tax: tax.toFixed(2),
                     estimatedTotal: chargedTotal.toFixed(2),
-                    businessId: businessId || "",
-                    business_id: businessId || "",
+                    businessId: resolvedCheckoutBusinessId,
+                    business_id: resolvedCheckoutBusinessId,
                     note: note || "",
                   },
                 });
@@ -2150,8 +2267,8 @@ function CheckoutContent() {
               totalPrice: totalPrice.toFixed(2),
               tax: tax.toFixed(2),
               estimatedTotal: estimatedTotal.toFixed(2),
-              businessId: businessId || "",
-              business_id: businessId || "",
+              businessId: resolvedCheckoutBusinessId,
+              business_id: resolvedCheckoutBusinessId,
               note: note || "",
             },
           });
@@ -2183,6 +2300,12 @@ function CheckoutContent() {
     setPolicyConfirming(true);
 
     try {
+      if (isSubscriptionMode) {
+        setPolicySheetVisible(false);
+        await completeSubscriptionBooking();
+        return;
+      }
+
       if (paymentMethod === "payLater") {
         dispatch(setActionLoader(true));
         let setupIntentId: string | undefined;
@@ -2194,7 +2317,7 @@ function CheckoutContent() {
             data: CardSetupResponse;
           }>(
             appointmentsEndpoints.cardSetup,
-            { business_id: parseInt(businessId || "0", 10) },
+            { business_id: parseInt(resolvedCheckoutBusinessId, 10) },
             { headers: stripeHeaders },
           );
 
@@ -2651,7 +2774,7 @@ function CheckoutContent() {
         }}
         onConfirm={handlePolicyConfirm}
         quote={policyQuote}
-        isPayLater={paymentMethod === "payLater"}
+        isPayLater={!isSubscriptionMode && paymentMethod === "payLater"}
         confirming={policyConfirming}
       />
     </SafeAreaView>

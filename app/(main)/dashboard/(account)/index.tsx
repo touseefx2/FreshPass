@@ -434,6 +434,8 @@ export default function AccountScreen() {
       router.push("./(businessProfileSettings)");
     } else if (key === "availability") {
       router.push("./staffAvailability");
+    } else if (key === "uploadWork") {
+      router.push("./staffWorkImages");
     } else if (key === "leaveRequest") {
       router.push("/(main)/leaveList");
     } else if (key === "customers") {
@@ -445,10 +447,17 @@ export default function AccountScreen() {
           params: { screenName: "customerReview" },
         } as any);
       }
+    } else if (key === "myLooks") {
+      router.push("/(main)/myLooks");
     } else if (key === "subscriptions") {
       router.push(isCustomer ? "./subscriptionCustomer" : "./subscription");
-    } else if (key === "aiTools") {
+    } else if (key === "mediaLibrary") {
       router.push("/(main)/aiTools/toolList");
+    } else if (key === "aiTools") {
+      router.push({
+        pathname: "/(main)/aiTools/toolList",
+        params: { mode: "aiTools" },
+      });
     } else if (key === "viewBusiness") {
       const businessId = user.business_id;
       if (!businessId) {
@@ -476,6 +485,7 @@ export default function AccountScreen() {
       | "personal"
       | "business"
       | "availability"
+      | "uploadWork"
       | "leaveRequest"
       | "customers"
       | "language"
@@ -483,7 +493,9 @@ export default function AccountScreen() {
       | "notifications"
       | "rules"
       | "reviews"
+      | "myLooks"
       | "subscriptions"
+      | "mediaLibrary"
       | "aiTools"
       | "viewBusiness"
       | "affiliationRequests"
@@ -509,7 +521,13 @@ export default function AccountScreen() {
         ]
       : []),
     ...(userRole === "staff" && !isGuest
-      ? [{ key: "availability" as const, title: t("setAvailability") }]
+      ? [
+          { key: "availability" as const, title: t("setAvailability") },
+          { key: "uploadWork" as const, title: t("uploadYourWork") },
+        ]
+      : []),
+    ...(userRole === "business"
+      ? [{ key: "mediaLibrary" as const, title: t("mediaLibrary") }]
       : []),
     ...(userRole === "business" || userRole === "customer"
       ? [{ key: "aiTools" as const, title: t("aiTools") }]
@@ -555,6 +573,9 @@ export default function AccountScreen() {
     ...(isCustomer
       ? [{ key: "reviews" as const, title: t("reviews") }]
       : []),
+    ...(isCustomer && !isGuest
+      ? [{ key: "myLooks" as const, title: t("myLooks") }]
+      : []),
     {
       key: "rules" as const,
       title: t("rulesAndTerms"),
@@ -579,6 +600,8 @@ export default function AccountScreen() {
         return { name: "storefront", family: "material" };
       case "availability":
         return { name: "event-available", family: "material" };
+      case "uploadWork":
+        return { name: "photo-library", family: "material" };
       case "leaveRequest":
         return { name: "event-busy", family: "material" };
       case "customers":
@@ -593,10 +616,14 @@ export default function AccountScreen() {
         return { name: "notifications", family: "material" };
       case "reviews":
         return { name: "star", family: "material" };
+      case "myLooks":
+        return { name: "bookmark", family: "material" };
       case "viewBusiness":
         return { name: "visibility", family: "material" };
       case "affiliationRequests":
         return { name: "handshake", family: "community" };
+      case "mediaLibrary":
+        return { name: "video-library", family: "material" };
       case "aiTools":
         // Same robot icon as AI Requests / Results header
         return { name: "smart-toy", family: "material" };
