@@ -229,6 +229,22 @@ interface BookingItem {
     profile_pic: string | null;
   };
   notes?: string | null;
+  inspiration?: {
+    reel?: {
+      id: number;
+      caption?: string | null;
+      look_tag?: string | null;
+      thumbnail_url?: string | null;
+      playback_url?: string | null;
+      business_id?: number | null;
+    } | null;
+    try_on?: {
+      id: number;
+      image_url?: string | null;
+      view?: string | null;
+      created_at?: string | null;
+    } | null;
+  } | null;
   appointmentDate?: string;
   appointmentTime?: string;
   createdAt?: string | null;
@@ -334,6 +350,22 @@ interface ApiBookingResponse {
   paymentDueNow?: boolean;
   paidAt?: string | null;
   notes: string | null;
+  inspiration?: {
+    reel?: {
+      id: number;
+      caption?: string | null;
+      look_tag?: string | null;
+      thumbnail_url?: string | null;
+      playback_url?: string | null;
+      business_id?: number | null;
+    } | null;
+    try_on?: {
+      id: number;
+      image_url?: string | null;
+      view?: string | null;
+      created_at?: string | null;
+    } | null;
+  } | null;
   cancelReason: string | null;
   cancelDate: string | null;
   createdAt: string;
@@ -763,6 +795,7 @@ export default function BookingDetailsById() {
       type: apiData.appointmentType,
       owner: apiData.owner,
       notes: apiData.notes ?? null,
+      inspiration: apiData.inspiration ?? null,
       appointmentDate: apiData.appointmentDate,
       appointmentTime: apiData.appointmentTime,
       createdAt: apiData.createdAt ?? null,
@@ -1146,6 +1179,17 @@ export default function BookingDetailsById() {
     !isSubscription && booking?.cardLastFour
       ? t("savedCardLastFour", { lastFour: booking.cardLastFour })
       : null;
+
+  const inspirationReel = booking?.inspiration?.reel ?? null;
+  const canOpenInspirationReel = inspirationReel?.id != null;
+
+  const handleOpenInspirationReel = useCallback(() => {
+    if (!inspirationReel?.id) return;
+    router.push({
+      pathname: "/(main)/reelsFeed",
+      params: { first_reel_id: String(inspirationReel.id) },
+    });
+  }, [inspirationReel?.id, router]);
 
   const handleReschedulePress = () => {
     if (!booking) return;
@@ -2418,6 +2462,128 @@ export default function BookingDetailsById() {
               )}
             </View>
           </View>
+
+          {/* Inspiration from reel / AI try-on */}
+          {booking.inspiration &&
+            (booking.inspiration.reel || booking.inspiration.try_on) && (
+              <TouchableOpacity
+                style={[styles.inspirationCard, styles.cardShadow]}
+                activeOpacity={canOpenInspirationReel ? 0.85 : 1}
+                disabled={!canOpenInspirationReel}
+                onPress={handleOpenInspirationReel}
+              >
+                <View style={styles.inspirationHeader}>
+                  <View style={styles.paymentIconCircle}>
+                    <Ionicons
+                      name="color-wand-outline"
+                      size={moderateWidthScale(18)}
+                      color={theme.darkGreen}
+                    />
+                  </View>
+                  <Text style={styles.inspirationTitle}>
+                    {t("inspirationLook")}
+                  </Text>
+                  {canOpenInspirationReel ? (
+                    <Ionicons
+                      name="chevron-forward"
+                      size={moderateWidthScale(18)}
+                      color={theme.lightGreen}
+                      style={{ marginLeft: "auto" }}
+                    />
+                  ) : null}
+                </View>
+                {booking.inspiration.try_on?.image_url ? (
+                  <View style={styles.inspirationRow}>
+                    <Image
+                      source={{
+                        uri:
+                          resolveApiImageUrl(
+                            booking.inspiration.try_on.image_url,
+                          ) || "",
+                      }}
+                      style={styles.inspirationThumb}
+                    />
+                    <View style={styles.inspirationMeta}>
+                      <Text style={styles.inspirationLookTag}>
+                        {t("aiTryOnLook")}
+                        {booking.inspiration.try_on.view
+                          ? ` · ${booking.inspiration.try_on.view}`
+                          : ""}
+                      </Text>
+                      {booking.inspiration.reel?.look_tag ? (
+                        <Text
+                          style={styles.inspirationCaption}
+                          numberOfLines={2}
+                        >
+                          {booking.inspiration.reel.look_tag}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </View>
+                ) : booking.inspiration.reel ? (
+                  <View style={styles.inspirationRow}>
+                    <View style={styles.inspirationThumbWrap}>
+                      {resolveApiImageUrl(
+                        booking.inspiration.reel.thumbnail_url,
+                      ) ? (
+                        <Image
+                          source={{
+                            uri: resolveApiImageUrl(
+                              booking.inspiration.reel.thumbnail_url,
+                            )!,
+                          }}
+                          style={styles.inspirationThumb}
+                        />
+                      ) : (
+                        <View
+                          style={[
+                            styles.inspirationThumb,
+                            {
+                              alignItems: "center",
+                              justifyContent: "center",
+                            },
+                          ]}
+                        >
+                          <Ionicons
+                            name="videocam-outline"
+                            size={moderateWidthScale(22)}
+                            color={theme.lightGreen}
+                          />
+                        </View>
+                      )}
+                      {canOpenInspirationReel ? (
+                        <View style={styles.inspirationPlayBadge}>
+                          <Ionicons
+                            name="play"
+                            size={moderateWidthScale(14)}
+                            color={theme.white}
+                          />
+                        </View>
+                      ) : null}
+                    </View>
+                    <View style={styles.inspirationMeta}>
+                      <Text style={styles.inspirationLookTag} numberOfLines={1}>
+                        {booking.inspiration.reel.look_tag ||
+                          t("reelInspiration")}
+                      </Text>
+                      {booking.inspiration.reel.caption ? (
+                        <Text
+                          style={styles.inspirationCaption}
+                          numberOfLines={2}
+                        >
+                          {booking.inspiration.reel.caption}
+                        </Text>
+                      ) : null}
+                      {canOpenInspirationReel ? (
+                        <Text style={styles.inspirationCaption}>
+                          {t("tapToWatchReel")}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </View>
+                ) : null}
+              </TouchableOpacity>
+            )}
 
           {/* Notes */}
           {booking.notes != null && String(booking.notes).trim() !== "" && (

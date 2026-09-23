@@ -9,27 +9,35 @@ import {
   ActivityIndicator,
   Alert,
   Animated,
+  AppState,
   Dimensions,
   FlatList,
   Image,
   LayoutChangeEvent,
+  Linking,
   PanResponder,
   Platform,
   Pressable,
   Share,
+  StatusBar,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
   ViewToken,
+  type AppStateStatus,
 } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { useTranslation } from "react-i18next";
+import * as SystemUI from "expo-system-ui";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { runOnJS } from "react-native-reanimated";
+import { LeafLogo } from "@/assets/icons";
 import { useAppDispatch, useAppSelector, useTheme } from "@/src/hooks/hooks";
 import { Theme } from "@/src/theme/colors";
 import { fontSize, fonts } from "@/src/theme/fonts";
@@ -39,32 +47,65 @@ import {
   moderateWidthScale,
   widthScale,
 } from "@/src/theme/dimensions";
-import { setGuestModeModalVisible } from "@/src/state/slices/generalSlice";
+import {
+  setGuestModeModalVisible,
+  setHasSeenReelsSwipeGuide,
+  setTryOnPurchaseSuccessSource,
+} from "@/src/state/slices/generalSlice";
 import { useNotificationContext } from "@/src/contexts/NotificationContext";
 import Logger from "@/src/services/logger";
 import {
+  fetchReelCategories,
   fetchReelFeed,
+  fetchReelLook,
   getMyReel,
   likeReel,
+  listMyReels,
   publishReel,
   recordReelView,
+  REELS_MINE_PER_PAGE,
   saveReel,
   shareReel,
+  startReelTryOn,
   unlikeReel,
   unsaveReel,
 } from "@/src/services/reelsService";
 import { followBusiness, unfollowBusiness } from "@/src/services/followService";
 import ReelCommentsSheet from "@/src/components/reelCommentsSheet";
+import TextWithEmoji from "@/src/components/textWithEmoji";
+import ReelsSwipeGuide from "@/src/components/reelsSwipeGuide";
 import ReelReportSheet, {
   type ReportTarget,
 } from "@/src/components/reelReportSheet";
-import type { FeedReel, OwnerReel } from "@/src/types/reels";
+import ReelWantLookSheet from "@/src/components/reelWantLookSheet";
+import ImagePickerModal from "@/src/components/imagePickerModal";
+import HairPipelineProcessingModal, {
+  INITIAL_HAIR_PIPELINE_STATE,
+  type HairPipelineModalState,
+} from "@/src/components/HairPipelineProcessingModal";
+import type {
+  FeedReel,
+  OwnerReel,
+  ReelCategoryCard,
+  ReelLookResponse,
+} from "@/src/types/reels";
 import { resolveApiImageUrl } from "@/src/utils/media";
+import {
+  clearPendingReelTryOn,
+  pollReelTryOnJob,
+  savePendingReelTryOn,
+} from "@/src/utils/reelTryOnPoll";
+import { ApiService } from "@/src/services/api";
+import { businessEndpoints, userEndpoints } from "@/src/services/endpoints";
+import { setUserDetails } from "@/src/state/slices/userSlice";
 
-const { height: SCREEN_HEIGHT, width: SCREEN_WIDTH } = Dimensions.get("window");
+const { width: SCREEN_WIDTH, height: WINDOW_HEIGHT } = Dimensions.get("window");
 
 /** Fallback only — the server sends `share_url` on every feed item. */
 const REEL_SHARE_BASE_URL = "https://getfreshpass.com/r";
+
+/** Space reserved above the seek track for pills / CTAs. */
+const SEEK_BAR_CLEARANCE = heightScale(22);
 
 function formatCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -72,9 +113,17 @@ function formatCount(n: number): string {
   return String(n);
 }
 
+type OwnerBusinessMeta = {
+  id: number;
+  title: string;
+  image_url?: string | null;
+  city?: string | null;
+  state?: string | null;
+};
+
 function mapOwnerReelToFeedReel(
   owner: OwnerReel,
-  business: { id: number; title: string; image_url?: string | null },
+  business: OwnerBusinessMeta,
 ): FeedReel {
   const video: any = owner.video || {};
   return {
@@ -98,6 +147,8 @@ function mapOwnerReelToFeedReel(
       id: business.id,
       title: business.title,
       image_url: business.image_url ?? null,
+      city: business.city ?? null,
+      state: business.state ?? null,
     },
     stats: owner.stats ?? {
       views: 0,
@@ -119,6 +170,32 @@ function formatReelTime(seconds: number): string {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
+
+function parseProductTag(tag: string | null | undefined): {
+  title: string;
+  url: string | null;
+} | null {
+  const trimmed = tag?.trim();
+  if (!trimmed) return null;
+  const isUrl = /^https?:\/\//i.test(trimmed);
+  if (!isUrl) return { title: trimmed, url: null };
+  try {
+    const host = new URL(trimmed).hostname.replace(/^www\./i, "");
+    return { title: host || trimmed, url: trimmed };
+  } catch {
+    return { title: trimmed, url: trimmed };
+  }
+}
+
+function formatServicePrice(
+  price: string | number | null | undefined,
+): string | null {
+  if (price == null || price === "") return null;
+  const n = typeof price === "number" ? price : Number(price);
+  if (Number.isFinite(n)) return `$${n.toFixed(2)}`;
+  return String(price);
+}
+
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     root: {
@@ -127,19 +204,20 @@ const createStyles = (theme: Theme) =>
     },
     item: {
       width: SCREEN_WIDTH,
-      height: SCREEN_HEIGHT,
       backgroundColor: theme.black,
+      overflow: "hidden",
     },
     video: {
       ...StyleSheet.absoluteFillObject,
+      width: "100%",
+      height: "100%",
     },
     poster: {
       ...StyleSheet.absoluteFillObject,
+      width: "100%",
+      height: "100%",
     },
-    tapLayer: {
-      ...StyleSheet.absoluteFillObject,
-      zIndex: 1,
-    },
+    tapLayer: { ...StyleSheet.absoluteFillObject, zIndex: 1 },
     centerPlayPause: {
       ...StyleSheet.absoluteFillObject,
       alignItems: "center",
@@ -164,17 +242,96 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: moderateWidthScale(12),
       zIndex: 5,
     },
-    iconBtn: {
-      width: moderateWidthScale(40),
-      height: moderateWidthScale(40),
-      borderRadius: moderateWidthScale(20),
+    topShade: {
+      position: "absolute",
+      top: 0,
+      left: 0,
+      right: 0,
+      height: heightScale(140),
+      zIndex: 4,
+    },
+    brandLeft: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(8),
+      marginLeft: moderateWidthScale(8),
+      marginRight: moderateWidthScale(8),
+    },
+    brandTextCol: {
+      flexShrink: 1,
+      justifyContent: "center",
+    },
+    brandTitle: {
+      fontSize: fontSize.size14,
+      fontFamily: fonts.fontExtraBold,
+      color: theme.white,
+      letterSpacing: 0.4,
+      textShadowColor: `${theme.black}AA`,
+      textShadowOffset: { width: 0, height: 1 },
+      textShadowRadius: 3,
+    },
+    brandTagline: {
+      marginTop: moderateHeightScale(1),
+      fontSize: fontSize.size9,
+      fontFamily: fonts.fontMedium,
+      color: theme.white70,
+      textShadowColor: `${theme.black}AA`,
+      textShadowOffset: { width: 0, height: 1 },
+      textShadowRadius: 3,
+    },
+    officialBadge: {
+      width: moderateWidthScale(16),
+      height: moderateWidthScale(16),
+      borderRadius: moderateWidthScale(8),
+      backgroundColor: theme.primary,
       alignItems: "center",
       justifyContent: "center",
-      backgroundColor: theme.lightGreen4,
+      marginLeft: moderateWidthScale(4),
+    },
+    emptyWrap: {
+      flex: 1,
+      backgroundColor: theme.black,
+      alignItems: "center",
+      justifyContent: "center",
+      paddingHorizontal: moderateWidthScale(32),
+    },
+    emptyTitle: {
+      fontSize: fontSize.size16,
+      fontFamily: fonts.fontBold,
+      color: theme.white,
+      textAlign: "center",
+      marginBottom: moderateHeightScale(8),
+    },
+    emptySubtitle: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontRegular,
+      color: theme.white70,
+      textAlign: "center",
+      marginBottom: moderateHeightScale(20),
+    },
+    emptyCta: {
+      backgroundColor: theme.buttonBack,
+      paddingHorizontal: moderateWidthScale(20),
+      paddingVertical: moderateHeightScale(12),
+      borderRadius: moderateWidthScale(12),
+    },
+    emptyCtaText: {
+      fontSize: fontSize.size14,
+      fontFamily: fonts.fontBold,
+      color: theme.buttonText,
+    },
+    iconBtn: {
+      width: moderateWidthScale(36),
+      height: moderateWidthScale(36),
+      borderRadius: moderateWidthScale(18),
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: `${theme.black}66`,
     },
     sideActions: {
       position: "absolute",
-      right: moderateWidthScale(12),
+      right: moderateWidthScale(10),
       alignItems: "center",
       gap: moderateHeightScale(14),
       zIndex: 5,
@@ -184,24 +341,27 @@ const createStyles = (theme: Theme) =>
       top: 0,
       right: 0,
       bottom: 0,
-      width: widthScale(96),
+      width: widthScale(88),
       zIndex: 3,
     },
-    sideBtn: { alignItems: "center" },
-    sideIconWrap: {
-      width: moderateWidthScale(44),
-      height: moderateWidthScale(44),
-      borderRadius: moderateWidthScale(22),
+    sideBtn: {
       alignItems: "center",
       justifyContent: "center",
-      backgroundColor: `${theme.black}59`,
+    },
+    sideIconWrap: {
+      width: moderateWidthScale(40),
+      height: moderateWidthScale(40),
+      borderRadius: moderateWidthScale(20),
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: `${theme.black}40`,
     },
     sideCount: {
-      marginTop: moderateHeightScale(2),
-      fontSize: fontSize.size11,
+      marginTop: moderateHeightScale(3),
+      fontSize: fontSize.size12,
       fontFamily: fonts.fontMedium,
       color: theme.white,
-      textShadowColor: theme.black,
+      textShadowColor: `${theme.black}B3`,
       textShadowOffset: { width: 0, height: 1 },
       textShadowRadius: 3,
     },
@@ -210,14 +370,22 @@ const createStyles = (theme: Theme) =>
       left: 0,
       right: 0,
       bottom: 0,
-      height: heightScale(250),
+      height: heightScale(420),
       zIndex: 3,
     },
     bottomMeta: {
       position: "absolute",
-      left: moderateWidthScale(14),
-      right: moderateWidthScale(72),
+      left: moderateWidthScale(12),
+      right: moderateWidthScale(12),
       zIndex: 5,
+    },
+    metaHeaderRow: {
+      marginBottom: moderateHeightScale(8),
+      paddingRight: moderateWidthScale(52),
+    },
+    metaHeaderLeft: {
+      flex: 1,
+      minWidth: 0,
     },
     seekBarWrap: {
       position: "absolute",
@@ -250,10 +418,7 @@ const createStyles = (theme: Theme) =>
       backgroundColor: theme.white15,
       overflow: "visible",
     },
-    seekFill: {
-      height: "100%",
-      backgroundColor: theme.white,
-    },
+    seekFill: { height: "100%", backgroundColor: theme.white },
     seekThumb: {
       position: "absolute",
       top: -moderateHeightScale(5),
@@ -266,28 +431,31 @@ const createStyles = (theme: Theme) =>
     businessRow: {
       flexDirection: "row",
       alignItems: "center",
-      gap: moderateWidthScale(10),
-      marginBottom: moderateHeightScale(8),
+      gap: moderateWidthScale(8),
+      marginBottom: moderateHeightScale(6),
     },
     avatar: {
-      width: moderateWidthScale(40),
-      height: moderateWidthScale(40),
-      borderRadius: moderateWidthScale(20),
+      width: moderateWidthScale(36),
+      height: moderateWidthScale(36),
+      borderRadius: moderateWidthScale(18),
       backgroundColor: theme.grey15,
+      borderWidth: 1,
+      borderColor: theme.white50,
     },
     businessName: {
       fontSize: fontSize.size15,
       fontFamily: fonts.fontBold,
       color: theme.white,
       flexShrink: 1,
+      textTransform: "capitalize",
       textShadowColor: `${theme.black}CC`,
       textShadowOffset: { width: 0, height: 1 },
       textShadowRadius: 5,
     },
     followBtn: {
-      paddingHorizontal: moderateWidthScale(10),
+      paddingHorizontal: moderateWidthScale(12),
       paddingVertical: moderateHeightScale(5),
-      borderRadius: moderateWidthScale(6),
+      borderRadius: moderateWidthScale(8),
       backgroundColor: theme.buttonBack,
     },
     followText: {
@@ -295,65 +463,202 @@ const createStyles = (theme: Theme) =>
       fontFamily: fonts.fontBold,
       color: theme.buttonText,
     },
-    location: {
-      fontSize: fontSize.size13,
+    metaRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      flexWrap: "nowrap",
+      gap: moderateWidthScale(10),
+      marginBottom: moderateHeightScale(6),
+    },
+    metaItem: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(3),
+      flexShrink: 1,
+      maxWidth: "100%",
+    },
+    metaText: {
+      fontSize: fontSize.size12,
       fontFamily: fonts.fontMedium,
       color: theme.white85,
-      marginBottom: moderateHeightScale(6),
+      flexShrink: 1,
       textShadowColor: `${theme.black}CC`,
       textShadowOffset: { width: 0, height: 1 },
-      textShadowRadius: 5,
+      textShadowRadius: 4,
+    },
+    metaCategoryText: {
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontMedium,
+      color: theme.white85,
+      flexShrink: 1,
+      textTransform: "uppercase",
+      textShadowColor: `${theme.black}CC`,
+      textShadowOffset: { width: 0, height: 1 },
+      textShadowRadius: 4,
     },
     caption: {
-      fontSize: fontSize.size14,
-      fontFamily: fonts.fontMedium,
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontRegular,
       color: theme.white,
-      marginBottom: moderateHeightScale(8),
-      lineHeight: moderateHeightScale(20),
+      lineHeight: moderateHeightScale(18),
       textShadowColor: `${theme.black}E6`,
       textShadowOffset: { width: 0, height: 1 },
       textShadowRadius: 6,
     },
-    badgesRow: {
+    productCard: {
       flexDirection: "row",
-      flexWrap: "wrap",
-      gap: moderateWidthScale(6),
+      alignItems: "center",
+      gap: moderateWidthScale(10),
+      backgroundColor: `${theme.black}CC`,
+      borderRadius: moderateWidthScale(16),
+      padding: moderateWidthScale(12),
+      marginBottom: moderateHeightScale(10),
+      borderWidth: 1,
+      borderColor: theme.white15,
+    },
+    productThumb: {
+      width: widthScale(56),
+      height: widthScale(56),
+      borderRadius: moderateWidthScale(10),
+      backgroundColor: theme.white,
+      alignItems: "center",
+      justifyContent: "center",
+      overflow: "hidden",
+    },
+    productBody: { flex: 1, gap: moderateHeightScale(3), minWidth: 0 },
+    productTitle: {
+      fontSize: fontSize.size14,
+      fontFamily: fonts.fontBold,
+      color: theme.white,
+    },
+    productDesc: {
+      fontSize: fontSize.size11,
+      fontFamily: fonts.fontRegular,
+      color: theme.white70,
+      lineHeight: moderateHeightScale(15),
+    },
+    productPrice: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontBold,
+      color: theme.white,
+      marginTop: moderateHeightScale(2),
+    },
+    shopBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: moderateWidthScale(5),
+      backgroundColor: theme.selectCard,
+      paddingHorizontal: moderateWidthScale(12),
+      paddingVertical: moderateHeightScale(10),
+      borderRadius: moderateWidthScale(12),
+      alignSelf: "center",
+    },
+    shopBtnText: {
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontBold,
+      color: theme.white,
+    },
+    ctaRow: {
+      width: "100%",
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(8),
       marginBottom: moderateHeightScale(10),
     },
-    badge: {
-      paddingHorizontal: moderateWidthScale(8),
-      paddingVertical: moderateHeightScale(3),
-      borderRadius: moderateWidthScale(4),
-      backgroundColor: theme.selectCard,
+    ctaPrimary: {
+      flex: 1.7,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: moderateWidthScale(6),
+      minHeight: moderateHeightScale(46),
+      paddingHorizontal: moderateWidthScale(12),
+      borderRadius: moderateWidthScale(14),
+      backgroundColor: theme.buttonBack,
     },
-    badgeText: {
+    ctaSecondary: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+      minHeight: moderateHeightScale(46),
+      paddingHorizontal: moderateWidthScale(10),
+      borderRadius: moderateWidthScale(14),
+      backgroundColor: `${theme.black}B3`,
+      borderWidth: 1,
+      borderColor: theme.white50,
+    },
+    ctaPrimaryText: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontBold,
+      color: theme.buttonText,
+    },
+    ctaSecondaryText: {
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontBold,
+      color: theme.white,
+    },
+    pillsRow: {
+      width: "100%",
+      flexDirection: "row",
+      flexWrap: "nowrap",
+      alignItems: "center",
+      gap: moderateWidthScale(8),
+    },
+    pill: {
+      flexDirection: "row",
+      alignItems: "center",
+      flexShrink: 1,
+      minWidth: 0,
+      gap: moderateWidthScale(5),
+      paddingHorizontal: moderateWidthScale(12),
+      paddingVertical: moderateHeightScale(7),
+      borderRadius: moderateWidthScale(16),
+      backgroundColor: `${theme.black}B3`,
+      borderWidth: 1,
+      borderColor: theme.white15,
+    },
+    pillLiveDot: {
+      width: moderateWidthScale(7),
+      height: moderateWidthScale(7),
+      borderRadius: moderateWidthScale(4),
+      backgroundColor: theme.green,
+    },
+    pillText: {
+      flexShrink: 1,
       fontSize: fontSize.size11,
       fontFamily: fonts.fontMedium,
       color: theme.white,
     },
-    ctaRow: {
-      flexDirection: "row",
-      gap: moderateWidthScale(8),
-    },
-    cta: {
-      paddingHorizontal: moderateWidthScale(12),
-      paddingVertical: moderateHeightScale(8),
-      borderRadius: moderateWidthScale(8),
-      backgroundColor: theme.buttonBack,
-    },
-    ctaSecondary: {
-      backgroundColor: theme.lightGreen4,
-    },
-    ctaText: {
-      fontSize: fontSize.size12,
-      fontFamily: fonts.fontBold,
-      color: theme.buttonText,
+    pillCategoryText: {
+      flexShrink: 1,
+      fontSize: fontSize.size11,
+      fontFamily: fonts.fontMedium,
+      color: theme.white,
+      textTransform: "uppercase",
     },
     centerLoader: {
       flex: 1,
       alignItems: "center",
       justifyContent: "center",
       backgroundColor: theme.black,
+    },
+    categoryToast: {
+      position: "absolute",
+      alignSelf: "center",
+      zIndex: 30,
+      paddingHorizontal: moderateWidthScale(16),
+      paddingVertical: moderateHeightScale(8),
+      borderRadius: moderateWidthScale(20),
+      backgroundColor: `${theme.black}B3`,
+      borderWidth: 1,
+      borderColor: theme.white15,
+    },
+    categoryToastText: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontBold,
+      color: theme.white,
+      textTransform: "uppercase",
     },
     emptyText: {
       color: theme.white,
@@ -372,9 +677,7 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: moderateWidthScale(16),
       paddingBottom: moderateHeightScale(6),
     },
-    viewModeBannerBlur: {
-      ...StyleSheet.absoluteFillObject,
-    },
+    viewModeBannerBlur: { ...StyleSheet.absoluteFillObject },
     viewModeBannerOverlay: {
       ...StyleSheet.absoluteFillObject,
       backgroundColor: theme.lightGreen5,
@@ -395,28 +698,25 @@ const createStyles = (theme: Theme) =>
     viewModeExitText: {
       fontSize: fontSize.size12,
       fontFamily: fonts.fontBold,
-      color: theme.green,
+      color: theme.orangeBrown,
     },
     previewPublishBtn: {
-      marginLeft: "auto" as const,
-      paddingHorizontal: moderateWidthScale(14),
-      paddingVertical: moderateHeightScale(8),
-      borderRadius: moderateWidthScale(18),
+      minWidth: moderateWidthScale(72),
+      height: moderateHeightScale(32),
+      paddingHorizontal: moderateWidthScale(12),
+      borderRadius: moderateWidthScale(16),
       backgroundColor: theme.buttonBack,
       alignItems: "center",
       justifyContent: "center",
-      minWidth: widthScale(72),
-      minHeight: moderateHeightScale(32),
     },
-    previewPublishBtnDisabled: {
-      opacity: 0.7,
-    },
+    previewPublishBtnDisabled: { opacity: 0.6 },
     previewPublishText: {
-      fontSize: fontSize.size13,
+      fontSize: fontSize.size12,
       fontFamily: fonts.fontBold,
       color: theme.buttonText,
     },
   });
+
 
 type ReelItemProps = {
   reel: FeedReel;
@@ -427,6 +727,7 @@ type ReelItemProps = {
   publishing?: boolean;
   styles: ReturnType<typeof createStyles>;
   theme: Theme;
+  itemHeight: number;
   topInset: number;
   bottomInset: number;
   onBack: () => void;
@@ -450,6 +751,7 @@ function ReelFeedItemBase({
   publishing = false,
   styles,
   theme,
+  itemHeight,
   topInset,
   bottomInset,
   onBack,
@@ -508,6 +810,7 @@ function ReelFeedItemBase({
 
   const player = useVideoPlayer(playbackUrl, (p) => {
     p.loop = true;
+    p.muted = true; // unmute only while this reel is the active page
     p.timeUpdateEventInterval = 0.25;
   });
 
@@ -526,23 +829,43 @@ function ReelFeedItemBase({
     }
   }, [centerIconOpacity, isActive]);
 
+  /** Stop audio from off-screen reels (client: previous music keeps playing). */
+  const silencePlayer = useCallback(() => {
+    if (!player) return;
+    try {
+      player.muted = true;
+    } catch {}
+    try {
+      player.pause();
+    } catch {}
+  }, [player]);
+
   const syncPlayback = useCallback(() => {
     if (!player) return;
     if (isScrubbingRef.current) return;
     if (isActiveRef.current && !isPausedRef.current) {
       try {
+        player.muted = false;
+      } catch {}
+      try {
         player.play();
       } catch {}
     } else {
-      try {
-        player.pause();
-      } catch {}
+      silencePlayer();
     }
-  }, [player]);
+  }, [player, silencePlayer]);
 
   useEffect(() => {
     syncPlayback();
   }, [isActive, isPaused, isScrubbing, syncPlayback]);
+
+  // Hard-stop as soon as the page is no longer active (before status races).
+  useEffect(() => {
+    if (!player) return;
+    if (!isActive) {
+      silencePlayer();
+    }
+  }, [isActive, player, silencePlayer]);
 
   useEffect(() => {
     if (!player) return;
@@ -550,6 +873,7 @@ function ReelFeedItemBase({
       if (status === "readyToPlay") {
         if (player.duration > 0) setDuration(player.duration);
         // Android often ignores play() called before the player is ready.
+        // Re-check active so a late readyToPlay never restarts off-screen audio.
         syncPlayback();
       }
     });
@@ -567,8 +891,9 @@ function ReelFeedItemBase({
     return () => {
       statusSub.remove();
       timeSub.remove();
+      silencePlayer();
     };
-  }, [player, syncPlayback]);
+  }, [player, silencePlayer, syncPlayback]);
 
   useEffect(() => {
     return () => {
@@ -620,6 +945,9 @@ function ReelFeedItemBase({
         centerIconOpacity.setValue(1);
       }, 450);
     } else {
+      try {
+        player.muted = false;
+      } catch {}
       try {
         player.play();
       } catch {}
@@ -701,6 +1029,9 @@ function ReelFeedItemBase({
       if (wasPlayingBeforeScrubRef.current) {
         setIsPaused(false);
         try {
+          player.muted = false;
+        } catch {}
+        try {
           player.play();
         } catch {}
       }
@@ -742,6 +1073,10 @@ function ReelFeedItemBase({
   const cityState = [reel.business?.city, reel.business?.state]
     .filter(Boolean)
     .join(", ");
+  const categoryName = reel.category?.name?.trim() || "";
+  const product = parseProductTag(reel.product_tag);
+  const productPrice = formatServicePrice(reel.service?.price);
+
   const distance =
     reel.distance_km != null
       ? `${reel.distance_km.toFixed(1)} km`
@@ -750,13 +1085,12 @@ function ReelFeedItemBase({
     duration > 0 ? Math.max(0, Math.min(1, currentTime / duration)) : 0;
   const videoW = reel.video?.width ?? 0;
   const videoH = reel.video?.height ?? 0;
-  // Landscape / square crops (e.g. 16:9) should letterbox — cover would
-  // re-crop them on a portrait phone and hide the editor crop.
+  // Portrait / 9:16 always cover the phone. Only letterbox true landscape.
   const contentFit =
-    videoW > 0 && videoH > 0 && videoW / videoH > 0.85 ? "contain" : "cover";
+    videoW > 0 && videoH > 0 && videoW / videoH >= 1.2 ? "contain" : "cover";
 
   return (
-    <View style={styles.item}>
+    <View style={[styles.item, { height: itemHeight }]}>
       {playbackUrl ? (
         <VideoView
           player={player}
@@ -830,13 +1164,20 @@ function ReelFeedItemBase({
         </View>
       ) : null}
 
+      <LinearGradient
+        pointerEvents="none"
+        colors={[`${theme.black}55`, `${theme.black}00`]}
+        locations={[0, 1]}
+        style={styles.topShade}
+      />
+
       <View
         style={[
           styles.topBar,
           {
             top:
               topInset +
-              moderateHeightScale(8) +
+              moderateHeightScale(6) +
               (isPreview ? moderateHeightScale(28) : 0),
           },
         ]}
@@ -844,10 +1185,26 @@ function ReelFeedItemBase({
         <TouchableOpacity style={styles.iconBtn} onPress={onBack}>
           <MaterialIcons
             name="arrow-back"
-            size={moderateWidthScale(22)}
+            size={moderateWidthScale(20)}
             color={theme.white}
           />
         </TouchableOpacity>
+
+        <View style={styles.brandLeft}>
+          <LeafLogo
+            width={moderateWidthScale(22)}
+            height={moderateWidthScale(22)}
+            color1={theme.orangeBrown}
+            color2={theme.white}
+          />
+          <View style={styles.brandTextCol}>
+            <Text style={styles.brandTitle}>FRESHPASS</Text>
+            <Text style={styles.brandTagline} numberOfLines={1}>
+              {t("alwaysReadyAlwaysYou")}
+            </Text>
+          </View>
+        </View>
+
         {canPublish && onPublish ? (
           <TouchableOpacity
             style={[
@@ -864,6 +1221,18 @@ function ReelFeedItemBase({
               <Text style={styles.previewPublishText}>{t("publish")}</Text>
             )}
           </TouchableOpacity>
+        ) : showAsCustomer ? (
+          <TouchableOpacity
+            style={styles.iconBtn}
+            onPress={() => onMore(reel)}
+            disabled={socialLocked}
+          >
+            <MaterialIcons
+              name="more-vert"
+              size={moderateWidthScale(20)}
+              color={theme.white}
+            />
+          </TouchableOpacity>
         ) : null}
       </View>
 
@@ -872,15 +1241,15 @@ function ReelFeedItemBase({
         colors={[
           `${theme.black}00`,
           `${theme.black}73`,
-          `${theme.black}BF`,
+          `${theme.black}D9`,
         ]}
-        locations={[0, 0.45, 1]}
+        locations={[0, 0.4, 1]}
         style={styles.bottomShade}
       />
 
       <LinearGradient
         pointerEvents="none"
-        colors={[`${theme.black}00`, `${theme.black}66`]}
+        colors={[`${theme.black}00`, `${theme.black}55`]}
         start={{ x: 0, y: 0.5 }}
         end={{ x: 1, y: 0.5 }}
         style={styles.sideShade}
@@ -890,10 +1259,8 @@ function ReelFeedItemBase({
         style={[
           styles.sideActions,
           {
-            bottom:
-              Math.max(bottomInset, moderateHeightScale(6)) +
-              heightScale(22) +
-              moderateHeightScale(100),
+            // Mid-right stack, well above bottom profile/product area
+            top: itemHeight * 0.45,
           },
         ]}
         pointerEvents={socialLocked ? "none" : "auto"}
@@ -951,159 +1318,268 @@ function ReelFeedItemBase({
             </Text>
           </TouchableOpacity>
         ) : null}
-        {showAsCustomer ? (
-          <TouchableOpacity style={styles.sideBtn} onPress={() => onMore(reel)}>
-            <View style={styles.sideIconWrap}>
-              <MaterialIcons
-                name="more-vert"
-                size={moderateWidthScale(24)}
-                color={theme.white}
-              />
-            </View>
-          </TouchableOpacity>
-        ) : null}
       </View>
 
       <View
         style={[
           styles.bottomMeta,
           {
-            // Keep CTAs / caption clear of the fixed bottom seek strip.
-            bottom:
-              Math.max(bottomInset, moderateHeightScale(6)) +
-              heightScale(22),
+            bottom: bottomInset + SEEK_BAR_CLEARANCE,
           },
         ]}
-      
         pointerEvents={socialLocked ? "none" : "auto"}
       >
-        <View style={styles.businessRow}>
-          {showAsOwner ? (
-            <>
-              {resolveApiImageUrl(reel.business?.image_url) ? (
-                <Image
-                  source={{
-                    uri: resolveApiImageUrl(reel.business?.image_url)!,
-                  }}
-                  style={styles.avatar}
-                />
-              ) : (
-                <View
-                  style={[
-                    styles.avatar,
-                    { alignItems: "center", justifyContent: "center" },
-                  ]}
-                >
-                  <MaterialIcons
-                    name="storefront"
-                    size={moderateWidthScale(20)}
-                    color={theme.lightGreen}
-                  />
-                </View>
-              )}
-              <Text style={styles.businessName} numberOfLines={1}>
-                {reel.business?.title || ""}
-              </Text>
-            </>
-          ) : (
-            <>
-              <TouchableOpacity onPress={() => onProfile(reel)}>
-                {resolveApiImageUrl(reel.business?.image_url) ? (
-                  <Image
-                    source={{
-                      uri: resolveApiImageUrl(reel.business?.image_url)!,
-                    }}
-                    style={styles.avatar}
-                  />
-                ) : (
-                  <View
-                    style={[
-                      styles.avatar,
-                      { alignItems: "center", justifyContent: "center" },
-                    ]}
-                  >
+        <View style={styles.metaHeaderRow}>
+          <View style={styles.metaHeaderLeft}>
+            <View style={styles.businessRow}>
+              {showAsOwner ? (
+                <>
+                  {resolveApiImageUrl(reel.business?.image_url) ? (
+                    <Image
+                      source={{
+                        uri: resolveApiImageUrl(reel.business?.image_url)!,
+                      }}
+                      style={styles.avatar}
+                    />
+                  ) : (
+                    <View
+                      style={[
+                        styles.avatar,
+                        { alignItems: "center", justifyContent: "center" },
+                      ]}
+                    >
+                      <MaterialIcons
+                        name="storefront"
+                        size={moderateWidthScale(18)}
+                        color={theme.lightGreen}
+                      />
+                    </View>
+                  )}
+                  <Text style={styles.businessName} numberOfLines={1}>
+                    {reel.business?.title || ""}
+                  </Text>
+                  <View style={styles.officialBadge}>
                     <MaterialIcons
-                      name="storefront"
-                      size={moderateWidthScale(20)}
-                      color={theme.lightGreen}
+                      name="check"
+                      size={moderateWidthScale(11)}
+                      color={theme.white}
                     />
                   </View>
+                </>
+              ) : (
+                <>
+                  <TouchableOpacity onPress={() => onProfile(reel)}>
+                    {resolveApiImageUrl(reel.business?.image_url) ? (
+                      <Image
+                        source={{
+                          uri: resolveApiImageUrl(reel.business?.image_url)!,
+                        }}
+                        style={styles.avatar}
+                      />
+                    ) : (
+                      <View
+                        style={[
+                          styles.avatar,
+                          { alignItems: "center", justifyContent: "center" },
+                        ]}
+                      >
+                        <MaterialIcons
+                          name="storefront"
+                          size={moderateWidthScale(18)}
+                          color={theme.lightGreen}
+                        />
+                      </View>
+                    )}
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={{
+                      flexShrink: 1,
+                      flexDirection: "row",
+                      alignItems: "center",
+                    }}
+                    onPress={() => onProfile(reel)}
+                  >
+                    <Text style={styles.businessName} numberOfLines={1}>
+                      {reel.business?.title || ""}
+                    </Text>
+                    <View style={styles.officialBadge}>
+                      <MaterialIcons
+                        name="check"
+                        size={moderateWidthScale(11)}
+                        color={theme.white}
+                      />
+                    </View>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.followBtn}
+                    onPress={() => onFollow(reel)}
+                  >
+                    <Text style={styles.followText}>
+                      {reel.viewer?.following ? t("following") : t("follow")}
+                    </Text>
+                  </TouchableOpacity>
+                </>
+              )}
+            </View>
+
+            {(cityState || !!categoryName) && (
+              <View style={styles.metaRow}>
+                {!!cityState && (
+                  <View style={styles.metaItem}>
+                    <MaterialIcons
+                      name="place"
+                      size={moderateWidthScale(13)}
+                      color={theme.white85}
+                    />
+                    <Text
+                      style={styles.metaText}
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
+                    >
+                      {cityState}
+                    </Text>
+                  </View>
                 )}
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={{ flexShrink: 1 }}
-                onPress={() => onProfile(reel)}
-              >
-                <Text style={styles.businessName} numberOfLines={1}>
-                  {reel.business?.title || ""}
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.followBtn}
-                onPress={() => onFollow(reel)}
-              >
-                <Text style={styles.followText}>
-                  {reel.viewer?.following ? t("following") : t("follow")}
-                </Text>
-              </TouchableOpacity>
-            </>
-          )}
+                {!!categoryName && (
+                  <Text
+                    style={styles.metaCategoryText}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                  >
+                    {categoryName}
+                  </Text>
+                )}
+              </View>
+            )}
+
+            {!!reel.caption && (
+              <TextWithEmoji style={styles.caption} numberOfLines={3}>
+                {reel.caption}
+              </TextWithEmoji>
+            )}
+          </View>
         </View>
 
-        {(cityState || distance) && (
-          <Text style={styles.location} numberOfLines={1}>
-            {[cityState, distance].filter(Boolean).join(" · ")}
-          </Text>
-        )}
-
-        {!!reel.caption && (
-          <Text style={styles.caption} numberOfLines={3}>
-            {reel.caption}
-          </Text>
-        )}
-
-        <View style={styles.badgesRow}>
-          {!!reel.promotion_text && (
-            <View style={styles.badge}>
-              <Text style={styles.badgeText}>{reel.promotion_text}</Text>
+        {showAsCustomer && product ? (
+          <View style={styles.productCard}>
+            <View style={styles.productThumb}>
+              <MaterialIcons
+                name="shopping-bag"
+                size={moderateWidthScale(24)}
+                color={theme.black}
+              />
             </View>
-          )}
-          {reel.available_now && (
-            <View style={styles.badge}>
-              <Text style={styles.badgeText}>{t("availableNow")}</Text>
+            <View style={styles.productBody}>
+              <Text style={styles.productTitle} numberOfLines={1}>
+                {product.title}
+              </Text>
+              {!!(reel.look_tag || reel.promotion_text) && (
+                <Text style={styles.productDesc} numberOfLines={2}>
+                  {reel.look_tag || reel.promotion_text}
+                </Text>
+              )}
+              {!!productPrice && (
+                <Text style={styles.productPrice}>{productPrice}</Text>
+              )}
             </View>
-          )}
-          {!!reel.category?.name && (
-            <View style={[styles.badge, { backgroundColor: theme.lightGreen4 }]}>
-              <Text style={styles.badgeText}>{reel.category.name}</Text>
-            </View>
-          )}
-        </View>
+            <TouchableOpacity
+              style={styles.shopBtn}
+              activeOpacity={0.85}
+              onPress={() => {
+                if (product.url) {
+                  Linking.openURL(product.url).catch(() => {});
+                } else {
+                  onProfile(reel);
+                }
+              }}
+            >
+              <MaterialIcons
+                name="shopping-cart"
+                size={moderateWidthScale(14)}
+                color={theme.white}
+              />
+              <Text style={styles.shopBtnText}>{t("shopNow")}</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
 
         {showAsCustomer ? (
           <View style={styles.ctaRow}>
             <TouchableOpacity
-              style={styles.cta}
+              style={styles.ctaPrimary}
               onPress={() => onWantLook(reel)}
+              activeOpacity={0.85}
             >
-              <Text style={styles.ctaText}>{t("iWantThisLook")}</Text>
+              <MaterialIcons
+                name="auto-awesome"
+                size={moderateWidthScale(16)}
+                color={theme.buttonText}
+              />
+              <Text style={styles.ctaPrimaryText}>{t("iWantThisLook")}</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              style={[styles.cta, styles.ctaSecondary]}
+              style={styles.ctaSecondary}
               onPress={() => onProfile(reel)}
+              activeOpacity={0.85}
             >
-              <Text style={styles.ctaText}>{t("viewProfile")}</Text>
+              <Text style={styles.ctaSecondaryText}>{t("viewProfile")}</Text>
             </TouchableOpacity>
           </View>
         ) : null}
-      </View>
 
+        <View style={styles.pillsRow}>
+          {reel.available_now ? (
+            <View style={styles.pill}>
+              <View style={styles.pillLiveDot} />
+              <Text
+                style={styles.pillText}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
+                {t("availableNow")}
+              </Text>
+            </View>
+          ) : null}
+          {!!categoryName && (
+            <View style={styles.pill}>
+              <MaterialIcons
+                name="content-cut"
+                size={moderateWidthScale(12)}
+                color={theme.white}
+              />
+              <Text
+                style={styles.pillCategoryText}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
+                {categoryName}
+              </Text>
+            </View>
+          )}
+          {!!cityState && (
+            <View style={styles.pill}>
+              <MaterialIcons
+                name="place"
+                size={moderateWidthScale(12)}
+                color={theme.white}
+              />
+              <Text
+                style={styles.pillText}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
+                {cityState}
+              </Text>
+            </View>
+          )}
+        </View>
+      </View>
 
       <View
         style={[
           styles.seekBarWrap,
           {
-            paddingBottom: Math.max(bottomInset, moderateHeightScale(4)),
+            paddingBottom: bottomInset,
           },
         ]}
       >
@@ -1153,33 +1629,190 @@ export default function ReelsFeedScreen() {
   const styles = useMemo(() => createStyles(theme), [theme]);
   const { t } = useTranslation();
   const router = useRouter();
+  const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const dispatch = useAppDispatch();
   const { showBanner } = useNotificationContext();
   const user = useAppSelector((s) => s.user);
+  const profileArea = useAppSelector((s) => s.completeProfile.area);
+  const profileState = useAppSelector((s) => s.completeProfile.state);
+  const hasSeenReelsSwipeGuide = useAppSelector(
+    (s) => s.general.hasSeenReelsSwipeGuide,
+  );
   const isGuest = user.isGuest;
+  const isBusiness = user.userRole === "business";
   const ownerBusinessId = user.business_id ?? null;
+  const [pageHeight, setPageHeight] = useState(WINDOW_HEIGHT);
+
+  /**
+   * Page height must equal the visible root layout — never Dimensions.screen
+   * plus negative margins. That edge-offset hack oversized Android pages and
+   * clipped tags + seek bar below the fold.
+   */
+  const onRootLayout = useCallback((e: LayoutChangeEvent) => {
+    const h = Math.round(e.nativeEvent.layout.height);
+    if (h > 0) {
+      setPageHeight((prev) => (prev === h ? prev : h));
+    }
+  }, []);
+
+  /**
+   * Android reports insets.bottom=0 with navigationBarHidden / edge-to-edge,
+   * but the gesture/nav region still covers the bottom. Keep overlays clear.
+   */
+  const feedBottomInset = Math.max(
+    insets.bottom,
+    Platform.OS === "android" ? moderateHeightScale(24) : moderateHeightScale(4),
+  );
+
+  /** Pause audio when leaving this screen or backgrounding the app. */
+  const [isFeedFocused, setIsFeedFocused] = useState(true);
+  const [isAppActive, setIsAppActive] = useState(
+    AppState.currentState === "active",
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      setIsFeedFocused(true);
+
+      navigation.setOptions({
+        contentStyle: { flex: 1, backgroundColor: theme.black },
+        ...(Platform.OS === "android"
+          ? {
+              statusBarTranslucent: true,
+              statusBarStyle: "light",
+              statusBarBackgroundColor: "transparent",
+              navigationBarColor: theme.black,
+            }
+          : null),
+      } as any);
+      // iOS: only touch StatusBar when Info.plist has
+      // UIViewControllerBasedStatusBarAppearance=NO (app uses RN StatusBar).
+      if (Platform.OS === "android") {
+        StatusBar.setBarStyle("light-content", true);
+        StatusBar.setTranslucent(true);
+        StatusBar.setBackgroundColor("transparent", true);
+      } else {
+        StatusBar.setBarStyle("light-content");
+      }
+      void SystemUI.setBackgroundColorAsync(theme.black);
+      return () => {
+        setIsFeedFocused(false);
+        void SystemUI.setBackgroundColorAsync(theme.background);
+      };
+    }, [navigation, theme.background, theme.black]),
+  );
+
+  useEffect(() => {
+    const onAppStateChange = (next: AppStateStatus) => {
+      setIsAppActive(next === "active");
+    };
+    const sub = AppState.addEventListener("change", onAppStateChange);
+    return () => sub.remove();
+  }, []);
 
   const params = useLocalSearchParams<{
     category_id?: string;
     first_reel_id?: string;
     mode?: string;
+    open_comments?: string;
+    tab?: string;
   }>();
-  const categoryId = params.category_id;
-  const firstReelId = params.first_reel_id;
   const isPreviewMode = params.mode === "preview";
+  /** Business Media Library → own published reels (vertical only, no report / category swipe). */
+  const isOwnerMode = params.mode === "owner" && isBusiness;
+  const shouldOpenComments = params.open_comments === "1";
+  const initialTab: "for_you" | "following" =
+    params.tab === "following" ? "following" : "for_you";
 
+  const [feedCategoryId, setFeedCategoryId] = useState<string | undefined>(
+    params.category_id ? String(params.category_id) : undefined,
+  );
+  const [feedFirstReelId, setFeedFirstReelId] = useState<string | undefined>(
+    params.first_reel_id ? String(params.first_reel_id) : undefined,
+  );
+  const categoryId = feedCategoryId;
+  const firstReelId = feedFirstReelId;
+
+  const [feedTab, setFeedTab] = useState<"for_you" | "following">(initialTab);
   const [reels, setReels] = useState<FeedReel[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [followingCount, setFollowingCount] = useState(0);
+  const [requiresLogin, setRequiresLogin] = useState(false);
   const [activeId, setActiveId] = useState<number | null>(
     firstReelId ? Number(firstReelId) : null,
+  );
+  const [categoryCards, setCategoryCards] = useState<ReelCategoryCard[]>([]);
+  const [categoryToast, setCategoryToast] = useState<string | null>(null);
+  const [showSwipeGuide, setShowSwipeGuide] = useState(false);
+  const categorySwitchLockRef = useRef(false);
+  const categoryToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
   );
   const [commentsReel, setCommentsReel] = useState<{
     id: number;
     count: number;
   } | null>(null);
+  const [wantLookReel, setWantLookReel] = useState<FeedReel | null>(null);
+  const [wantLookData, setWantLookData] = useState<ReelLookResponse | null>(
+    null,
+  );
+  const [wantLookLoading, setWantLookLoading] = useState(false);
+  const wantLookReelRef = useRef<FeedReel | null>(null);
+  const wantLookDataRef = useRef<ReelLookResponse | null>(null);
+  const [tryOnPickerVisible, setTryOnPickerVisible] = useState(false);
+  const [tryOnPipeline, setTryOnPipeline] = useState<HairPipelineModalState>(
+    INITIAL_HAIR_PIPELINE_STATE,
+  );
+  const tryOnPollSignal = useRef({ cancelled: false });
+  const tryOnPipelineStartRef = useRef<number | null>(null);
+  const tryOnPipelineIntervalRef = useRef<ReturnType<
+    typeof setInterval
+  > | null>(null);
+  const openedCommentsFromParamRef = useRef(false);
+  const firstReelUsedRef = useRef(false);
+  /** R-17: keep a separate cursor/page per tab so switching doesn't lose place. */
+  const tabCacheRef = useRef<{
+    for_you: {
+      reels: FeedReel[];
+      cursor: string | null;
+      hasMore: boolean;
+      followingCount: number;
+      requiresLogin: boolean;
+      activeId: number | null;
+      loaded: boolean;
+    };
+    following: {
+      reels: FeedReel[];
+      cursor: string | null;
+      hasMore: boolean;
+      followingCount: number;
+      requiresLogin: boolean;
+      activeId: number | null;
+      loaded: boolean;
+    };
+  }>({
+    for_you: {
+      reels: [],
+      cursor: null,
+      hasMore: false,
+      followingCount: 0,
+      requiresLogin: false,
+      activeId: null,
+      loaded: false,
+    },
+    following: {
+      reels: [],
+      cursor: null,
+      hasMore: false,
+      followingCount: 0,
+      requiresLogin: false,
+      activeId: null,
+      loaded: false,
+    },
+  });
   const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [previewStatus, setPreviewStatus] = useState<string | null>(null);
@@ -1189,6 +1822,42 @@ export default function ReelsFeedScreen() {
     id: number;
     liked: boolean;
   } | null>(null);
+  /** Cached so preview/owner loads don't refetch location every page. */
+  const ownerLocationCacheRef = useRef<{
+    city: string | null;
+    state: string | null;
+  } | null>(null);
+
+  const ensureOwnerBusinessLocation = useCallback(async () => {
+    if (ownerLocationCacheRef.current) {
+      return ownerLocationCacheRef.current;
+    }
+    const fromProfile = {
+      city: profileArea?.trim() || null,
+      state: profileState?.trim() || null,
+    };
+    if (fromProfile.city || fromProfile.state) {
+      ownerLocationCacheRef.current = fromProfile;
+      return fromProfile;
+    }
+    try {
+      const response = await ApiService.get<{
+        success: boolean;
+        data?: { city?: string | null; state?: string | null };
+      }>(businessEndpoints.moduleData("business-location"));
+      const loc = {
+        city: response?.data?.city?.trim() || null,
+        state: response?.data?.state?.trim() || null,
+      };
+      ownerLocationCacheRef.current = loc;
+      return loc;
+    } catch (error) {
+      Logger.error("Failed to load business location for reel preview:", error);
+      const empty = { city: null, state: null };
+      ownerLocationCacheRef.current = empty;
+      return empty;
+    }
+  }, [profileArea, profileState]);
 
   const coords = useMemo(() => {
     const lat = user.location?.lat;
@@ -1202,11 +1871,16 @@ export default function ReelsFeedScreen() {
       if (!append) setLoading(true);
       try {
         if (isPreviewMode && firstReelId && !append) {
-          const owner = await getMyReel(firstReelId);
+          const [owner, location] = await Promise.all([
+            getMyReel(firstReelId),
+            ensureOwnerBusinessLocation(),
+          ]);
           const mapped = mapOwnerReelToFeedReel(owner, {
             id: Number(owner.business_id || ownerBusinessId || 0),
             title: user.business_name || "",
             image_url: user.profile_image_url,
+            city: location.city,
+            state: location.state,
           });
           setReels([mapped]);
           setCursor(null);
@@ -1215,25 +1889,125 @@ export default function ReelsFeedScreen() {
           setActiveId(mapped.id);
           return;
         }
+        if (isOwnerMode) {
+          const location = await ensureOwnerBusinessLocation();
+          const businessMeta: OwnerBusinessMeta = {
+            id: Number(ownerBusinessId || 0),
+            title: user.business_name || "",
+            image_url: user.profile_image_url,
+            city: location.city,
+            state: location.state,
+          };
+          const pageToLoad = append
+            ? Math.max(2, Number(nextCursor) || 2)
+            : 1;
+          const { reels: pageReels, meta } = await listMyReels(
+            pageToLoad,
+            "published",
+            REELS_MINE_PER_PAGE,
+          );
+          let mapped = pageReels.map((owner) =>
+            mapOwnerReelToFeedReel(owner, {
+              id: Number(owner.business_id || businessMeta.id),
+              title: businessMeta.title,
+              image_url: businessMeta.image_url,
+              city: businessMeta.city,
+              state: businessMeta.state,
+            }),
+          );
+          if (!append && firstReelId) {
+            const targetId = Number(firstReelId);
+            const idx = mapped.findIndex((r) => r.id === targetId);
+            if (idx > 0) {
+              const [picked] = mapped.splice(idx, 1);
+              mapped = [picked, ...mapped];
+            } else if (idx < 0) {
+              try {
+                const owner = await getMyReel(firstReelId);
+                if (owner.status === "published") {
+                  const picked = mapOwnerReelToFeedReel(owner, {
+                    id: Number(owner.business_id || businessMeta.id),
+                    title: businessMeta.title,
+                    image_url: businessMeta.image_url,
+                    city: businessMeta.city,
+                    state: businessMeta.state,
+                  });
+                  mapped = [
+                    picked,
+                    ...mapped.filter((r) => r.id !== picked.id),
+                  ];
+                }
+              } catch (error) {
+                Logger.error(
+                  "Failed to load first owner reel for library viewer:",
+                  error,
+                );
+              }
+            }
+          }
+          setReels((prev) => {
+            const merged = append
+              ? [
+                  ...prev,
+                  ...mapped.filter((r) => !prev.some((x) => x.id === r.id)),
+                ]
+              : mapped;
+            return merged;
+          });
+          const currentPage = meta.current_page ?? pageToLoad;
+          setCursor(meta.has_more ? String(currentPage + 1) : null);
+          setHasMore(Boolean(meta.has_more));
+          setPreviewStatus(null);
+          if (!append) {
+            const startId =
+              (firstReelId &&
+                mapped.find((r) => r.id === Number(firstReelId))?.id) ||
+              mapped[0]?.id ||
+              null;
+            setActiveId(startId);
+          }
+          return;
+        }
+        const useFirstReel =
+          !append && !firstReelUsedRef.current && !!firstReelId;
         const { reels: pageReels, meta } = await fetchReelFeed({
-          category_id: categoryId,
-          first_reel_id: firstReelId,
+          category_id: feedTab === "for_you" ? categoryId : undefined,
+          first_reel_id: useFirstReel ? firstReelId : undefined,
           cursor: nextCursor || undefined,
           latitude: coords?.latitude,
           longitude: coords?.longitude,
+          tab: feedTab,
         });
-        setReels((prev) =>
-          append
+        if (!append) {
+          firstReelUsedRef.current = true;
+        }
+        setReels((prev) => {
+          const merged = append
             ? [
                 ...prev,
                 ...pageReels.filter((r) => !prev.some((x) => x.id === r.id)),
               ]
-            : pageReels,
-        );
+            : pageReels;
+          const nextActiveId = !append
+            ? pageReels[0]?.id ?? null
+            : activeId;
+          tabCacheRef.current[feedTab] = {
+            reels: merged,
+            cursor: meta.next_cursor ?? null,
+            hasMore: Boolean(meta.has_more),
+            followingCount: meta.following_count ?? 0,
+            requiresLogin: Boolean(meta.requires_login),
+            activeId: nextActiveId,
+            loaded: true,
+          };
+          return merged;
+        });
         setCursor(meta.next_cursor ?? null);
         setHasMore(Boolean(meta.has_more));
+        setFollowingCount(meta.following_count ?? 0);
+        setRequiresLogin(Boolean(meta.requires_login));
         setPreviewStatus(null);
-        if (!append && pageReels[0] && !activeId) {
+        if (!append && pageReels[0]) {
           setActiveId(pageReels[0].id);
         }
       } catch (error: any) {
@@ -1252,7 +2026,10 @@ export default function ReelsFeedScreen() {
       activeId,
       categoryId,
       coords,
+      ensureOwnerBusinessLocation,
+      feedTab,
       firstReelId,
+      isOwnerMode,
       isPreviewMode,
       ownerBusinessId,
       showBanner,
@@ -1263,11 +2040,191 @@ export default function ReelsFeedScreen() {
   );
 
   useEffect(() => {
+    if (isPreviewMode || isOwnerMode) {
+      loadPage(null, false);
+      return;
+    }
+    const cached = tabCacheRef.current[feedTab];
+    if (cached.loaded) return;
     loadPage(null, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [feedTab, categoryId, isOwnerMode, isPreviewMode]);
+
+  useEffect(() => {
+    if (isPreviewMode || isOwnerMode) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const cards = await fetchReelCategories();
+        if (!cancelled) setCategoryCards(cards);
+      } catch (error) {
+        Logger.error("Failed to load reel categories for swipe:", error);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOwnerMode, isPreviewMode]);
+
+  useEffect(() => {
+    // Customer-only onboarding; business owners (e.g. Media Library play) skip it.
+    if (isPreviewMode || isOwnerMode || isBusiness || hasSeenReelsSwipeGuide) {
+      setShowSwipeGuide(false);
+      return;
+    }
+    if (!loading && reels.length > 0) {
+      setShowSwipeGuide(true);
+    }
+  }, [
+    hasSeenReelsSwipeGuide,
+    isBusiness,
+    isOwnerMode,
+    isPreviewMode,
+    loading,
+    reels.length,
+  ]);
+
+  const showCategoryToast = useCallback((name: string) => {
+    setCategoryToast(name);
+    if (categoryToastTimerRef.current) {
+      clearTimeout(categoryToastTimerRef.current);
+    }
+    categoryToastTimerRef.current = setTimeout(() => {
+      setCategoryToast(null);
+    }, 1400);
+  }, []);
+
+  const switchCategoryByOffset = useCallback(
+    (offset: number) => {
+      if (
+        isPreviewMode ||
+        isOwnerMode ||
+        showSwipeGuide ||
+        categorySwitchLockRef.current ||
+        categoryCards.length < 2
+      ) {
+        return;
+      }
+      const currentIdx = categoryCards.findIndex(
+        (c) => String(c.id) === String(categoryId),
+      );
+      const baseIdx = currentIdx >= 0 ? currentIdx : 0;
+      const nextIdx =
+        (baseIdx + offset + categoryCards.length) % categoryCards.length;
+      const next = categoryCards[nextIdx];
+      if (!next || String(next.id) === String(categoryId)) return;
+
+      categorySwitchLockRef.current = true;
+      firstReelUsedRef.current = false;
+      tabCacheRef.current.for_you = {
+        reels: [],
+        cursor: null,
+        hasMore: false,
+        followingCount: 0,
+        requiresLogin: false,
+        activeId: null,
+        loaded: false,
+      };
+      setLoading(true);
+      setReels([]);
+      setCursor(null);
+      setHasMore(false);
+      setActiveId(next.cover_reel?.id ? Number(next.cover_reel.id) : null);
+      setFeedFirstReelId(
+        next.cover_reel?.id ? String(next.cover_reel.id) : undefined,
+      );
+      setFeedCategoryId(String(next.id));
+      showCategoryToast(next.name);
+      setTimeout(() => {
+        categorySwitchLockRef.current = false;
+      }, 450);
+    },
+    [
+      categoryCards,
+      categoryId,
+      isOwnerMode,
+      isPreviewMode,
+      showCategoryToast,
+      showSwipeGuide,
+    ],
+  );
+
+  const categoryPanGesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .enabled(
+          !isPreviewMode &&
+            !isOwnerMode &&
+            !showSwipeGuide &&
+            categoryCards.length > 1,
+        )
+        .activeOffsetX([-28, 28])
+        .failOffsetY([-18, 18])
+        .onEnd((e) => {
+          if (Math.abs(e.translationX) < 56) return;
+          if (e.translationX < 0) {
+            runOnJS(switchCategoryByOffset)(1);
+          } else {
+            runOnJS(switchCategoryByOffset)(-1);
+          }
+        }),
+    [
+      categoryCards.length,
+      isOwnerMode,
+      isPreviewMode,
+      showSwipeGuide,
+      switchCategoryByOffset,
+    ],
+  );
+
+  const dismissSwipeGuide = useCallback(() => {
+    setShowSwipeGuide(false);
+    dispatch(setHasSeenReelsSwipeGuide(true));
+  }, [dispatch]);
+
+  useEffect(() => {
+    return () => {
+      if (categoryToastTimerRef.current) {
+        clearTimeout(categoryToastTimerRef.current);
+      }
+    };
   }, []);
 
   useEffect(() => {
-    if (isPreviewMode) return;
+    if (isPreviewMode || isOwnerMode) return;
+    if (!tabCacheRef.current[feedTab].loaded && reels.length === 0) return;
+    tabCacheRef.current[feedTab] = {
+      reels,
+      cursor,
+      hasMore,
+      followingCount,
+      requiresLogin,
+      activeId,
+      loaded: true,
+    };
+  }, [
+    activeId,
+    cursor,
+    feedTab,
+    followingCount,
+    hasMore,
+    isOwnerMode,
+    isPreviewMode,
+    reels,
+    requiresLogin,
+  ]);
+
+  useEffect(() => {
+    if (!shouldOpenComments || openedCommentsFromParamRef.current) return;
+    if (!firstReelId || reels.length === 0) return;
+    const target = reels.find((r) => r.id === Number(firstReelId)) ?? reels[0];
+    if (!target) return;
+    openedCommentsFromParamRef.current = true;
+    setCommentsReel({ id: target.id, count: target.stats?.comments ?? 0 });
+  }, [firstReelId, reels, shouldOpenComments]);
+
+  useEffect(() => {
+    if (isPreviewMode || isOwnerMode) return;
     if (activeId == null) return;
     if (viewedIdsRef.current.has(activeId)) return;
     viewedIdsRef.current.add(activeId);
@@ -1281,7 +2238,7 @@ export default function ReelsFeedScreen() {
         ),
       );
     });
-  }, [activeId, isPreviewMode]);
+  }, [activeId, isOwnerMode, isPreviewMode]);
 
   const onViewableItemsChanged = useRef(
     ({ viewableItems }: { viewableItems: ViewToken[] }) => {
@@ -1415,7 +2372,7 @@ export default function ReelsFeedScreen() {
       try {
         const result = prev
           ? await unfollowBusiness(businessId)
-          : await followBusiness(businessId);
+          : await followBusiness(businessId, { reelId: reel.id });
         applyFollowState(businessId, result.following, result.followers);
       } catch (error: any) {
         applyFollowState(businessId, prev, prevCount ?? null);
@@ -1595,6 +2552,49 @@ export default function ReelsFeedScreen() {
     }
   }, [firstReelId, publishing, router, showBanner, t]);
 
+  const refreshAiQuota = useCallback(async () => {
+    try {
+      const response = await ApiService.get<{
+        success: boolean;
+        data?: { ai_quota?: number };
+      }>(userEndpoints.details);
+      if (response?.success && response.data?.ai_quota !== undefined) {
+        dispatch(setUserDetails({ ai_quota: response.data.ai_quota }));
+      }
+    } catch {}
+  }, [dispatch]);
+
+  useEffect(() => {
+    if (!tryOnPipeline.visible || tryOnPipeline.complete) return;
+    const totalMs = tryOnPipeline.estimatedMinutes * 60 * 1000;
+    const start = tryOnPipelineStartRef.current ?? Date.now();
+    tryOnPipelineStartRef.current = start;
+    const tick = () => {
+      const pct = Math.min(100, ((Date.now() - start) / totalMs) * 100);
+      setTryOnPipeline((prev) => ({
+        ...prev,
+        progress: pct,
+        complete: pct >= 100,
+      }));
+      if (pct >= 100 && tryOnPipelineIntervalRef.current) {
+        clearInterval(tryOnPipelineIntervalRef.current);
+        tryOnPipelineIntervalRef.current = null;
+      }
+    };
+    tick();
+    tryOnPipelineIntervalRef.current = setInterval(tick, 500);
+    return () => {
+      if (tryOnPipelineIntervalRef.current) {
+        clearInterval(tryOnPipelineIntervalRef.current);
+        tryOnPipelineIntervalRef.current = null;
+      }
+    };
+  }, [
+    tryOnPipeline.visible,
+    tryOnPipeline.estimatedMinutes,
+    tryOnPipeline.complete,
+  ]);
+
   const openProfile = useCallback(
     (reel: FeedReel) => {
       router.push({
@@ -1608,14 +2608,17 @@ export default function ReelsFeedScreen() {
     [router],
   );
 
-  const wantLook = useCallback(
-    (reel: FeedReel) => {
-      if (reel.service?.id) {
+  const bookFromLook = useCallback(
+    (reel: FeedReel, look?: ReelLookResponse | null) => {
+      const serviceId = look?.book?.service_id ?? reel.service?.id ?? null;
+      const businessId =
+        look?.book?.business_id ?? reel.business?.id ?? null;
+      if (serviceId && businessId) {
         router.push({
           pathname: "/(main)/bookingNow",
           params: {
-            business_id: String(reel.business.id),
-            service_id: String(reel.service.id),
+            business_id: String(businessId),
+            service_id: String(serviceId),
             reel_id: String(reel.id),
           },
         });
@@ -1626,78 +2629,354 @@ export default function ReelsFeedScreen() {
     [openProfile, router],
   );
 
+  const wantLook = useCallback(
+    async (reel: FeedReel) => {
+      wantLookReelRef.current = reel;
+      wantLookDataRef.current = null;
+      setWantLookReel(reel);
+      setWantLookData(null);
+      setWantLookLoading(true);
+      try {
+        const data = await fetchReelLook(reel.id);
+        wantLookDataRef.current = data;
+        setWantLookData(data);
+      } catch (error: any) {
+        Logger.error("Failed to load reel look options:", error);
+        wantLookReelRef.current = null;
+        setWantLookReel(null);
+        showBanner(
+          t("error"),
+          error?.message || t("failedToLoadLookOptions"),
+          "error",
+          2500,
+        );
+      } finally {
+        setWantLookLoading(false);
+      }
+    },
+    [showBanner, t],
+  );
+
+  const closeWantLookSheet = useCallback(() => {
+    setWantLookReel(null);
+    setWantLookData(null);
+    setWantLookLoading(false);
+  }, []);
+
+  const handleWantLookSave = useCallback(() => {
+    const reel = wantLookReelRef.current;
+    if (!reel) return;
+    void handleSave(reel);
+  }, [handleSave]);
+
+  const handleWantLookBook = useCallback(() => {
+    const reel = wantLookReelRef.current;
+    if (!reel) return;
+    bookFromLook(reel, wantLookDataRef.current);
+  }, [bookFromLook]);
+
+  const runReelTryOn = useCallback(
+    async (reel: FeedReel, imageUri: string, look: ReelLookResponse | null) => {
+      setTryOnPipeline({
+        visible: true,
+        jobId: null,
+        jobType: "Hair Tryon",
+        estimatedMinutes: 5,
+        progress: 0,
+        imageUri,
+        complete: false,
+      });
+      tryOnPipelineStartRef.current = Date.now();
+      tryOnPollSignal.current.cancelled = true;
+      tryOnPollSignal.current = { cancelled: false };
+
+      try {
+        const started = await startReelTryOn(reel.id, imageUri);
+        await refreshAiQuota();
+        await savePendingReelTryOn({
+          jobId: started.job_id,
+          reelId: reel.id,
+          prompt: started.prompt ?? look?.try_on?.prompt ?? null,
+          estimatedMinutes: started.estimated_time_minutes ?? 5,
+          imageUri,
+          startedAt: Date.now(),
+        });
+        setTryOnPipeline((prev) => ({
+          ...prev,
+          jobId: started.job_id,
+          estimatedMinutes: started.estimated_time_minutes ?? 5,
+        }));
+
+        const result = await pollReelTryOnJob(started.job_id, {
+          signal: tryOnPollSignal.current,
+        });
+        setTryOnPipeline(INITIAL_HAIR_PIPELINE_STATE);
+
+        if (!result || result.status === "failed") {
+          void clearPendingReelTryOn();
+          void refreshAiQuota();
+          if (result?.status === "failed") {
+            showBanner(t("error"), t("tryOnFailed"), "error", 3000);
+          }
+          return;
+        }
+
+        await clearPendingReelTryOn();
+        router.push({
+          pathname: "/(main)/reelTryOnResult",
+          params: {
+            job_id: started.job_id,
+            reel_id: String(reel.id),
+            business_id: String(
+              look?.book?.business_id ?? reel.business?.id ?? "",
+            ),
+            ...(look?.book?.service_id || reel.service?.id
+              ? {
+                  service_id: String(
+                    look?.book?.service_id ?? reel.service?.id,
+                  ),
+                }
+              : {}),
+            ...(started.prompt || look?.try_on?.prompt
+              ? { prompt: started.prompt || look?.try_on?.prompt || "" }
+              : {}),
+            estimated_minutes: String(started.estimated_time_minutes ?? 5),
+          },
+        });
+      } catch (error: any) {
+        setTryOnPipeline(INITIAL_HAIR_PIPELINE_STATE);
+        const status = error?.status ?? error?.response?.status;
+        const errors = error?.data?.errors;
+        if (status === 429) return;
+        if (errors?.credits) {
+          dispatch(setTryOnPurchaseSuccessSource("tools"));
+          router.push({
+            pathname: "/(main)/tryOnPurchase",
+            params: { screen: "reels" },
+          });
+          return;
+        }
+        showBanner(
+          t("error"),
+          error?.message || t("tryOnFailed"),
+          "error",
+          3000,
+        );
+        void refreshAiQuota();
+      }
+    },
+    [dispatch, refreshAiQuota, router, showBanner, t],
+  );
+
+  const handleWantLookTryOn = useCallback(() => {
+    const reel = wantLookReelRef.current;
+    const look = wantLookDataRef.current;
+    if (!reel) return;
+
+    if (
+      look?.try_on?.reason === "sign_in_required" ||
+      isGuest ||
+      !user.accessToken
+    ) {
+      dispatch(setGuestModeModalVisible(true));
+      return;
+    }
+    if (
+      look?.try_on?.reason === "insufficient_credits" ||
+      look?.try_on?.can_afford === false
+    ) {
+      dispatch(setTryOnPurchaseSuccessSource("tools"));
+      router.push({
+        pathname: "/(main)/tryOnPurchase",
+        params: { screen: "reels" },
+      });
+      return;
+    }
+    setTryOnPickerVisible(true);
+  }, [dispatch, isGuest, router, user.accessToken]);
+
+  const handleTryOnImageSelected = useCallback(
+    (uri: string) => {
+      setTryOnPickerVisible(false);
+      const reel = wantLookReelRef.current;
+      if (!reel) return;
+      void runReelTryOn(reel, uri, wantLookDataRef.current);
+    },
+    [runReelTryOn],
+  );
+
   if (loading && reels.length === 0) {
     return (
-      <View style={styles.centerLoader}>
+      <View style={styles.centerLoader} onLayout={onRootLayout}>
+        <StatusBar
+          translucent={true}
+          backgroundColor="transparent"
+          barStyle="light-content"
+        />
+        <TouchableOpacity
+          style={[
+            styles.iconBtn,
+            {
+              position: "absolute",
+              top: insets.top + moderateHeightScale(8),
+              left: moderateWidthScale(12),
+              zIndex: 2,
+            },
+          ]}
+          onPress={goBack}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          accessibilityLabel={t("back")}
+        >
+          <MaterialIcons
+            name="arrow-back"
+            size={moderateWidthScale(22)}
+            color={theme.white}
+          />
+        </TouchableOpacity>
         <ActivityIndicator size="large" color={theme.white} />
       </View>
     );
   }
 
   if (!loading && reels.length === 0) {
+    const emptyMessage =
+      feedTab === "following"
+        ? requiresLogin || isGuest
+          ? t("signInToSeeFollowingReels")
+          : followingCount === 0
+            ? t("followBusinessesForReels")
+            : t("nothingNewFromFollowing")
+        : t("noReelsInFeed");
+    const showSignIn =
+      feedTab === "following" && (requiresLogin || isGuest);
+
     return (
-      <View style={styles.centerLoader}>
+      <View style={styles.emptyWrap} onLayout={onRootLayout}>
+        <StatusBar
+          translucent={true}
+          backgroundColor="transparent"
+          barStyle="light-content"
+        />
         <TouchableOpacity
-          style={[styles.iconBtn, { position: "absolute", top: insets.top + 8, left: 12 }]}
+          style={[
+            styles.iconBtn,
+            {
+              position: "absolute",
+              top: insets.top + moderateHeightScale(8),
+              left: moderateWidthScale(12),
+            },
+          ]}
           onPress={() => router.back()}
         >
-          <MaterialIcons name="arrow-back" size={22} color={theme.white} />
+          <MaterialIcons
+            name="arrow-back"
+            size={moderateWidthScale(22)}
+            color={theme.white}
+          />
         </TouchableOpacity>
-        <Text style={styles.emptyText}>{t("noReelsInFeed")}</Text>
+        <Text style={styles.emptyTitle}>{emptyMessage}</Text>
+        {showSignIn ? (
+          <TouchableOpacity
+            style={styles.emptyCta}
+            onPress={() => dispatch(setGuestModeModalVisible(true))}
+          >
+            <Text style={styles.emptyCtaText}>{t("signIn")}</Text>
+          </TouchableOpacity>
+        ) : null}
       </View>
     );
   }
 
   return (
-    <View style={styles.root}>
-      <FlatList
-        data={reels}
-        keyExtractor={(item) => String(item.id)}
-        pagingEnabled
-        showsVerticalScrollIndicator={false}
-        snapToInterval={SCREEN_HEIGHT}
-        decelerationRate="fast"
-        windowSize={3}
-        maxToRenderPerBatch={2}
-        initialNumToRender={1}
-        removeClippedSubviews={false}
-        getItemLayout={(_, index) => ({
-          length: SCREEN_HEIGHT,
-          offset: SCREEN_HEIGHT * index,
-          index,
-        })}
-        onViewableItemsChanged={onViewableItemsChanged}
-        viewabilityConfig={viewabilityConfig}
-        onEndReached={handleEndReached}
-        onEndReachedThreshold={0.3}
-        renderItem={({ item }) => (
-          <ReelFeedItem
-            reel={item}
-            isActive={item.id === activeId}
-            isOwnReel={
-              ownerBusinessId != null &&
-              item.business?.id != null &&
-              Number(item.business.id) === Number(ownerBusinessId)
-            }
-            isPreview={isPreviewMode}
-            canPublish={isPreviewMode && previewStatus === "draft"}
-            publishing={publishing}
-            styles={styles}
-            theme={theme}
-            topInset={insets.top}
-            bottomInset={insets.bottom}
-            onBack={goBack}
-            onLike={handleLike}
-            onSave={handleSave}
-            onComment={handleComment}
-            onShare={handleShare}
-            onMore={handleMore}
-            onFollow={handleFollow}
-            onProfile={openProfile}
-            onWantLook={wantLook}
-            onPublish={handlePublishPreview}
+    <View style={styles.root} onLayout={onRootLayout}>
+      <StatusBar
+        translucent={true}
+        backgroundColor="transparent"
+        barStyle="light-content"
+      />
+      <GestureDetector gesture={categoryPanGesture}>
+        <View style={{ flex: 1 }}>
+          <FlatList
+            key={categoryId || "all"}
+            data={reels}
+            keyExtractor={(item) => String(item.id)}
+            pagingEnabled
+            showsVerticalScrollIndicator={false}
+            snapToInterval={pageHeight}
+            decelerationRate="fast"
+            windowSize={3}
+            maxToRenderPerBatch={2}
+            initialNumToRender={1}
+            removeClippedSubviews={false}
+            contentInsetAdjustmentBehavior="never"
+            automaticallyAdjustContentInsets={false}
+            automaticallyAdjustsScrollIndicatorInsets={false}
+            getItemLayout={(_, index) => ({
+              length: pageHeight,
+              offset: pageHeight * index,
+              index,
+            })}
+            onViewableItemsChanged={onViewableItemsChanged}
+            viewabilityConfig={viewabilityConfig}
+            onEndReached={handleEndReached}
+            onEndReachedThreshold={0.3}
+            renderItem={({ item }) => (
+              <ReelFeedItem
+                reel={item}
+                isActive={
+                  item.id === activeId &&
+                  isFeedFocused &&
+                  isAppActive &&
+                  (isPreviewMode ||
+                    isOwnerMode ||
+                    isBusiness ||
+                    hasSeenReelsSwipeGuide)
+                }
+                isOwnReel={
+                  isOwnerMode ||
+                  (ownerBusinessId != null &&
+                    item.business?.id != null &&
+                    Number(item.business.id) === Number(ownerBusinessId))
+                }
+                isPreview={isPreviewMode}
+                canPublish={isPreviewMode && previewStatus === "draft"}
+                publishing={publishing}
+                styles={styles}
+                theme={theme}
+                itemHeight={pageHeight}
+                topInset={insets.top}
+                bottomInset={feedBottomInset}
+                onBack={goBack}
+                onLike={handleLike}
+                onSave={handleSave}
+                onComment={handleComment}
+                onShare={handleShare}
+                onMore={handleMore}
+                onFollow={handleFollow}
+                onProfile={openProfile}
+                onWantLook={wantLook}
+                onPublish={handlePublishPreview}
+              />
+            )}
           />
-        )}
+        </View>
+      </GestureDetector>
+
+      {categoryToast ? (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.categoryToast,
+            { top: insets.top + moderateHeightScale(58) },
+          ]}
+        >
+          <Text style={styles.categoryToastText}>{categoryToast}</Text>
+        </View>
+      ) : null}
+
+      <ReelsSwipeGuide
+        visible={showSwipeGuide}
+        onDismiss={dismissSwipeGuide}
       />
 
       <ReelCommentsSheet
@@ -1713,6 +2992,36 @@ export default function ReelsFeedScreen() {
         visible={!!reportTarget}
         target={reportTarget}
         onClose={() => setReportTarget(null)}
+      />
+
+      <ReelWantLookSheet
+        visible={!!wantLookReel}
+        onClose={closeWantLookSheet}
+        loading={wantLookLoading}
+        look={wantLookData}
+        lookTag={wantLookReel?.look_tag}
+        saved={wantLookReel?.viewer?.saved}
+        onTryOn={handleWantLookTryOn}
+        onSave={handleWantLookSave}
+        onBook={handleWantLookBook}
+      />
+
+      <ImagePickerModal
+        visible={tryOnPickerVisible}
+        onClose={() => setTryOnPickerVisible(false)}
+        onImageSelected={handleTryOnImageSelected}
+      />
+
+      <HairPipelineProcessingModal
+        state={tryOnPipeline}
+        onClose={() => setTryOnPipeline(INITIAL_HAIR_PIPELINE_STATE)}
+        onSeeStatus={() => {
+          setTryOnPipeline(INITIAL_HAIR_PIPELINE_STATE);
+          router.push({
+            pathname: "/aiRequests",
+            params: { fromProcessingModal: "1" },
+          });
+        }}
       />
     </View>
   );

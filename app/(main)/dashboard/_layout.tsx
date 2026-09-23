@@ -98,6 +98,9 @@ export default function DashboardLayout() {
   const theme = colors as Theme;
   const insets = useSafeAreaInsets();
   const isButtonMode = Platform.OS === "android" && insets.bottom > 30;
+  const tabBarHeight = isButtonMode
+    ? moderateHeightScale(110)
+    : moderateHeightScale(80);
   const user = useAppSelector((state) => state.user);
   const segments = useSegments() as string[];
   const unreadCount = user.unreadCount;
@@ -294,6 +297,10 @@ export default function DashboardLayout() {
     segments.includes("favourite");
   const isCustomersScreen =
     Array.isArray(segments) && segments.includes("customers");
+  const isFollowersScreen =
+    Array.isArray(segments) &&
+    segments.includes("(account)") &&
+    segments.includes("followers");
   // Check if we should hide the AI chat button and tab bar on certain screens
   const shouldHideAiChat =
     isUserReviewsScreen ||
@@ -320,7 +327,8 @@ export default function DashboardLayout() {
     isLocationScreen ||
     isSearchScreen ||
     isFavoritesScreen ||
-    isCustomersScreen;
+    isCustomersScreen ||
+    isFollowersScreen;
 
   useEffect(() => {
     if (shouldHideAiChat && createMenuOpen) {
@@ -339,9 +347,7 @@ export default function DashboardLayout() {
           tabBarStyle: [
             styles.tabBar,
             {
-              height: isButtonMode
-                ? moderateHeightScale(110)
-                : moderateHeightScale(80),
+              height: tabBarHeight,
             },
             shouldHideAiChat && { display: "none" },
           ],
@@ -424,7 +430,7 @@ export default function DashboardLayout() {
             tabBarIcon: () => (
               <View style={styles.createTabIcon}>
                 <MaterialIcons
-                  name="add"
+                  name={createMenuOpen ? "close" : "add"}
                   size={moderateWidthScale(28)}
                   color={theme.buttonText}
                 />
@@ -510,6 +516,7 @@ export default function DashboardLayout() {
         <BusinessCreateMediaMenu
           visible={createMenuOpen}
           onClose={closeCreateMenu}
+          tabBarHeight={tabBarHeight}
         />
       )}
       {/* Floating AI ChatBot Button */}

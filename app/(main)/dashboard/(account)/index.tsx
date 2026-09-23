@@ -440,6 +440,8 @@ export default function AccountScreen() {
       router.push("/(main)/leaveList");
     } else if (key === "customers") {
       router.push("./customers");
+    } else if (key === "followers") {
+      router.push("./followers");
     } else if (key === "reviews") {
       if (user.id) {
         router.push({
@@ -449,6 +451,8 @@ export default function AccountScreen() {
       }
     } else if (key === "myLooks") {
       router.push("/(main)/myLooks");
+    } else if (key === "following") {
+      router.push("/(main)/dashboard/(home)/favourite" as any);
     } else if (key === "subscriptions") {
       router.push(isCustomer ? "./subscriptionCustomer" : "./subscription");
     } else if (key === "mediaLibrary") {
@@ -488,12 +492,14 @@ export default function AccountScreen() {
       | "uploadWork"
       | "leaveRequest"
       | "customers"
+      | "followers"
       | "language"
       | "country"
       | "notifications"
       | "rules"
       | "reviews"
       | "myLooks"
+      | "following"
       | "subscriptions"
       | "mediaLibrary"
       | "aiTools"
@@ -518,6 +524,11 @@ export default function AccountScreen() {
             key: "customers" as const,
             title: t("customers"),
           },
+          {
+            key: "followers" as const,
+            title: t("followers"),
+          },
+          { key: "uploadWork" as const, title: t("uploadYourWork") },
         ]
       : []),
     ...(userRole === "staff" && !isGuest
@@ -576,6 +587,9 @@ export default function AccountScreen() {
     ...(isCustomer && !isGuest
       ? [{ key: "myLooks" as const, title: t("myLooks") }]
       : []),
+    ...(isCustomer && !isGuest
+      ? [{ key: "following" as const, title: t("following") }]
+      : []),
     {
       key: "rules" as const,
       title: t("rulesAndTerms"),
@@ -606,6 +620,8 @@ export default function AccountScreen() {
         return { name: "event-busy", family: "material" };
       case "customers":
         return { name: "people", family: "material" };
+      case "followers":
+        return { name: "group", family: "material" };
       case "country":
         return { name: "public", family: "material" };
       case "language":
@@ -618,6 +634,8 @@ export default function AccountScreen() {
         return { name: "star", family: "material" };
       case "myLooks":
         return { name: "bookmark", family: "material" };
+      case "following":
+        return { name: "person-add", family: "material" };
       case "viewBusiness":
         return { name: "visibility", family: "material" };
       case "affiliationRequests":

@@ -37,6 +37,13 @@ export const staffEndpoints = {
   workImages: `/api/staff/work-images`,
   workImage: (imageId: number | string) =>
     `/api/staff/work-images/${imageId}`,
+  /** Logged-in user's work images (owner or staff) — no staff id required */
+  myWorkImages: (page = 1, perPage = 20) => {
+    const queryParams = new URLSearchParams();
+    queryParams.append("page", page.toString());
+    queryParams.append("per_page", perPage.toString());
+    return `/api/staff/work-images?${queryParams.toString()}`;
+  },
   images: (
     staffId: number | string,
     page = 1,
@@ -118,6 +125,16 @@ export const businessEndpoints = {
     `/api/subscriptions/${subscriptionId}/cancel`,
   businessDetails: (businessId: string | number) =>
     `/api/business/details?business_id=${businessId}`,
+  ownerWorkImages: (
+    businessId: string | number,
+    page = 1,
+    perPage = 20,
+  ) => {
+    const queryParams = new URLSearchParams();
+    queryParams.append("page", page.toString());
+    queryParams.append("per_page", perPage.toString());
+    return `/api/businesses/${businessId}/owner-work-images?${queryParams.toString()}`;
+  },
   favorite: (businessId: string | number) =>
     `/api/businesses/${businessId}/favorite`,
   follow: (businessId: string | number) =>
@@ -472,6 +489,7 @@ export const notificationsEndpoints = {
     `/api/notifications/${notificationId}/read`,
   markAllAsRead: `/api/notifications/mark-all-read`,
   unreadCount: `/api/notifications/unread-count`,
+  preferences: `/api/notification-preferences`,
 };
 
 /**
@@ -693,6 +711,8 @@ export const mediaEndpoints = {
   },
   getById: (id: number | string) => `/api/media/${id}`,
   upload: `/api/media`,
+  /** Copy a finished Generate Reel AI job into the business media library (R-19) */
+  fromAi: `/api/media/from-ai`,
   deleteOne: (id: number | string) => `/api/media/${id}`,
   deleteBulk: `/api/media`,
   limits: `/api/media/limits`,
@@ -732,6 +752,7 @@ export const reelsEndpoints = {
     cursor?: string;
     latitude?: number;
     longitude?: number;
+    tab?: "for_you" | "following";
   }) => {
     const queryParams = new URLSearchParams();
     if (params?.category_id != null)
@@ -745,6 +766,7 @@ export const reelsEndpoints = {
       queryParams.append("latitude", String(params.latitude));
     if (params?.longitude != null)
       queryParams.append("longitude", String(params.longitude));
+    if (params?.tab) queryParams.append("tab", params.tab);
     const query = queryParams.toString();
     return `/api/reels/feed${query ? `?${query}` : ""}`;
   },
@@ -781,6 +803,15 @@ export const reelsEndpoints = {
     `/api/reels/${id}/comments/${commentId}`,
   commentReport: (id: number | string, commentId: number | string) =>
     `/api/reels/${id}/comments/${commentId}/report`,
+  /** I Want This Look sheet payload + look_tap analytics */
+  look: (id: number | string) => `/api/reels/${id}/look`,
+  /** Reel-tied AI try-on (multipart source_image) */
+  tryOn: (id: number | string) => `/api/reels/${id}/try-on`,
+};
+
+/** Poll reel try-on job status */
+export const tryOnEndpoints = {
+  getByJobId: (jobId: string) => `/api/try-ons/${jobId}`,
 };
 
 /**
@@ -792,6 +823,9 @@ export const myLooksEndpoints = {
     cursor?: string;
     latitude?: number;
     longitude?: number;
+    type?: "reels" | "ai" | "all";
+    cursor_reels?: string;
+    cursor_ai?: string;
   }) => {
     const queryParams = new URLSearchParams();
     if (params?.per_page != null)
@@ -801,9 +835,15 @@ export const myLooksEndpoints = {
       queryParams.append("latitude", String(params.latitude));
     if (params?.longitude != null)
       queryParams.append("longitude", String(params.longitude));
+    if (params?.type) queryParams.append("type", params.type);
+    if (params?.cursor_reels)
+      queryParams.append("cursor_reels", params.cursor_reels);
+    if (params?.cursor_ai) queryParams.append("cursor_ai", params.cursor_ai);
     const query = queryParams.toString();
     return `/api/my-looks${query ? `?${query}` : ""}`;
   },
+  saveAi: `/api/my-looks/ai`,
+  deleteAi: (id: number | string) => `/api/my-looks/ai/${id}`,
 };
 
 /**
@@ -817,6 +857,28 @@ export const followingEndpoints = {
       queryParams.append("per_page", String(params.per_page));
     const query = queryParams.toString();
     return `/api/following${query ? `?${query}` : ""}`;
+  },
+};
+
+/**
+ * Business followers (owner reads who follows their business)
+ */
+export const businessFollowersEndpoints = {
+  list: (params?: {
+    page?: number;
+    per_page?: number;
+    search?: string;
+    business_id?: number | string;
+  }) => {
+    const queryParams = new URLSearchParams();
+    if (params?.page != null) queryParams.append("page", String(params.page));
+    if (params?.per_page != null)
+      queryParams.append("per_page", String(params.per_page));
+    if (params?.search) queryParams.append("search", params.search);
+    if (params?.business_id != null)
+      queryParams.append("business_id", String(params.business_id));
+    const query = queryParams.toString();
+    return `/api/business/followers${query ? `?${query}` : ""}`;
   },
 };
 
