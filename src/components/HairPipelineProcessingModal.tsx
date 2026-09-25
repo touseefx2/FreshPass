@@ -3,23 +3,21 @@ import {
   Modal,
   View,
   Text,
-  TouchableOpacity,
-  Image,
   StyleSheet,
-  Alert,
+  Pressable,
 } from "react-native";
 import { useTranslation } from "react-i18next";
-import { MaterialIcons } from "@expo/vector-icons";
+import { Feather, Ionicons } from "@expo/vector-icons";
 import { useTheme } from "@/src/hooks/hooks";
 import { Theme } from "@/src/theme/colors";
 import {
   moderateWidthScale,
   moderateHeightScale,
-  heightScale,
+  widthScale,
   iconScale,
 } from "@/src/theme/dimensions";
 import { fontSize, fonts } from "@/src/theme/fonts";
-import { router } from "expo-router";
+import Button from "@/src/components/button";
 
 export type PipelineJobType =
   | "Hair Tryon"
@@ -47,263 +45,189 @@ export const INITIAL_HAIR_PIPELINE_STATE: HairPipelineModalState = {
   complete: false,
 };
 
-// export const INITIAL_HAIR_PIPELINE_STATE: HairPipelineModalState = {
-//   complete: false,
-//   estimatedMinutes: 5,
-//   imageUri:
-//     "file:///Users/touseef/Library/Developer/CoreSimulator/Devices/A80F36A4-78FF-4772-8FFC-FDAC4131C5F0/data/Containers/Data/Application/C0B78EED-D1ED-46A1-B22E-CA2E089E9F02/Library/Caches/ImagePicker/99190096-D140-4780-94CA-124C7C34F407.jpg",
-//   jobId: "ee040ee5-ad3",
-//   jobType: "Hair Tryon",
-//   progress: 28.747666666666667,
-//   visible: true,
-// };
-
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
-    overlay: {
+    modalOverlay: {
       flex: 1,
-      backgroundColor: "rgba(0,0,0,0.6)",
+      backgroundColor: "rgba(0, 0, 0, 0.5)",
       justifyContent: "center",
       alignItems: "center",
       paddingHorizontal: moderateWidthScale(24),
     },
-    card: {
+    modalContainer: {
+      backgroundColor: theme.white,
+      borderRadius: moderateWidthScale(24),
       width: "100%",
-      maxWidth: moderateWidthScale(340),
-      backgroundColor: theme.background,
-      borderRadius: moderateWidthScale(16),
-      paddingVertical: moderateHeightScale(24),
-      paddingHorizontal: moderateWidthScale(20),
+      maxWidth: widthScale(340),
+      paddingHorizontal: moderateWidthScale(24),
+      paddingTop: moderateHeightScale(36),
+      paddingBottom: moderateHeightScale(24),
       alignItems: "center",
-    },
-    closeBtn: {
-      position: "absolute",
-      top: moderateHeightScale(12),
-      right: moderateWidthScale(12),
-      padding: moderateWidthScale(8),
-      zIndex: 1,
+      shadowColor: theme.shadow,
+      shadowOffset: {
+        width: 0,
+        height: moderateHeightScale(8),
+      },
+      shadowOpacity: 0.12,
+      shadowRadius: moderateWidthScale(24),
+      elevation: 8,
     },
     iconWrap: {
-      width: moderateWidthScale(64),
-      height: moderateWidthScale(64),
-      borderRadius: moderateWidthScale(32),
-      backgroundColor: theme.lightGreen2,
+      width: moderateWidthScale(96),
+      height: moderateWidthScale(96),
       alignItems: "center",
       justifyContent: "center",
-      marginBottom: moderateHeightScale(16),
+      marginBottom: moderateHeightScale(24),
+    },
+    iconHaloOuter: {
+      position: "absolute",
+      width: moderateWidthScale(96),
+      height: moderateWidthScale(96),
+      borderRadius: moderateWidthScale(48),
+      backgroundColor: theme.lightGreen05,
+    },
+    iconHaloInner: {
+      position: "absolute",
+      width: moderateWidthScale(76),
+      height: moderateWidthScale(76),
+      borderRadius: moderateWidthScale(38),
+      backgroundColor: theme.lightGreen1,
+    },
+    iconCircle: {
+      width: moderateWidthScale(56),
+      height: moderateWidthScale(56),
+      borderRadius: moderateWidthScale(28),
+      backgroundColor: theme.buttonBack,
+      justifyContent: "center",
+      alignItems: "center",
+      zIndex: 1,
     },
     title: {
-      fontSize: fontSize.size18,
+      fontSize: fontSize.size22,
       fontFamily: fonts.fontBold,
-      color: theme.text,
-      marginBottom: moderateHeightScale(4),
+      color: theme.darkGreen,
       textAlign: "center",
+      marginBottom: moderateHeightScale(10),
+      lineHeight: fontSize.size28,
+      paddingHorizontal: moderateWidthScale(4),
     },
-    estTime: {
+    message: {
       fontSize: fontSize.size14,
       fontFamily: fonts.fontRegular,
-      color: theme.lightGreen4,
-      marginBottom: moderateHeightScale(12),
+      color: theme.lightGreen,
+      textAlign: "center",
+      lineHeight: fontSize.size22,
+      marginBottom: moderateHeightScale(20),
+      paddingHorizontal: moderateWidthScale(4),
+    },
+    notifyBadge: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(8),
+      backgroundColor: theme.lightGreen05,
+      borderRadius: moderateWidthScale(12),
+      paddingVertical: moderateHeightScale(12),
+      paddingHorizontal: moderateWidthScale(14),
+      marginBottom: moderateHeightScale(24),
+      width: "100%",
+    },
+    notifyIconWrap: {
+      width: moderateWidthScale(32),
+      height: moderateWidthScale(32),
+      borderRadius: moderateWidthScale(16),
+      backgroundColor: theme.white,
+      alignItems: "center",
+      justifyContent: "center",
     },
     notifyText: {
+      flex: 1,
       fontSize: fontSize.size13,
-      fontFamily: fonts.fontRegular,
-      color: theme.text,
-      textAlign: "center",
-      marginBottom: moderateHeightScale(16),
-    },
-    imageWrap: {
-      width: "100%",
-      aspectRatio: 1,
-      maxHeight: heightScale(160),
-      borderRadius: moderateWidthScale(12),
-      overflow: "hidden",
-      backgroundColor: theme.grey15,
-      marginBottom: moderateHeightScale(12),
-    },
-    image: {
-      width: "100%",
-      height: "100%",
-    },
-    barBg: {
-      width: "100%",
-      height: moderateHeightScale(8),
-      backgroundColor: theme.grey15,
-      borderRadius: moderateWidthScale(4),
-      overflow: "hidden",
-      marginBottom: moderateHeightScale(16),
-    },
-    barFill: {
-      height: "100%",
-      borderRadius: moderateWidthScale(4),
-      backgroundColor: theme.primary,
-    },
-    barFillComplete: {
-      backgroundColor: theme.green,
-    },
-    viewResultText: {
-      fontSize: fontSize.size15,
-      fontFamily: fonts.fontBold,
-      color: theme.primary,
-      marginBottom: moderateHeightScale(16),
-      textDecorationLine: "underline",
-    },
-    bottomCol: {
-      width: "100%",
-      marginTop: moderateHeightScale(8),
-      gap: moderateWidthScale(12),
-    },
-    btnSecondary: {
-      width: "100%",
-      paddingVertical: moderateHeightScale(12),
-      borderRadius: moderateWidthScale(12),
-      borderWidth: 1,
-      borderColor: theme.borderLine,
-      alignItems: "center",
-      justifyContent: "center",
-    },
-    btnPrimary: {
-      width: "100%",
-      paddingVertical: moderateHeightScale(12),
-      borderRadius: moderateWidthScale(12),
-      backgroundColor: theme.primary,
-      alignItems: "center",
-      justifyContent: "center",
-    },
-    btnTextSecondary: {
-      fontSize: fontSize.size14,
       fontFamily: fonts.fontMedium,
-      color: theme.text,
+      color: theme.darkGreen,
+      lineHeight: fontSize.size18,
     },
-    btnTextPrimary: {
-      fontSize: fontSize.size14,
-      fontFamily: fonts.fontMedium,
-      color: theme.white,
+    buttonContainer: {
+      width: "100%",
     },
   });
+
+function jobTypeTitleKey(jobType: PipelineJobType | null): string {
+  switch (jobType) {
+    case "Hair Tryon":
+      return "hairTryon";
+    case "Generate Post":
+      return "generatePost";
+    case "Generate Collage":
+      return "generateCollage";
+    case "Generate Reel":
+      return "generateReel";
+    default:
+      return "aiTools";
+  }
+}
 
 interface HairPipelineProcessingModalProps {
   state: HairPipelineModalState;
   onClose: () => void;
-  onSeeStatus: () => void;
+  /** Kept for call-site compatibility; unused in the simple OK flow. */
+  onSeeStatus?: () => void;
 }
 
 export default function HairPipelineProcessingModal({
   state,
   onClose,
-  onSeeStatus,
 }: HairPipelineProcessingModalProps) {
   const { colors } = useTheme();
-  const { t } = useTranslation();
   const theme = colors as Theme;
   const styles = useMemo(() => createStyles(theme), [theme]);
+  const { t } = useTranslation();
+
+  const toolName = t(jobTypeTitleKey(state.jobType));
 
   return (
     <Modal
-      visible={state.visible}
       transparent
+      visible={state.visible}
       animationType="fade"
-      // onRequestClose={onClose}
+      statusBarTranslucent
+      onRequestClose={onClose}
     >
-      <View style={styles.overlay}>
-        <View style={styles.card}>
-          {/* <TouchableOpacity
-            style={styles.closeBtn}
-            onPress={onClose}
-            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-          >
-            <MaterialIcons
-              name="close"
-              size={iconScale(24)}
-              color={theme.text}
-            />
-          </TouchableOpacity> */}
-
+      <View style={styles.modalOverlay}>
+        <Pressable
+          style={styles.modalContainer}
+          onPress={(e) => e.stopPropagation()}
+        >
           <View style={styles.iconWrap}>
-            <MaterialIcons
-              name="schedule"
-              size={iconScale(36)}
-              color={theme.primary}
-            />
-          </View>
-          <Text style={styles.title}>
-            {state.jobType
-              ? `${t(
-                  state.jobType === "Hair Tryon"
-                    ? "hairTryon"
-                    : state.jobType === "Generate Post"
-                    ? "generatePost"
-                    : state.jobType === "Generate Collage"
-                    ? "generateCollage"
-                    : "generateReel",
-                )} - ${t("aiIsProcessing")}`
-              : t("aiIsProcessing")}
-          </Text>
-          <Text style={styles.estTime}>
-            {t("pleaseWaitForMinutes", {
-              count: state.estimatedMinutes,
-            })}
-          </Text>
-          <Text style={styles.notifyText}>
-            {t("whenDoneYouWillGetNotification")}
-          </Text>
-
-          {state.imageUri && (
-            <View style={styles.imageWrap}>
-              <Image source={{ uri: state.imageUri }} style={styles.image} />
+            <View style={styles.iconHaloOuter} />
+            <View style={styles.iconHaloInner} />
+            <View style={styles.iconCircle}>
+              <Feather name="check" size={iconScale(28)} color={theme.white} />
             </View>
-          )}
-
-          <View style={styles.barBg}>
-            <View
-              style={[
-                styles.barFill,
-                state.progress >= 100 && styles.barFillComplete,
-                {
-                  width: `${Math.min(state.progress, 100)}%`,
-                },
-              ]}
-            />
           </View>
 
-          {state.progress >= 100 && (
-            <TouchableOpacity onPress={onSeeStatus} activeOpacity={0.7}>
-              <Text style={styles.viewResultText}>{t("viewResult")}</Text>
-            </TouchableOpacity>
-          )}
+          <Text style={styles.title}>
+            {t("aiRequestSubmittedTitle", { tool: toolName })}
+          </Text>
 
-          <View style={styles.bottomCol}>
-            <TouchableOpacity
-              style={styles.btnSecondary}
-              onPress={() => {
-                state.progress >= 100
-                  ? onClose()
-                  : Alert.alert(t("close"), t("closeAiProcessAlertMessage"), [
-                      { text: t("cancel"), onPress: () => {} },
-                      { text: t("ok"), onPress: onClose },
-                    ]);
-              }}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.btnTextSecondary}>{t("close")}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.btnPrimary}
-              onPress={() => {
-                onClose();
-                router.push({
-                  pathname: "/aiRequests",
-                  params: { fromProcessingModal: "1" },
-                });
-              }}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.btnTextPrimary}>
-                {t("goToAiRequestsList")}
-              </Text>
-            </TouchableOpacity>
+          <Text style={styles.message}>{t("aiRequestSubmittedMessage")}</Text>
+
+          <View style={styles.notifyBadge}>
+            <View style={styles.notifyIconWrap}>
+              <Ionicons
+                name="notifications-outline"
+                size={iconScale(16)}
+                color={theme.buttonBack}
+              />
+            </View>
+            <Text style={styles.notifyText}>
+              {t("aiRequestSubmittedNotifyHint")}
+            </Text>
           </View>
-        </View>
+
+          <View style={styles.buttonContainer}>
+            <Button title={t("ok")} onPress={onClose} />
+          </View>
+        </Pressable>
       </View>
     </Modal>
   );

@@ -5,7 +5,6 @@ import {
   Text,
   ScrollView,
   ActivityIndicator,
-  Image,
   StatusBar,
   TouchableOpacity,
   Alert,
@@ -26,6 +25,7 @@ import {
 } from "@/src/theme/dimensions";
 import { Feather, MaterialIcons } from "@expo/vector-icons";
 import Svg, { Circle, Path, Rect } from "react-native-svg";
+import AppImage from "@/src/components/AppImage";
 import StackHeader from "@/src/components/StackHeader";
 import RetryButton from "@/src/components/retryButton";
 import { ApiService } from "@/src/services/api";
@@ -42,6 +42,9 @@ import type {
   StaffWorkImage,
   StaffWorkImagePage,
 } from "@/src/types/staffWorkImages";
+import {
+  getDefaultAvatarImage,
+} from "@/src/services/remoteConfigService";
 
 type ActionIconType = "message" | "call" | "email";
 
@@ -1112,7 +1115,7 @@ export default function StaffDetail() {
           id: String(data.user.id),
           name: data.name ?? "",
           image:
-            staffImage || (process.env.EXPO_PUBLIC_DEFAULT_AVATAR_IMAGE ?? ""),
+            staffImage || (getDefaultAvatarImage()),
         }),
       },
     });
@@ -1204,7 +1207,7 @@ export default function StaffDetail() {
       ? data.user.profile_image_url
       : (process.env.EXPO_PUBLIC_API_BASE_URL || "") +
         data.user.profile_image_url
-    : (process.env.EXPO_PUBLIC_DEFAULT_AVATAR_IMAGE ?? "");
+    : (getDefaultAvatarImage());
 
   const workingHours = data.user?.working_hours ?? [];
   const dayOrder = [
@@ -1337,8 +1340,8 @@ export default function StaffDetail() {
             <View style={styles.heroTop}>
               <View style={styles.avatarRing}>
                 <View style={styles.avatar}>
-                  <Image
-                    source={{ uri: profileImageUrl }}
+                  <AppImage
+                    uri={profileImageUrl}
                     style={styles.avatarImage}
                     resizeMode="cover"
                   />
@@ -1546,8 +1549,8 @@ export default function StaffDetail() {
                   style={styles.workPhotoCardShadow}
                 >
                   <View style={styles.workPhotoCard}>
-                    <Image
-                      source={{ uri: image.url }}
+                    <AppImage
+                      uri={image.url}
                       style={styles.workPhotoImage}
                     />
                   </View>

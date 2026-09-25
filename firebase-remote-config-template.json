@@ -69,10 +69,48 @@
       },
       "description": "Business plan free trial length in days (UI copy + Stripe payment sheet label)",
       "valueType": "STRING"
+    },
+    "default_ai_requests_image": {
+      "defaultValue": {
+        "value": "https://images.unsplash.com/photo-1522337360788-8b13dee7a37e?w=400&h=400&fit=crop&auto=format"
+      },
+      "description": "Default placeholder image for AI requests",
+      "valueType": "STRING"
+    },
+    "default_avatar_image": {
+      "defaultValue": {
+        "value": "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=400&h=400&fit=crop&auto=format"
+      },
+      "description": "Default user/staff avatar image URL",
+      "valueType": "STRING"
+    },
+    "default_business_image": {
+      "defaultValue": {
+        "value": "https://images.unsplash.com/photo-1595476108010-b4d1f102b1b1?w=800&h=600&fit=crop&auto=format"
+      },
+      "description": "Default business cover/hero image URL",
+      "valueType": "STRING"
+    },
+    "default_business_logo": {
+      "defaultValue": {
+        "value": "https://images.unsplash.com/photo-1562322140-8baeececf3df?w=400&h=400&fit=crop&auto=format"
+      },
+      "description": "Default business logo URL",
+      "valueType": "STRING"
+    },
+    "default_category_image": {
+      "defaultValue": {
+        "value": "https://images.unsplash.com/photo-1552664730-d307ca884978?w=400&h=400&fit=crop&auto=format"
+      },
+      "description": "Default category image URL",
+      "valueType": "STRING"
+    },
+    "tutorial_video_tryon_uri": {
+      "defaultValue": {
+        "value": "https://getfreshpass.com/videos/hair-tryon.MP4"
+      },
+      "description": "Tutorial video URL for AI hair try-on feature",
+      "valueType": "STRING"
     }
-  },
-  "version": {
-    "description": "FreshPass Remote Config template (force update + maintenance + trial)"
-  },
-  "conditions": []
+  }
 }

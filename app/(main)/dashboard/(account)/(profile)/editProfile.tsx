@@ -11,13 +11,13 @@ import {
   View,
   ScrollView,
   TouchableOpacity,
-  Image,
   Alert,
   TextInput,
   Pressable,
   Dimensions,
   ActivityIndicator,
 } from "react-native";
+import AppImage from "@/src/components/AppImage";
 import { AntDesign, MaterialIcons, Feather, Ionicons } from "@expo/vector-icons";
 import { useTheme, useAppSelector, useAppDispatch } from "@/src/hooks/hooks";
 import { useTranslation } from "react-i18next";
@@ -77,6 +77,9 @@ import type {
   AffiliatedBusiness,
   UserAffiliationFields,
 } from "@/src/types/affiliation";
+import {
+  getDefaultBusinessLogo,
+} from "@/src/services/remoteConfigService";
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
@@ -452,8 +455,6 @@ type BusinessesSearchResponse = {
 };
 
 const BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL ?? "";
-const DEFAULT_BUSINESS_LOGO =
-  process.env.EXPO_PUBLIC_DEFAULT_BUSINESS_LOGO ?? "";
 const BARBERSHOP_SEARCH_DEBOUNCE_MS = 400;
 
 function toBarbershopItem(
@@ -475,7 +476,7 @@ function toBarbershopItem(
 
 function getBusinessLogoUrl(logo: string | null | undefined): string {
   if (logo == null || logo.trim() === "") {
-    return DEFAULT_BUSINESS_LOGO;
+    return getDefaultBusinessLogo();
   }
   const trimmed = logo.trim();
   if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
@@ -493,9 +494,8 @@ function BarbershopLogoImage({
   theme: Theme;
   styles: ReturnType<typeof createStyles>;
 }) {
-  const [imageError, setImageError] = useState(false);
   const uri = getBusinessLogoUrl(logo);
-  const showPlaceholder = !uri || imageError;
+  const showPlaceholder = !uri;
 
   if (showPlaceholder) {
     return (
@@ -510,10 +510,9 @@ function BarbershopLogoImage({
   }
   return (
     <View style={styles.barbershopPlaceholder}>
-      <Image
-        source={{ uri }}
+      <AppImage
+        uri={uri}
         style={styles.barbershopLogoImage}
-        onError={() => setImageError(true)}
         resizeMode="cover"
       />
     </View>
@@ -1583,10 +1582,8 @@ export default function EditProfileScreen() {
       >
         <View style={styles.profileSection}>
           <View style={styles.profileImageContainer}>
-            <Image
-              source={{
-                uri: profileImageUri,
-              }}
+            <AppImage
+              uri={profileImageUri}
               style={styles.profileImage}
               resizeMode="cover"
             />

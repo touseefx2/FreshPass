@@ -7,14 +7,12 @@ import React, {
 } from "react";
 import {
   ActivityIndicator,
-  Alert,
   Animated,
   AppState,
+  BackHandler,
   Dimensions,
   FlatList,
-  Image,
   LayoutChangeEvent,
-  Linking,
   PanResponder,
   Platform,
   Pressable,
@@ -27,6 +25,7 @@ import {
   ViewToken,
   type AppStateStatus,
 } from "react-native";
+import AppImage from "@/src/components/AppImage";
 import { MaterialIcons } from "@expo/vector-icons";
 import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
@@ -38,6 +37,11 @@ import * as SystemUI from "expo-system-ui";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { runOnJS } from "react-native-reanimated";
 import { LeafLogo } from "@/assets/icons";
+import {
+  DEMO_SHOP_PRODUCT_ID,
+  STATIC_DEMO_PRODUCT,
+  formatShopPrice,
+} from "@/src/constants/demoShopProduct";
 import { useAppDispatch, useAppSelector, useTheme } from "@/src/hooks/hooks";
 import { Theme } from "@/src/theme/colors";
 import { fontSize, fonts } from "@/src/theme/fonts";
@@ -63,6 +67,7 @@ import {
   listMyReels,
   publishReel,
   recordReelView,
+  reportCategoryDwell,
   REELS_MINE_PER_PAGE,
   saveReel,
   shareReel,
@@ -74,9 +79,11 @@ import { followBusiness, unfollowBusiness } from "@/src/services/followService";
 import ReelCommentsSheet from "@/src/components/reelCommentsSheet";
 import TextWithEmoji from "@/src/components/textWithEmoji";
 import ReelsSwipeGuide from "@/src/components/reelsSwipeGuide";
+import ReelsFeedSkeleton from "@/src/components/reelsFeedSkeleton";
 import ReelReportSheet, {
   type ReportTarget,
 } from "@/src/components/reelReportSheet";
+import ReelOptionsMenu from "@/src/components/reelOptionsMenu";
 import ReelWantLookSheet from "@/src/components/reelWantLookSheet";
 import ImagePickerModal from "@/src/components/imagePickerModal";
 import HairPipelineProcessingModal, {
@@ -171,31 +178,6 @@ function formatReelTime(seconds: number): string {
 }
 
 
-function parseProductTag(tag: string | null | undefined): {
-  title: string;
-  url: string | null;
-} | null {
-  const trimmed = tag?.trim();
-  if (!trimmed) return null;
-  const isUrl = /^https?:\/\//i.test(trimmed);
-  if (!isUrl) return { title: trimmed, url: null };
-  try {
-    const host = new URL(trimmed).hostname.replace(/^www\./i, "");
-    return { title: host || trimmed, url: trimmed };
-  } catch {
-    return { title: trimmed, url: trimmed };
-  }
-}
-
-function formatServicePrice(
-  price: string | number | null | undefined,
-): string | null {
-  if (price == null || price === "") return null;
-  const n = typeof price === "number" ? price : Number(price);
-  if (Number.isFinite(n)) return `$${n.toFixed(2)}`;
-  return String(price);
-}
-
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     root: {
@@ -240,7 +222,8 @@ const createStyles = (theme: Theme) =>
       alignItems: "center",
       justifyContent: "space-between",
       paddingHorizontal: moderateWidthScale(12),
-      zIndex: 5,
+      zIndex: 20,
+      elevation: 20,
     },
     topShade: {
       position: "absolute",
@@ -279,6 +262,27 @@ const createStyles = (theme: Theme) =>
       textShadowColor: `${theme.black}AA`,
       textShadowOffset: { width: 0, height: 1 },
       textShadowRadius: 3,
+    },
+    feedTabs: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: moderateWidthScale(16),
+      marginLeft: moderateWidthScale(8),
+      marginRight: moderateWidthScale(8),
+    },
+    feedTabText: {
+      fontSize: fontSize.size15,
+      fontFamily: fonts.fontMedium,
+      color: theme.white50,
+      textShadowColor: `${theme.black}CC`,
+      textShadowOffset: { width: 0, height: 1 },
+      textShadowRadius: 4,
+    },
+    feedTabTextActive: {
+      fontFamily: fonts.fontBold,
+      color: theme.white,
     },
     officialBadge: {
       width: moderateWidthScale(16),
@@ -332,8 +336,13 @@ const createStyles = (theme: Theme) =>
     sideActions: {
       position: "absolute",
       right: moderateWidthScale(10),
+      top: 0,
+      bottom: 0,
+      justifyContent: "center",
       alignItems: "center",
       gap: moderateHeightScale(14),
+      // Slightly below true vertical center
+      transform: [{ translateY: moderateHeightScale(40) }],
       zIndex: 5,
     },
     sideShade: {
@@ -637,12 +646,6 @@ const createStyles = (theme: Theme) =>
       color: theme.white,
       textTransform: "uppercase",
     },
-    centerLoader: {
-      flex: 1,
-      alignItems: "center",
-      justifyContent: "center",
-      backgroundColor: theme.black,
-    },
     categoryToast: {
       position: "absolute",
       alignSelf: "center",
@@ -725,12 +728,17 @@ type ReelItemProps = {
   isPreview?: boolean;
   canPublish?: boolean;
   publishing?: boolean;
+  // showFeedTabs?: boolean;
+  // feedTab?: "for_you" | "following";
+  // /** True while browsing a home/swipe category — For You looks inactive until cleared. */
+  // categoryScoped?: boolean;
   styles: ReturnType<typeof createStyles>;
   theme: Theme;
   itemHeight: number;
   topInset: number;
   bottomInset: number;
   onBack: () => void;
+  // onFeedTabChange?: (tab: "for_you" | "following") => void;
   onLike: (reel: FeedReel) => void;
   onSave: (reel: FeedReel) => void;
   onComment: (reel: FeedReel) => void;
@@ -749,12 +757,16 @@ function ReelFeedItemBase({
   isPreview = false,
   canPublish = false,
   publishing = false,
+  // showFeedTabs = false,
+  // feedTab = "for_you",
+  // categoryScoped = false,
   styles,
   theme,
   itemHeight,
   topInset,
   bottomInset,
   onBack,
+  // onFeedTabChange,
   onLike,
   onSave,
   onComment,
@@ -1074,8 +1086,11 @@ function ReelFeedItemBase({
     .filter(Boolean)
     .join(", ");
   const categoryName = reel.category?.name?.trim() || "";
-  const product = parseProductTag(reel.product_tag);
-  const productPrice = formatServicePrice(reel.service?.price);
+  // BACKEND_SWAP: replace STATIC_DEMO_PRODUCT with reel.attached_product ?? null
+  // (and hide the card when null). For now every customer reel shows the demo product.
+  const shopProduct = STATIC_DEMO_PRODUCT;
+  const productPrice = formatShopPrice(shopProduct.sellingPrice);
+  const router = useRouter();
 
   const distance =
     reel.distance_km != null
@@ -1105,15 +1120,19 @@ function ReelFeedItemBase({
         />
       ) : null}
       {showPoster && posterUrl ? (
-        <Image
-          source={{ uri: posterUrl }}
+        <AppImage
+          uri={posterUrl}
           style={styles.poster}
           resizeMode={contentFit}
         />
       ) : null}
 
       <Pressable
-        style={styles.tapLayer}
+        style={[
+          styles.tapLayer,
+          // Keep header controls (back / menu) clear of the play-pause layer.
+          { top: topInset + moderateHeightScale(52) },
+        ]}
         onPress={handleTogglePlayPause}
         accessibilityRole="button"
         accessibilityLabel={isPaused ? "Play" : "Pause"}
@@ -1172,6 +1191,7 @@ function ReelFeedItemBase({
       />
 
       <View
+        pointerEvents="box-none"
         style={[
           styles.topBar,
           {
@@ -1182,7 +1202,11 @@ function ReelFeedItemBase({
           },
         ]}
       >
-        <TouchableOpacity style={styles.iconBtn} onPress={onBack}>
+        <TouchableOpacity
+          style={styles.iconBtn}
+          onPress={onBack}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+        >
           <MaterialIcons
             name="arrow-back"
             size={moderateWidthScale(20)}
@@ -1190,7 +1214,35 @@ function ReelFeedItemBase({
           />
         </TouchableOpacity>
 
-        <View style={styles.brandLeft}>
+        {/* For You / Following tabs — hidden for now; restore when tab UI ships
+        {showFeedTabs && onFeedTabChange ? (
+          <View style={styles.feedTabs}>
+            <TouchableOpacity onPress={() => onFeedTabChange("for_you")}>
+              <Text
+                style={[
+                  styles.feedTabText,
+                  feedTab === "for_you" &&
+                    !categoryScoped &&
+                    styles.feedTabTextActive,
+                ]}
+              >
+                {t("forYouTab")}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => onFeedTabChange("following")}>
+              <Text
+                style={[
+                  styles.feedTabText,
+                  feedTab === "following" && styles.feedTabTextActive,
+                ]}
+              >
+                {t("following")}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+        */}
+        <View style={styles.brandLeft} pointerEvents="none">
           <LeafLogo
             width={moderateWidthScale(22)}
             height={moderateWidthScale(22)}
@@ -1226,6 +1278,9 @@ function ReelFeedItemBase({
             style={styles.iconBtn}
             onPress={() => onMore(reel)}
             disabled={socialLocked}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            accessibilityRole="button"
+            accessibilityLabel={t("reelOptions")}
           >
             <MaterialIcons
               name="more-vert"
@@ -1256,13 +1311,7 @@ function ReelFeedItemBase({
       />
 
       <View
-        style={[
-          styles.sideActions,
-          {
-            // Mid-right stack, well above bottom profile/product area
-            top: itemHeight * 0.45,
-          },
-        ]}
+        style={styles.sideActions}
         pointerEvents={socialLocked ? "none" : "auto"}
       >
         <TouchableOpacity style={styles.sideBtn} onPress={() => onLike(reel)}>
@@ -1335,10 +1384,8 @@ function ReelFeedItemBase({
               {showAsOwner ? (
                 <>
                   {resolveApiImageUrl(reel.business?.image_url) ? (
-                    <Image
-                      source={{
-                        uri: resolveApiImageUrl(reel.business?.image_url)!,
-                      }}
+                    <AppImage
+                      uri={resolveApiImageUrl(reel.business?.image_url)!}
                       style={styles.avatar}
                     />
                   ) : (
@@ -1370,10 +1417,8 @@ function ReelFeedItemBase({
                 <>
                   <TouchableOpacity onPress={() => onProfile(reel)}>
                     {resolveApiImageUrl(reel.business?.image_url) ? (
-                      <Image
-                        source={{
-                          uri: resolveApiImageUrl(reel.business?.image_url)!,
-                        }}
+                      <AppImage
+                        uri={resolveApiImageUrl(reel.business?.image_url)!}
                         style={styles.avatar}
                       />
                     ) : (
@@ -1460,37 +1505,42 @@ function ReelFeedItemBase({
           </View>
         </View>
 
-        {showAsCustomer && product ? (
+        {showAsCustomer && shopProduct ? (
           <View style={styles.productCard}>
             <View style={styles.productThumb}>
-              <MaterialIcons
-                name="shopping-bag"
-                size={moderateWidthScale(24)}
-                color={theme.black}
-              />
+              {shopProduct.imageUri ? (
+                <AppImage
+                  uri={shopProduct.imageUri}
+                  style={{ width: "100%", height: "100%" }}
+                  resizeMode="cover"
+                />
+              ) : (
+                <MaterialIcons
+                  name="shopping-bag"
+                  size={moderateWidthScale(24)}
+                  color={theme.black}
+                />
+              )}
             </View>
             <View style={styles.productBody}>
               <Text style={styles.productTitle} numberOfLines={1}>
-                {product.title}
+                {shopProduct.name}
               </Text>
-              {!!(reel.look_tag || reel.promotion_text) && (
+              {!!shopProduct.description && (
                 <Text style={styles.productDesc} numberOfLines={2}>
-                  {reel.look_tag || reel.promotion_text}
+                  {shopProduct.description}
                 </Text>
               )}
-              {!!productPrice && (
-                <Text style={styles.productPrice}>{productPrice}</Text>
-              )}
+              <Text style={styles.productPrice}>{productPrice}</Text>
             </View>
             <TouchableOpacity
               style={styles.shopBtn}
               activeOpacity={0.85}
               onPress={() => {
-                if (product.url) {
-                  Linking.openURL(product.url).catch(() => {});
-                } else {
-                  onProfile(reel);
-                }
+                router.push({
+                  pathname: "/(main)/shop/productDetail" as any,
+                  params: { productId: DEMO_SHOP_PRODUCT_ID },
+                });
               }}
             >
               <MaterialIcons
@@ -1814,9 +1864,18 @@ export default function ReelsFeedScreen() {
     },
   });
   const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
+  const [optionsReel, setOptionsReel] = useState<FeedReel | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [previewStatus, setPreviewStatus] = useState<string | null>(null);
   const viewedIdsRef = useRef<Set<number>>(new Set());
+  /** R-24: unique reels that became active during the current category visit. */
+  const categorySeenSetRef = useRef<Set<number>>(new Set());
+  const dwellCategoryIdRef = useRef<string | undefined>(
+    params.category_id ? String(params.category_id) : undefined,
+  );
+  const dwellFlushedRef = useRef(false);
+  const feedTabRef = useRef(feedTab);
+  feedTabRef.current = feedTab;
   const likeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingLikeRef = useRef<{
     id: number;
@@ -1827,6 +1886,33 @@ export default function ReelsFeedScreen() {
     city: string | null;
     state: string | null;
   } | null>(null);
+
+  const emptyTabCache = useCallback(
+    () => ({
+      reels: [] as FeedReel[],
+      cursor: null as string | null,
+      hasMore: false,
+      followingCount: 0,
+      requiresLogin: false,
+      activeId: null as number | null,
+      loaded: false,
+    }),
+    [],
+  );
+
+  const beginCategoryVisit = useCallback((nextCategoryId?: string) => {
+    dwellCategoryIdRef.current = nextCategoryId;
+    categorySeenSetRef.current = new Set();
+    dwellFlushedRef.current = false;
+  }, []);
+
+  const flushCategoryDwell = useCallback(() => {
+    const cat = dwellCategoryIdRef.current;
+    if (!cat || dwellFlushedRef.current) return;
+    dwellFlushedRef.current = true;
+    const reelsSeen = Math.min(500, categorySeenSetRef.current.size);
+    void reportCategoryDwell(cat, reelsSeen);
+  }, []);
 
   const ensureOwnerBusinessLocation = useCallback(async () => {
     if (ownerLocationCacheRef.current) {
@@ -2114,17 +2200,13 @@ export default function ReelsFeedScreen() {
       const next = categoryCards[nextIdx];
       if (!next || String(next.id) === String(categoryId)) return;
 
+      // Leaving current category — report dwell (0 is a valid signal).
+      flushCategoryDwell();
+      beginCategoryVisit(String(next.id));
+
       categorySwitchLockRef.current = true;
       firstReelUsedRef.current = false;
-      tabCacheRef.current.for_you = {
-        reels: [],
-        cursor: null,
-        hasMore: false,
-        followingCount: 0,
-        requiresLogin: false,
-        activeId: null,
-        loaded: false,
-      };
+      tabCacheRef.current.for_you = emptyTabCache();
       setLoading(true);
       setReels([]);
       setCursor(null);
@@ -2134,20 +2216,102 @@ export default function ReelsFeedScreen() {
         next.cover_reel?.id ? String(next.cover_reel.id) : undefined,
       );
       setFeedCategoryId(String(next.id));
+      setFeedTab("for_you");
       showCategoryToast(next.name);
       setTimeout(() => {
         categorySwitchLockRef.current = false;
       }, 450);
     },
     [
+      beginCategoryVisit,
       categoryCards,
       categoryId,
+      emptyTabCache,
+      flushCategoryDwell,
       isOwnerMode,
       isPreviewMode,
       showCategoryToast,
       showSwipeGuide,
     ],
   );
+
+  /* For You / Following tab switcher — restore with tab UI
+  const handleFeedTabChange = useCallback(
+    (tab: "for_you" | "following") => {
+      if (isPreviewMode || isOwnerMode) return;
+
+      const clearingCategory = tab === "for_you" && !!categoryId;
+      if (tab === feedTab && !clearingCategory) return;
+
+      if (clearingCategory || (tab === "following" && categoryId)) {
+        flushCategoryDwell();
+        beginCategoryVisit(undefined);
+      }
+
+      tabCacheRef.current[feedTab] = {
+        reels,
+        cursor,
+        hasMore,
+        followingCount,
+        requiresLogin,
+        activeId,
+        loaded: tabCacheRef.current[feedTab].loaded || reels.length > 0,
+      };
+
+      if (clearingCategory) {
+        setFeedCategoryId(undefined);
+        setFeedFirstReelId(undefined);
+        firstReelUsedRef.current = true;
+        tabCacheRef.current.for_you = emptyTabCache();
+      }
+
+      setFeedTab(tab);
+
+      if (clearingCategory) {
+        setReels([]);
+        setCursor(null);
+        setHasMore(false);
+        setRequiresLogin(false);
+        setActiveId(null);
+        setLoading(true);
+        return;
+      }
+
+      const cached = tabCacheRef.current[tab];
+      if (cached.loaded) {
+        setReels(cached.reels);
+        setCursor(cached.cursor);
+        setHasMore(cached.hasMore);
+        setFollowingCount(cached.followingCount);
+        setRequiresLogin(cached.requiresLogin);
+        setActiveId(cached.activeId);
+        setLoading(false);
+        return;
+      }
+      setReels([]);
+      setCursor(null);
+      setHasMore(false);
+      setRequiresLogin(false);
+      setActiveId(null);
+      setLoading(true);
+    },
+    [
+      activeId,
+      beginCategoryVisit,
+      categoryId,
+      cursor,
+      emptyTabCache,
+      feedTab,
+      flushCategoryDwell,
+      followingCount,
+      hasMore,
+      isOwnerMode,
+      isPreviewMode,
+      reels,
+      requiresLogin,
+    ],
+  );
+  */
 
   const categoryPanGesture = useMemo(
     () =>
@@ -2182,6 +2346,11 @@ export default function ReelsFeedScreen() {
     dispatch(setHasSeenReelsSwipeGuide(true));
   }, [dispatch]);
 
+  const swipeGuideBlurUri = useMemo(() => {
+    const active = reels.find((r) => r.id === activeId) ?? reels[0];
+    return resolveApiImageUrl(active?.video?.thumbnail_url) ?? null;
+  }, [activeId, reels]);
+
   useEffect(() => {
     return () => {
       if (categoryToastTimerRef.current) {
@@ -2189,6 +2358,22 @@ export default function ReelsFeedScreen() {
       }
     };
   }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      // Screen re-focused after leave: start a fresh dwell window for the same category.
+      if (
+        dwellFlushedRef.current &&
+        dwellCategoryIdRef.current &&
+        feedTabRef.current === "for_you"
+      ) {
+        beginCategoryVisit(dwellCategoryIdRef.current);
+      }
+      return () => {
+        flushCategoryDwell();
+      };
+    }, [beginCategoryVisit, flushCategoryDwell]),
+  );
 
   useEffect(() => {
     if (isPreviewMode || isOwnerMode) return;
@@ -2226,19 +2411,32 @@ export default function ReelsFeedScreen() {
   useEffect(() => {
     if (isPreviewMode || isOwnerMode) return;
     if (activeId == null) return;
+
+    // R-24 dwell: count reels that start playing in the active category visit.
+    if (feedTab === "for_you" && categoryId && !dwellFlushedRef.current) {
+      categorySeenSetRef.current.add(activeId);
+    }
+
     if (viewedIdsRef.current.has(activeId)) return;
     viewedIdsRef.current.add(activeId);
-    recordReelView(activeId).then((views) => {
-      if (views == null) return;
+    recordReelView(activeId).then((result) => {
+      if (result == null || !result.counted) return;
+      // Public views column is rebuilt on a schedule; bump locally when this play counts.
       setReels((prev) =>
         prev.map((r) =>
           r.id === activeId
-            ? { ...r, stats: { ...r.stats, views } }
+            ? {
+                ...r,
+                stats: {
+                  ...r.stats,
+                  views: (r.stats?.views ?? 0) + 1,
+                },
+              }
             : r,
         ),
       );
     });
-  }, [activeId, isOwnerMode, isPreviewMode]);
+  }, [activeId, categoryId, feedTab, isOwnerMode, isPreviewMode]);
 
   const onViewableItemsChanged = useRef(
     ({ viewableItems }: { viewableItems: ViewToken[] }) => {
@@ -2498,25 +2696,24 @@ export default function ReelsFeedScreen() {
     [showBanner, t],
   );
 
-  const handleMore = useCallback(
-    (reel: FeedReel) => {
-      Alert.alert(t("reelOptions"), undefined, [
-        {
-          text: t("report"),
-          style: "destructive",
-          onPress: () => {
-            if (isGuest || !user.accessToken) {
-              dispatch(setGuestModeModalVisible(true));
-              return;
-            }
-            setReportTarget({ kind: "reel", reelId: reel.id });
-          },
-        },
-        { text: t("cancel"), style: "cancel" },
-      ]);
-    },
-    [dispatch, isGuest, t, user.accessToken],
-  );
+  const handleMore = useCallback((reel: FeedReel) => {
+    setOptionsReel(reel);
+  }, []);
+
+  const closeOptionsMenu = useCallback(() => {
+    setOptionsReel(null);
+  }, []);
+
+  const handleReportFromOptions = useCallback(() => {
+    const reel = optionsReel;
+    setOptionsReel(null);
+    if (!reel) return;
+    if (isGuest || !user.accessToken) {
+      dispatch(setGuestModeModalVisible(true));
+      return;
+    }
+    setReportTarget({ kind: "reel", reelId: reel.id });
+  }, [dispatch, isGuest, optionsReel, user.accessToken]);
 
   const handleReportComment = useCallback(
     (commentId: number) => {
@@ -2529,7 +2726,25 @@ export default function ReelsFeedScreen() {
     [commentsReel],
   );
 
-  const goBack = useCallback(() => router.back(), [router]);
+  const goBack = useCallback(() => {
+    if (showSwipeGuide) return;
+    router.back();
+  }, [router, showSwipeGuide]);
+
+  // Block Android hardware back + iOS swipe-back while guide is open
+  useEffect(() => {
+    if (!showSwipeGuide) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => true);
+    return () => sub.remove();
+  }, [showSwipeGuide]);
+
+  useEffect(() => {
+    if (!showSwipeGuide) return;
+    const unsub = navigation.addListener("beforeRemove", (e) => {
+      e.preventDefault();
+    });
+    return unsub;
+  }, [navigation, showSwipeGuide]);
 
   const handlePublishPreview = useCallback(async () => {
     if (!firstReelId || publishing) return;
@@ -2807,33 +3022,13 @@ export default function ReelsFeedScreen() {
 
   if (loading && reels.length === 0) {
     return (
-      <View style={styles.centerLoader} onLayout={onRootLayout}>
+      <View style={styles.root} onLayout={onRootLayout}>
         <StatusBar
           translucent={true}
           backgroundColor="transparent"
           barStyle="light-content"
         />
-        <TouchableOpacity
-          style={[
-            styles.iconBtn,
-            {
-              position: "absolute",
-              top: insets.top + moderateHeightScale(8),
-              left: moderateWidthScale(12),
-              zIndex: 2,
-            },
-          ]}
-          onPress={goBack}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          accessibilityLabel={t("back")}
-        >
-          <MaterialIcons
-            name="arrow-back"
-            size={moderateWidthScale(22)}
-            color={theme.white}
-          />
-        </TouchableOpacity>
-        <ActivityIndicator size="large" color={theme.white} />
+        <ReelsFeedSkeleton onBack={goBack} />
       </View>
     );
   }
@@ -2874,6 +3069,44 @@ export default function ReelsFeedScreen() {
             color={theme.white}
           />
         </TouchableOpacity>
+        {/* For You / Following tabs — hidden for now
+        {!isPreviewMode && !isOwnerMode ? (
+          <View
+            style={[
+              styles.feedTabs,
+              {
+                position: "absolute",
+                top: insets.top + moderateHeightScale(16),
+                left: 0,
+                right: 0,
+              },
+            ]}
+          >
+            <TouchableOpacity onPress={() => handleFeedTabChange("for_you")}>
+              <Text
+                style={[
+                  styles.feedTabText,
+                  feedTab === "for_you" &&
+                    !categoryId &&
+                    styles.feedTabTextActive,
+                ]}
+              >
+                {t("forYouTab")}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => handleFeedTabChange("following")}>
+              <Text
+                style={[
+                  styles.feedTabText,
+                  feedTab === "following" && styles.feedTabTextActive,
+                ]}
+              >
+                {t("following")}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+        */}
         <Text style={styles.emptyTitle}>{emptyMessage}</Text>
         {showSignIn ? (
           <TouchableOpacity
@@ -2941,12 +3174,16 @@ export default function ReelsFeedScreen() {
                 isPreview={isPreviewMode}
                 canPublish={isPreviewMode && previewStatus === "draft"}
                 publishing={publishing}
+                // showFeedTabs={!isPreviewMode && !isOwnerMode}
+                // feedTab={feedTab}
+                // categoryScoped={feedTab === "for_you" && !!categoryId}
                 styles={styles}
                 theme={theme}
                 itemHeight={pageHeight}
                 topInset={insets.top}
                 bottomInset={feedBottomInset}
                 onBack={goBack}
+                // onFeedTabChange={handleFeedTabChange}
                 onLike={handleLike}
                 onSave={handleSave}
                 onComment={handleComment}
@@ -2977,6 +3214,7 @@ export default function ReelsFeedScreen() {
       <ReelsSwipeGuide
         visible={showSwipeGuide}
         onDismiss={dismissSwipeGuide}
+        blurImageUri={swipeGuideBlurUri}
       />
 
       <ReelCommentsSheet
@@ -2986,6 +3224,12 @@ export default function ReelsFeedScreen() {
         onClose={() => setCommentsReel(null)}
         onCountChange={handleCommentCountChange}
         onReportComment={handleReportComment}
+      />
+
+      <ReelOptionsMenu
+        visible={!!optionsReel}
+        onClose={closeOptionsMenu}
+        onReport={handleReportFromOptions}
       />
 
       <ReelReportSheet

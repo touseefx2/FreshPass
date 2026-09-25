@@ -5,13 +5,13 @@ import {
   Text,
   ScrollView,
   ActivityIndicator,
-  Image,
   StatusBar,
   TouchableOpacity,
   Alert,
   Linking,
 } from "react-native";
 import { useTheme, useAppSelector } from "@/src/hooks/hooks";
+import AppImage from "@/src/components/AppImage";
 import { Theme } from "@/src/theme/colors";
 import { useRouter, useLocalSearchParams, useFocusEffect } from "expo-router";
 import { useTranslation } from "react-i18next";
@@ -31,6 +31,9 @@ import { userEndpoints } from "@/src/services/endpoints";
 import { setActionLoader } from "@/src/state/slices/generalSlice";
 import { useNotificationContext } from "@/src/contexts/NotificationContext";
 import { ChatIcon } from "@/assets/icons";
+import {
+  getDefaultAvatarImage,
+} from "@/src/services/remoteConfigService";
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
@@ -403,7 +406,7 @@ export default function CustomerDetail() {
       data.profile_image_url.startsWith("https://")
       ? data.profile_image_url
       : (process.env.EXPO_PUBLIC_API_BASE_URL || "") + data.profile_image_url
-    : (process.env.EXPO_PUBLIC_DEFAULT_AVATAR_IMAGE ?? "");
+    : (getDefaultAvatarImage());
 
   const primaryRole =
     data.roles && data.roles.length > 0 ? data.roles[0].name : null;
@@ -499,8 +502,8 @@ export default function CustomerDetail() {
       >
         <View style={styles.profileSection}>
           <View style={styles.avatar}>
-            <Image
-              source={{ uri: profileImageUrl }}
+            <AppImage
+              uri={profileImageUrl}
               style={styles.avatarImage}
               resizeMode="cover"
             />

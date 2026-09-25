@@ -11,7 +11,6 @@ import {
   View,
   ScrollView,
   TouchableOpacity,
-  Image,
   Modal,
   Pressable,
   StatusBar,
@@ -27,6 +26,7 @@ import { MaterialIcons, FontAwesome5, Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import dayjs from "dayjs";
 import { useTheme, useAppDispatch, useAppSelector } from "@/src/hooks/hooks";
+import AppImage from "@/src/components/AppImage";
 import { useTranslation } from "react-i18next";
 import { Theme } from "@/src/theme/colors";
 import { setBusinessData as setBusinessDataAction } from "@/src/state/slices/bsnsSlice";
@@ -83,6 +83,11 @@ import type {
   OwnerWorkImagesPreview,
   StaffWorkImage,
 } from "@/src/types/staffWorkImages";
+import {
+  getDefaultAvatarImage,
+  getDefaultBusinessImage,
+  getDefaultBusinessLogo,
+} from "@/src/services/remoteConfigService";
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get("window");
 const VIEWER_BANNER_CONTENT_HEIGHT = moderateHeightScale(28);
@@ -1491,7 +1496,7 @@ export default function BusinessDetailScreen() {
 
   // Default portfolio images
   const DEFAULT_PORTFOLIO_IMAGES = [
-    process.env.EXPO_PUBLIC_DEFAULT_BUSINESS_IMAGE ?? "",
+    getDefaultBusinessImage(),
   ];
 
   // API state
@@ -2088,8 +2093,7 @@ export default function BusinessDetailScreen() {
   const getBusinessLogoUrl = () => {
     return (
       resolveApiImageUrl(businessData?.logo_url) ??
-      process.env.EXPO_PUBLIC_DEFAULT_BUSINESS_LOGO ??
-      ""
+      getDefaultBusinessLogo()
     );
   };
 
@@ -2376,7 +2380,6 @@ export default function BusinessDetailScreen() {
     return ["All", ...uniqueNames];
   }, [serviceTemplates]);
 
-  const DEFAULT_AVATAR_URL = process.env.EXPO_PUBLIC_DEFAULT_AVATAR_IMAGE ?? "";
 
   // Map staff from API
   const staffMembers = useMemo(() => {
@@ -2385,7 +2388,7 @@ export default function BusinessDetailScreen() {
     return businessData.staff
       .filter((staff: any) => staff.invitation_status === "accepted")
       .map((staff: any) => {
-        let image = DEFAULT_AVATAR_URL;
+        let image = getDefaultAvatarImage();
 
         if (staff.avatar) {
           const isAbsoluteUrl =
@@ -2480,7 +2483,7 @@ export default function BusinessDetailScreen() {
 
       return `${process.env.EXPO_PUBLIC_API_BASE_URL}${avatar}`;
     }
-    return DEFAULT_AVATAR_URL;
+    return getDefaultAvatarImage();
   };
 
   // Get owner avatar URL
@@ -2498,7 +2501,7 @@ export default function BusinessDetailScreen() {
       return `${process.env.EXPO_PUBLIC_API_BASE_URL}${avatar}`;
     }
 
-    return DEFAULT_AVATAR_URL;
+    return getDefaultAvatarImage();
   };
 
   // Format owner phone with country code
@@ -2514,10 +2517,8 @@ export default function BusinessDetailScreen() {
       >
         <View style={styles.reviewCardHeaderRow}>
           <View style={styles.reviewAvatar}>
-            <Image
-              source={{
-                uri: getProfileImageUrl(review.user?.avatar || null),
-              }}
+            <AppImage
+              uri={getProfileImageUrl(review.user?.avatar || null)}
               style={styles.reviewAvatarImage}
             />
           </View>
@@ -2741,8 +2742,8 @@ export default function BusinessDetailScreen() {
               </Text>
               <View style={styles.ownerRow}>
                 <View style={styles.ownerAvatar}>
-                  <Image
-                    source={{ uri: getOwnerAvatarUrl() }}
+                  <AppImage
+                    uri={getOwnerAvatarUrl()}
                     style={styles.ownerAvatarImage}
                     resizeMode="cover"
                   />
@@ -2825,8 +2826,8 @@ export default function BusinessDetailScreen() {
                           style={styles.ownerWorkPhotoCardShadow}
                         >
                           <View style={styles.ownerWorkPhotoCard}>
-                            <Image
-                              source={{ uri: image.url }}
+                            <AppImage
+                              uri={image.url}
                               style={styles.ownerWorkPhotoImage}
                             />
                           </View>
@@ -3460,7 +3461,7 @@ export default function BusinessDetailScreen() {
                                     )
                                     .map((staff: any) => {
                                       // Construct image URL from API response
-                                      let image = DEFAULT_AVATAR_URL;
+                                      let image = getDefaultAvatarImage();
                                       if (staff.avatar) {
                                         const isAbsoluteUrl =
                                           typeof staff.avatar === "string" &&
@@ -3648,8 +3649,8 @@ export default function BusinessDetailScreen() {
                   })
                 }
               >
-                <Image
-                  source={{ uri: staff.image }}
+                <AppImage
+                  uri={staff.image}
                   style={styles.staffProfileImage}
                   resizeMode="cover"
                 />
@@ -3758,8 +3759,10 @@ export default function BusinessDetailScreen() {
                 color={theme.selectCard}
               />
               <Text style={styles.ratingBadgeText}>
-                {averageRatingToShow.toFixed(1)}/{" "}
-                {t("reviewsCount", { count: totalReviewsToShow })}
+                {t("reviewsCount", {
+                  rating: `${averageRatingToShow.toFixed(1)}/5`,
+                  count: totalReviewsToShow,
+                })}
               </Text>
             </View>
             <Text style={styles.averageRatingText}>
@@ -4097,8 +4100,8 @@ export default function BusinessDetailScreen() {
                 activeOpacity={1}
                 onPress={handleOpenFullImage}
               >
-                <Image
-                  source={{ uri }}
+                <AppImage
+                  uri={uri}
                   style={styles.heroImage}
                   resizeMode="cover"
                 />
@@ -4118,8 +4121,8 @@ export default function BusinessDetailScreen() {
                   key={index}
                   onPress={() => handleThumbnailSelect(thumbnail)}
                 >
-                  <Image
-                    source={{ uri: thumbnail }}
+                  <AppImage
+                    uri={thumbnail}
                     style={[
                       styles.thumbnail,
                       currentHeroImage !== thumbnail && {
@@ -4161,8 +4164,10 @@ export default function BusinessDetailScreen() {
                 color={theme.selectCard}
               />
               <Text style={styles.ratingText}>
-                {averageRating.toFixed(1)}/{" "}
-                {t("reviewsCount", { count: totalReviews })}
+                {t("reviewsCount", {
+                  rating: `${averageRating.toFixed(1)}/5`,
+                  count: totalReviews,
+                })}
               </Text>
             </View>
             <View
@@ -4173,8 +4178,8 @@ export default function BusinessDetailScreen() {
                 marginBottom: moderateHeightScale(8),
               }}
             >
-              <Image
-                source={{ uri: getBusinessLogoUrl() }}
+              <AppImage
+                uri={getBusinessLogoUrl()}
                 style={styles.businessLogo}
                 resizeMode="cover"
               />
@@ -4443,12 +4448,10 @@ export default function BusinessDetailScreen() {
               >
                 <View style={styles.fullReviewCardHeaderRow}>
                   <View style={styles.reviewAvatar}>
-                    <Image
-                      source={{
-                        uri: getProfileImageUrl(
-                          selectedReview.user?.avatar || null,
-                        ),
-                      }}
+                    <AppImage
+                      uri={getProfileImageUrl(
+                        selectedReview.user?.avatar || null,
+                      )}
                       style={styles.reviewAvatarImage}
                     />
                   </View>

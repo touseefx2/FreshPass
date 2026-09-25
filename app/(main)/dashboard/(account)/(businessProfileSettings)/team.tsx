@@ -7,8 +7,8 @@ import {
   TouchableOpacity,
   View,
   ActivityIndicator,
-  Image,
 } from "react-native";
+import AppImage from "@/src/components/AppImage";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import { useAppDispatch, useAppSelector, useTheme } from "@/src/hooks/hooks";
@@ -47,6 +47,9 @@ import {
   disableOwnerAsStaff,
   enableOwnerAsStaff,
 } from "@/src/services/ownerAsStaffService";
+import {
+  getDefaultAvatarImage,
+} from "@/src/services/remoteConfigService";
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
@@ -349,7 +352,7 @@ const createStyles = (theme: Theme) =>
 
 function getImageUri(profileImage: string | null | undefined) {
   if (!profileImage) {
-    return process.env.EXPO_PUBLIC_DEFAULT_AVATAR_IMAGE ?? "";
+    return getDefaultAvatarImage();
   }
   if (
     profileImage.startsWith("http://") ||
@@ -738,8 +741,8 @@ export default function ManageTeamScreen() {
                   <View style={styles.ownerProfileRow}>
                     <View style={styles.ownerAvatarWrap}>
                       <View style={styles.ownerAvatarClip}>
-                        <Image
-                          source={{ uri: ownerImageUri }}
+                        <AppImage
+                          uri={ownerImageUri}
                           style={styles.ownerAvatar}
                         />
                       </View>

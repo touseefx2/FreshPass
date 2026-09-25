@@ -5,12 +5,12 @@ import {
   Text,
   ScrollView,
   TouchableOpacity,
-  Image,
   StatusBar,
   ActivityIndicator,
 } from "react-native";
 import { useRouter, useLocalSearchParams } from "expo-router";
 import { useTheme, useAppSelector, useAppDispatch } from "@/src/hooks/hooks";
+import AppImage from "@/src/components/AppImage";
 import { Theme } from "@/src/theme/colors";
 import { fontSize, fonts } from "@/src/theme/fonts";
 import {
@@ -36,6 +36,9 @@ import { businessEndpoints } from "@/src/services/endpoints";
 import SubscriptionPickerBottomSheet from "@/src/components/SubscriptionPickerBottomSheet";
 import { setGuestModeModalVisible } from "@/src/state/slices/generalSlice";
 import { resolveApiImageUrl } from "@/src/utils/media";
+import {
+  getDefaultBusinessLogo,
+} from "@/src/services/remoteConfigService";
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
@@ -555,9 +558,7 @@ function CheckoutSubscriptionContent() {
         params.businessLogo && params.businessLogo !== ""
           ? params.businessLogo
           : businessData?.logo_url,
-      ) ??
-      process.env.EXPO_PUBLIC_DEFAULT_BUSINESS_LOGO ??
-      "https://imgcdn.stablediffusionweb.com/2024/3/24/3b153c48-649f-4ee2-b1cc-3d45333db028.jpg"
+      ) ?? getDefaultBusinessLogo()
     );
   }, [businessData?.logo_url, params.businessLogo]);
 
@@ -813,8 +814,8 @@ function CheckoutSubscriptionContent() {
             {/* Business Info */}
             {businessData && (
               <View style={styles.businessInfo}>
-                <Image
-                  source={{ uri: getBusinessLogoUrl }}
+                <AppImage
+                  uri={getBusinessLogoUrl}
                   style={styles.businessLogo}
                   resizeMode="cover"
                 />

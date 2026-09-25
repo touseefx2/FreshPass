@@ -10,7 +10,6 @@ import {
   View,
   Text,
   TouchableOpacity,
-  Image,
   Platform,
   TextInput,
   Pressable,
@@ -27,6 +26,7 @@ import {
   widthScale,
   heightScale,
 } from "@/src/theme/dimensions";
+import AppImage from "@/src/components/AppImage";
 import { createStyles } from "./styles";
 import StackHeader from "@/src/components/StackHeader";
 import Button from "@/src/components/button";
@@ -48,6 +48,9 @@ import {
   KeyboardAwareScrollView,
   KeyboardProvider,
 } from "react-native-keyboard-controller";
+import {
+  getDefaultBusinessLogo,
+} from "@/src/services/remoteConfigService";
 
 export default function LeaveReview() {
   const router = useRouter();
@@ -84,7 +87,7 @@ export default function LeaveReview() {
   const businessName = params.business_name || "Business Name";
   const businessAddress = params.business_address || "Business Address";
   const rawLogo = params.business_logo_url?.trim() || "";
-  const defaultLogo = process.env.EXPO_PUBLIC_DEFAULT_BUSINESS_LOGO ?? "";
+  const defaultLogo = getDefaultBusinessLogo();
   const baseUrl = process.env.EXPO_PUBLIC_API_BASE_URL || "";
   const businessLogoUrl = !rawLogo
     ? defaultLogo
@@ -406,7 +409,7 @@ export default function LeaveReview() {
     <View>
       {/* Business Info */}
       <View style={styles.businessInfo}>
-        <Image source={{ uri: businessLogoUrl }} style={styles.businessLogo} />
+        <AppImage uri={businessLogoUrl} style={styles.businessLogo} />
         <View style={styles.businessInfoText}>
           <Text style={styles.businessName}>{businessName}</Text>
           <Text style={styles.businessAddress}>{businessAddress}</Text>

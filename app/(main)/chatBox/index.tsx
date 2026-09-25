@@ -14,7 +14,6 @@ import {
   KeyboardAvoidingView,
   Platform,
   TouchableOpacity,
-  Image,
   Keyboard,
   StatusBar,
   ActivityIndicator,
@@ -28,6 +27,7 @@ import {
   type AppStateStatus,
 } from "react-native";
 import { useTheme, useAppSelector } from "@/src/hooks/hooks";
+import AppImage from "@/src/components/AppImage";
 import { useDownloadMedia } from "@/src/hooks/useDownloadMedia";
 import { useNotificationContext } from "@/src/contexts/NotificationContext";
 import { useTranslation } from "react-i18next";
@@ -50,6 +50,7 @@ import { useDispatch } from "react-redux";
 import { ApiService } from "@/src/services/api";
 import {
   prepareImageForUpload,
+  prepareVideoForUpload,
   isLikelyVideoUri,
 } from "@/src/utils/prepareImageForUpload";
 import {
@@ -67,6 +68,9 @@ import {
   CHAT_WHISPER_STOP_TYPING,
 } from "@/src/services/echo";
 import { useVideoPlayer, VideoView } from "expo-video";
+import {
+  getDefaultAvatarImage,
+} from "@/src/services/remoteConfigService";
 
 const PER_PAGE = 20;
 const MAX_ATTACHMENTS = 10;
@@ -888,10 +892,8 @@ function MessageContent({
                           }
                           activeOpacity={0.9}
                         >
-                          <Image
-                            source={{
-                              uri: getMessageImageUrl(item.url) || item.url,
-                            }}
+                          <AppImage
+                            uri={getMessageImageUrl(item.url) || item.url}
                             style={styles.bubbleOriginalMediaCardImage}
                             resizeMode="cover"
                           />
@@ -975,10 +977,8 @@ function MessageContent({
                 }
                 activeOpacity={0.9}
               >
-                <Image
-                  source={{
-                    uri: getMessageImageUrl(item.url) || item.url,
-                  }}
+                <AppImage
+                  uri={getMessageImageUrl(item.url) || item.url}
                   style={styles.bubbleInlineImage}
                   resizeMode="cover"
                 />
@@ -1739,11 +1739,9 @@ const ChatContent = ({
                                         styles.bubbleImageGridWrapSingle,
                                     ]}
                                   >
-                                    <Image
+                                    <AppImage
                                       style={styles.bubbleImageGrid}
-                                      source={{
-                                        uri: getMessageImageUrl(uri) || uri,
-                                      }}
+                                      uri={getMessageImageUrl(uri) || uri}
                                       resizeMode="cover"
                                     />
                                     {onDownloadPress ? (
@@ -1871,9 +1869,9 @@ const ChatContent = ({
                       />
                     </View>
                   ) : (
-                    <Image
+                    <AppImage
                       style={styles.attachmentThumbnail}
-                      source={{ uri }}
+                      uri={uri}
                       resizeMode="cover"
                     />
                   )}
@@ -2059,7 +2057,7 @@ export default function ChatBoxScreen() {
   let image = chatItem?.image || "";
 
   if (!image) {
-    image = process.env.EXPO_PUBLIC_DEFAULT_AVATAR_IMAGE ?? "";
+    image = getDefaultAvatarImage();
   } else if (image.startsWith("http") || image.startsWith("https")) {
     image = image;
   } else {
@@ -2309,11 +2307,11 @@ export default function ChatBoxScreen() {
       ) {
         const uri = localUris[i];
         if (isLikelyVideoUri(uri)) {
-          const { mimeType, name } = getMimeAndName(uri);
+          const prepared = await prepareVideoForUpload(uri);
           formData.append("attachments[]", {
-            uri,
-            type: mimeType,
-            name,
+            uri: prepared.uri,
+            type: prepared.type,
+            name: prepared.name,
           } as any);
         } else {
           const prepared = await prepareImageForUpload(uri, `chat_image_${i}`);
@@ -2417,7 +2415,7 @@ export default function ChatBoxScreen() {
         <View style={styles.headerInfo}>
           <View style={styles.headerAvatar}>
             {image ? (
-              <Image style={styles.headerAvatarImage} source={{ uri: image }} />
+              <AppImage style={styles.headerAvatarImage} uri={image} />
             ) : (
               <Text style={styles.headerInitials}>{renderInitials(name)}</Text>
             )}

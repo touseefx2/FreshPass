@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -13,6 +11,11 @@ import {
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { MaterialIcons } from "@expo/vector-icons";
+import {
+  KeyboardAwareScrollView,
+  KeyboardStickyView,
+} from "react-native-keyboard-controller";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAppDispatch, useAppSelector, useTheme } from "@/src/hooks/hooks";
 import { Theme } from "@/src/theme/colors";
 import { fontSize, fonts } from "@/src/theme/fonts";
@@ -283,6 +286,7 @@ export default function PublishReelScreen() {
   const { colors } = useTheme();
   const theme = colors as Theme;
   const styles = useMemo(() => createStyles(theme), [theme]);
+  const insets = useSafeAreaInsets();
   const { t } = useTranslation();
   const router = useRouter();
   const dispatch = useAppDispatch();
@@ -708,17 +712,13 @@ export default function PublishReelScreen() {
   return (
     <View style={styles.safeArea}>
       <StackHeader title={isEdit ? t("editReel") : t("publishReel")} />
-      <KeyboardAvoidingView
+      <KeyboardAwareScrollView
         style={styles.flex}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        keyboardVerticalOffset={moderateHeightScale(8)}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        bottomOffset={moderateHeightScale(90)}
       >
-        <ScrollView
-          style={styles.flex}
-          contentContainerStyle={styles.content}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-        >
           <View style={styles.field}>
             <View style={styles.labelRow}>
               <Text style={styles.label}>
@@ -908,9 +908,18 @@ export default function PublishReelScreen() {
               />
             </View>
           </View>
-        </ScrollView>
+      </KeyboardAwareScrollView>
 
-        <View style={styles.footer}>
+      <KeyboardStickyView offset={{ closed: 0, opened: 0 }}>
+        <View
+          style={[
+            styles.footer,
+            {
+              paddingBottom:
+                moderateHeightScale(12) + Math.max(insets.bottom, 0),
+            },
+          ]}
+        >
           {isSubmitting && fromEditor && uploadProgress > 0 && !waitingForReady ? (
             <Text style={styles.progressText}>
               {`${t("uploadingVideo")} ${uploadProgress}%`}
@@ -981,7 +990,7 @@ export default function PublishReelScreen() {
             </TouchableOpacity>
           ) : null}
         </View>
-      </KeyboardAvoidingView>
+      </KeyboardStickyView>
     </View>
   );
 }
