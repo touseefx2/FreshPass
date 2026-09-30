@@ -88,7 +88,11 @@ export default function ToolList() {
   const user = useAppSelector((state) => state.user);
   const userRole = user?.userRole;
   const dispatch = useAppDispatch();
-  const params = useLocalSearchParams<{ mode?: string; tab?: string }>();
+  const params = useLocalSearchParams<{
+    mode?: string;
+    tab?: string;
+    highlightReelId?: string;
+  }>();
 
   const isCustomer = userRole === "customer";
   const isBusiness = userRole === "business";
@@ -166,7 +170,12 @@ export default function ToolList() {
     } catch {}
   };
 
-  const handleFeaturePress = (paramTitle: string) => {
+  const handleFeaturePress = (featureId: string, paramTitle: string) => {
+    // Shotstack templates replace the old AI generate-reel endpoint
+    if (featureId === "generateReel") {
+      router.push("/(main)/reelTemplates" as any);
+      return;
+    }
     router.push({
       pathname: "/(main)/aiTools/tools",
       params: { toolType: paramTitle },
@@ -325,7 +334,7 @@ export default function ToolList() {
                   if (openTutorial) {
                     setTutorialVideoActive(true);
                   } else {
-                    handleFeaturePress(feature.paramTitle);
+                    handleFeaturePress(feature.id, feature.paramTitle);
                   }
                 }}
                 activeOpacity={0.82}
@@ -374,7 +383,7 @@ export default function ToolList() {
       <StackHeader title={headerTitle} />
 
       {isBusiness && !showAiTools ? (
-        <MediaLibraryMyReelsTab />
+        <MediaLibraryMyReelsTab highlightReelId={params.highlightReelId} />
       ) : (
         <ScrollView
           contentContainerStyle={styles.scrollContent}

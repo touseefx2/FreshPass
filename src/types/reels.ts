@@ -1,4 +1,5 @@
 import type { MediaVideo } from "@/src/types/media";
+import type { ShopProduct } from "@/src/types/shopProduct";
 
 export type ReelStatus = "draft" | "published" | "removed";
 
@@ -58,12 +59,17 @@ export type OwnerReel = {
   look_tag: string | null;
   promotion_text: string | null;
   product_tag: string | null;
+  product_id?: number | null;
+  product?: ShopProduct | null;
   available_now: boolean;
   published_at: string | null;
   category: ReelCategory | null;
   service: ReelService | null;
   video: MediaVideo | ReelVideo;
   stats: ReelStats;
+  /** Present while Shotstack render is in flight / finished */
+  generation_status?: GenerationStatus | null;
+  generation_error?: string | null;
   created_at?: string;
   updated_at?: string;
 };
@@ -75,6 +81,8 @@ export type FeedReel = {
   look_tag: string | null;
   promotion_text: string | null;
   product_tag: string | null;
+  product_id?: number | null;
+  product?: ShopProduct | null;
   available_now: boolean;
   published_at: string | null;
   video: ReelVideo;
@@ -203,6 +211,7 @@ export type CreateReelPayload = {
   look_tag?: string;
   promotion_text?: string;
   product_tag?: string;
+  product_id?: number | null;
   available_now?: boolean;
   publish?: boolean;
 };
@@ -215,6 +224,7 @@ export type UpdateReelPayload = {
   look_tag?: string | null;
   promotion_text?: string | null;
   product_tag?: string | null;
+  product_id?: number | null;
   available_now?: boolean;
 };
 
@@ -303,3 +313,49 @@ export type ReportReason = {
 
 /** Reasons that need a note before the report can be submitted. */
 export const REPORT_REASONS_REQUIRING_NOTE = ["copyright", "other"];
+
+/** Shotstack reel templates (GET /api/reel-templates) */
+export type ReelTemplate = {
+  id: number;
+  name: string;
+  slug: string;
+  preview_video_url: string | null;
+  thumbnail_url: string | null;
+  category: string;
+  merge_fields: string[];
+  text_fields: string[];
+  media_fields: string[];
+  media_count: number;
+  has_music: boolean;
+  music_name: string | null;
+  is_active: boolean;
+  created_at: string;
+};
+
+export type GenerateReelPayload = {
+  template_id: number;
+  media_asset_ids: number[];
+  texts: Record<string, string>;
+  category_id: number;
+  caption: string;
+  music_asset_id?: number | null;
+};
+
+export type GenerateReelResponse = {
+  reel_id: number;
+  generation_status: "pending";
+};
+
+export type GenerationStatus =
+  | "pending"
+  | "rendering"
+  | "ready"
+  | "failed";
+
+export type GenerationStatusResponse = {
+  reel_id: number;
+  generation_status: GenerationStatus;
+  generation_error: string | null;
+  video_url: string | null;
+  progress: number | null;
+};
