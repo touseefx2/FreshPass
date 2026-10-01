@@ -256,7 +256,8 @@ const resolveStaffImageUri = (
   staffId: string,
   staffMember: StaffMember | null,
 ): string => {
-  if (staffId === "anyone") {
+  // Anyone without an assigned staff → default avatar; once assigned, use that staff's image
+  if (staffId === "anyone" && !staffMember) {
     return getDefaultAvatarImage();
   }
   const img = staffMember?.image;
@@ -1748,11 +1749,33 @@ function CheckoutContent() {
       );
       return;
     }
+    if (!reduxSelectedDate || !reduxSelectedTimeSlot) {
+      showBanner(
+        "Select time",
+        "Please select a date and time slot.",
+        "warning",
+        4000,
+      );
+      return;
+    }
+
+    dispatch(setActionLoader(true));
     const resolvedStaffId = resolveAppointmentStaffId({
       selectedStaff: selectedStaffId,
       assignedStaffId,
-      selectedTimeSlot: reduxSelectedTimeSlot,
     });
+
+    if (selectedStaffId === "anyone" && resolvedStaffId == null) {
+      dispatch(setActionLoader(false));
+      showBanner(
+        "Booking Failed",
+        "Staff could not be assigned. Please go back and try again.",
+        "error",
+        4000,
+      );
+      return;
+    }
+
     const requestBody: {
       business_id: number;
       appointment_type: string;
@@ -1782,7 +1805,6 @@ function CheckoutContent() {
       requestBody.subscription_id = subscriptionId;
     }
     Logger.log("requestBody (subscription)", requestBody);
-    dispatch(setActionLoader(true));
     try {
       const response = (await postCreateAppointment(requestBody)) as {
         success?: boolean;
@@ -2029,11 +2051,32 @@ function CheckoutContent() {
       );
       return;
     }
+    if (!reduxSelectedDate || !reduxSelectedTimeSlot) {
+      showBanner(
+        "Select time",
+        "Please select a date and time slot.",
+        "warning",
+        4000,
+      );
+      return;
+    }
+
+    dispatch(setActionLoader(true));
     const resolvedStaffId = resolveAppointmentStaffId({
       selectedStaff: selectedStaffId,
       assignedStaffId,
-      selectedTimeSlot: reduxSelectedTimeSlot,
     });
+
+    if (selectedStaffId === "anyone" && resolvedStaffId == null) {
+      dispatch(setActionLoader(false));
+      showBanner(
+        "Booking Failed",
+        "Staff could not be assigned. Please go back and try again.",
+        "error",
+        4000,
+      );
+      return;
+    }
 
     const requestBody: {
       business_id: number;
@@ -2081,8 +2124,6 @@ function CheckoutContent() {
     }
 
     Logger.log("requestBody", requestBody);
-
-    dispatch(setActionLoader(true));
 
     try {
       if (paymentMethod === "payNow") {
