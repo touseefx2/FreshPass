@@ -82,7 +82,12 @@ const createStyles = (theme: Theme) =>
     },
   });
 
-export default function WorkHistoryList() {
+interface WorkHistoryListProps {
+  staffId?: number | null;
+  headerTitle?: string;
+}
+
+export default function WorkHistoryList({ staffId, headerTitle }: WorkHistoryListProps = {}) {
   const { t } = useTranslation();
   const { colors } = useTheme();
   const theme = colors as Theme;
@@ -163,6 +168,10 @@ export default function WorkHistoryList() {
           params.status = "without_scheduled";
         }
 
+        if (staffId) {
+          params.staff_id = staffId;
+        }
+
         const response = await ApiService.get<{
           success: boolean;
           message: string;
@@ -201,7 +210,7 @@ export default function WorkHistoryList() {
         setLoadingMore(false);
       }
     },
-    [userRole],
+    [userRole, staffId],
   );
 
   useEffect(() => {
@@ -291,7 +300,7 @@ export default function WorkHistoryList() {
 
   return (
     <View style={styles.container}>
-      <StackHeader title={t("workHistory")} />
+      <StackHeader title={headerTitle || t("workHistory")} />
       <FlatList
         data={data}
         renderItem={renderItem}

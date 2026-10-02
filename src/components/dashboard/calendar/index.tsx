@@ -326,7 +326,11 @@ const createStyles = (theme: Theme) =>
       flexDirection: "row",
       alignItems: "center",
       flex: 1,
-      gap: moderateWidthScale(4),
+      borderRadius: moderateWidthScale(8),
+      borderWidth: 1,
+      borderColor: theme.borderLight,
+      backgroundColor: theme.secondary,
+      overflow: "hidden",
     },
     segment: {
       flex: 1,
@@ -334,11 +338,10 @@ const createStyles = (theme: Theme) =>
       justifyContent: "center",
       paddingHorizontal: moderateWidthScale(14),
       paddingVertical: moderateHeightScale(12),
-      borderRadius: moderateWidthScale(8),
-      backgroundColor: theme.secondary,
     },
     segmentActive: {
       backgroundColor: theme.darkGreen,
+      borderRadius: moderateWidthScale(8),
     },
     segmentText: {
       fontSize: fontSize.size14,
@@ -577,14 +580,14 @@ const createStyles = (theme: Theme) =>
       lineHeight: BLOCK_LINE_HEIGHT,
     },
     blockClient: {
-      fontSize: fontSize.size9,
-      fontFamily: fonts.fontMedium,
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontBold,
       color: theme.darkGreen,
       lineHeight: BLOCK_LINE_HEIGHT,
       textTransform:"capitalize"
     },
     blockService: {
-      fontSize: fontSize.size9,
+      fontSize: fontSize.size10,
       fontFamily: fonts.fontRegular,
       color: theme.darkGreenLight,
       lineHeight: BLOCK_LINE_HEIGHT,
@@ -992,6 +995,83 @@ const createStyles = (theme: Theme) =>
       color: theme.red,
       fontFamily: fonts.fontBold,
     },
+    overlapBadge: {
+      position: "absolute",
+      top: moderateHeightScale(2),
+      right: moderateWidthScale(2),
+      backgroundColor: theme.darkGreen,
+      borderRadius: moderateWidthScale(8),
+      minWidth: widthScale(18),
+      height: widthScale(18),
+      alignItems: "center",
+      justifyContent: "center",
+      paddingHorizontal: moderateWidthScale(4),
+    },
+    overlapBadgeText: {
+      fontSize: fontSize.size8,
+      fontFamily: fonts.fontBold,
+      color: theme.white,
+      includeFontPadding: false,
+    },
+    overlapListDropdown: {
+      position: "absolute",
+      left: moderateWidthScale(16),
+      right: moderateWidthScale(16),
+      backgroundColor: theme.white,
+      borderRadius: moderateWidthScale(12),
+      paddingVertical: moderateHeightScale(12),
+      paddingHorizontal: moderateWidthScale(14),
+      shadowColor: theme.shadow,
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.15,
+      shadowRadius: 12,
+      elevation: 8,
+      maxHeight: moderateHeightScale(340),
+      zIndex: 999,
+    },
+    overlapListHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      marginBottom: moderateHeightScale(10),
+      paddingBottom: moderateHeightScale(8),
+      borderBottomWidth: 1,
+      borderBottomColor: theme.borderLight,
+    },
+    overlapListTitle: {
+      fontSize: fontSize.size14,
+      fontFamily: fonts.fontBold,
+      color: theme.darkGreen,
+    },
+    overlapListScroll: {
+      flexGrow: 0,
+    },
+    overlapListItem: {
+      flexDirection: "row",
+      alignItems: "center",
+      borderLeftWidth: 3,
+      borderRadius: moderateWidthScale(6),
+      paddingVertical: moderateHeightScale(10),
+      paddingHorizontal: moderateWidthScale(10),
+      marginBottom: moderateHeightScale(6),
+    },
+    overlapListName: {
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontBold,
+      color: theme.darkGreen,
+    },
+    overlapListService: {
+      fontSize: fontSize.size10,
+      fontFamily: fonts.fontRegular,
+      color: theme.darkGreenLight,
+      marginTop: moderateHeightScale(2),
+    },
+    overlapListTime: {
+      fontSize: fontSize.size10,
+      fontFamily: fonts.fontMedium,
+      color: theme.lightGreen,
+      marginRight: moderateWidthScale(4),
+    },
     listCardRow: {
       flexDirection: "row",
       alignItems: "center",
@@ -1098,6 +1178,10 @@ export default function CalendarScreen() {
   const [nowMinutes, setNowMinutes] = useState(
     today.hour() * 60 + today.minute(),
   );
+  const scrollToSlotRef = useRef<number | null>(null);
+  const [overlapListVisible, setOverlapListVisible] = useState(false);
+  const [overlapListItems, setOverlapListItems] = useState<CalendarAppointment[]>([]);
+  const [overlapListAnchorTop, setOverlapListAnchorTop] = useState(0);
   const [applyBoxVisible, setApplyBoxVisible] = useState(false);
   const [applyBoxDate, setApplyBoxDate] = useState(today);
   const [applyBoxType, setApplyBoxType] = useState<"leave" | "break">("leave");
@@ -1446,6 +1530,7 @@ export default function CalendarScreen() {
       if (!map[appointment.date]) map[appointment.date] = [];
       map[appointment.date].push(appointment);
     });
+
     return map;
   }, [appointments]);
 
@@ -1554,13 +1639,19 @@ export default function CalendarScreen() {
     ],
   );
 
-  // Bring the grid to the current time (or first appointment) of the visible day
+  // Bring the grid to the target slot (from week badge tap), current time, or first appointment
   useEffect(() => {
     if (viewMode === "month") return;
-    const firstAppointment = selectedDayAppointments[0];
-    const anchorMinutes = isTodayVisible
-      ? nowMinutes
-      : (firstAppointment?.start_minutes ?? 9 * 60);
+    let anchorMinutes: number;
+    if (scrollToSlotRef.current !== null) {
+      anchorMinutes = scrollToSlotRef.current;
+      scrollToSlotRef.current = null;
+    } else if (isTodayVisible) {
+      anchorMinutes = nowMinutes;
+    } else {
+      const firstAppointment = selectedDayAppointments[0];
+      anchorMinutes = firstAppointment?.start_minutes ?? 9 * 60;
+    }
     const offset =
       ((anchorMinutes - GRID_START_HOUR * 60) / 60) * HOUR_HEIGHT - HOUR_HEIGHT;
     const timeout = setTimeout(() => {
@@ -1575,6 +1666,7 @@ export default function CalendarScreen() {
   const closeOverlays = () => {
     setApplyBoxVisible(false);
     setLeaveDetailBoxVisible(false);
+    setOverlapListVisible(false);
   };
 
   const setAnchorFromEvent = useCallback((event: GestureResponderEvent) => {
@@ -1988,12 +2080,60 @@ export default function CalendarScreen() {
     openApplyBox("break", snapped, day, event);
   };
 
+  const MAX_DAY_LANES = 3;
+
+  const openOverlapList = (
+    dateStr: string,
+    startMinutes: number,
+    anchorTop: number,
+  ) => {
+    const dayAppts = appointmentsByDate[dateStr] ?? [];
+    const clusterAppts = dayAppts.filter((a) => {
+      const aEnd = a.start_minutes + Math.max(a.duration_minutes, SLOT_INTERVAL_MINUTES);
+      const bEnd = startMinutes + SLOT_INTERVAL_MINUTES;
+      return a.start_minutes < bEnd && aEnd > startMinutes;
+    }).sort((a, b) => a.start_minutes - b.start_minutes);
+    setOverlapListItems(clusterAppts);
+    setOverlapListAnchorTop(anchorTop);
+    setOverlapListVisible(true);
+  };
+
   const renderCompactBlock = (positioned: PositionedAppointment) => {
     const { appointment, top, height, column, totalColumns } = positioned;
     const cancelled = isCancelled(appointment);
     const palette = cancelled ? cancelledPalette : getPalette(appointment.id);
-    const widthPercent = 100 / totalColumns;
-    const leftPercent = column * widthPercent;
+    const isCompact = viewMode === "week";
+    const hasOverlap = totalColumns > 1;
+
+    // Week view: show only first card full-width with "+N" badge → tap goes to day view & scrolls to slot.
+    if (isCompact && hasOverlap && column > 0) return null;
+
+    // Day view: cap at MAX_DAY_LANES. Cards beyond that are hidden but accessible via "+N" popup.
+    if (!isCompact && column >= MAX_DAY_LANES) return null;
+
+    const visibleCols = isCompact && hasOverlap
+      ? 1
+      : Math.min(totalColumns, isCompact ? 1 : MAX_DAY_LANES);
+    const widthPercent = 100 / visibleCols;
+    const leftPercent = (isCompact && hasOverlap) ? 0 : column * widthPercent;
+
+    const dayOverflow = !isCompact && totalColumns > MAX_DAY_LANES;
+    const isLastVisibleLane = dayOverflow && column === MAX_DAY_LANES - 1;
+
+    let extraCount = 0;
+    if (isCompact && hasOverlap) {
+      extraCount = totalColumns - 1;
+    } else if (isLastVisibleLane) {
+      extraCount = totalColumns - MAX_DAY_LANES;
+    }
+
+    const handlePress = () => {
+      if ((isCompact && hasOverlap) || (isLastVisibleLane && extraCount > 0)) {
+        openOverlapList(appointment.date, appointment.start_minutes, top);
+      } else {
+        openAppointment(appointment);
+      }
+    };
 
     return (
       <View
@@ -2003,8 +2143,8 @@ export default function CalendarScreen() {
           {
             top,
             height,
-            left: `${leftPercent}%`,
-            width: `${widthPercent}%`,
+            left: `${leftPercent}%` as `${number}%`,
+            width: `${widthPercent}%` as `${number}%`,
           },
         ]}
       >
@@ -2014,13 +2154,14 @@ export default function CalendarScreen() {
             { backgroundColor: palette.bg, borderLeftColor: palette.accent },
           ]}
           activeOpacity={0.8}
-          onPress={() => openAppointment(appointment)}
+          onPress={handlePress}
         >
           <Text
             numberOfLines={1}
             style={[
               styles.blockClient,
               cancelled && { color: theme.red },
+              isCompact && { fontSize: fontSize.size9, fontFamily: fonts.fontMedium },
             ]}
           >
             {appointment.client_name}
@@ -2030,10 +2171,16 @@ export default function CalendarScreen() {
             style={[
               styles.blockService,
               cancelled && styles.cancelledLabel,
+              isCompact && { fontSize: fontSize.size9 },
             ]}
           >
             {cancelled ? "CANCELLED" : appointment.title}
           </Text>
+          {extraCount > 0 && (
+            <View style={styles.overlapBadge}>
+              <Text style={styles.overlapBadgeText}>+{extraCount}</Text>
+            </View>
+          )}
         </TouchableOpacity>
       </View>
     );
@@ -2847,6 +2994,79 @@ export default function CalendarScreen() {
                       </Text>
                     </TouchableOpacity>
                   </View>
+                </Pressable>
+              </Pressable>
+            )}
+
+            {overlapListVisible && overlapListItems.length > 0 && (
+              <Pressable
+                style={styles.applyBoxOverlay}
+                onPress={() => setOverlapListVisible(false)}
+              >
+                <Pressable
+                  style={[
+                    styles.overlapListDropdown,
+                    { top: moderateHeightScale(60) },
+                  ]}
+                  onPress={(e) => e.stopPropagation()}
+                >
+                  <View style={styles.overlapListHeader}>
+                    <Text style={styles.overlapListTitle}>
+                      {overlapListItems.length} {t("appointments")}
+                    </Text>
+                    <TouchableOpacity
+                      onPress={() => setOverlapListVisible(false)}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      activeOpacity={0.7}
+                    >
+                      <MaterialIcons
+                        name="close"
+                        size={iconScale(18)}
+                        color={theme.text}
+                      />
+                    </TouchableOpacity>
+                  </View>
+                  <ScrollView
+                    style={styles.overlapListScroll}
+                    showsVerticalScrollIndicator={false}
+                  >
+                    {overlapListItems.map((appt) => {
+                      const apptCancelled = appt.originalAppointment?.status === "cancelled";
+                      const apptPalette = apptCancelled ? cancelledPalette : getPalette(appt.id);
+                      const hour = Math.floor(appt.start_minutes / 60);
+                      const minute = appt.start_minutes % 60;
+                      const timeLabel = `${hour % 12 || 12}:${minute.toString().padStart(2, "0")} ${hour >= 12 ? "PM" : "AM"}`;
+                      return (
+                        <TouchableOpacity
+                          key={appt.id}
+                          style={[
+                            styles.overlapListItem,
+                            { borderLeftColor: apptPalette.accent, backgroundColor: apptPalette.bg },
+                          ]}
+                          activeOpacity={0.7}
+                          onPress={() => {
+                            setOverlapListVisible(false);
+                            openAppointment(appt);
+                          }}
+                        >
+                          <View style={{ flex: 1 }}>
+                            <Text numberOfLines={1} style={[styles.overlapListName, apptCancelled && { color: theme.red }]}>
+                              {appt.originalAppointment?.user ?? appt.client_name}
+                            </Text>
+                            <Text numberOfLines={1} style={[styles.overlapListService, apptCancelled && styles.cancelledLabel]}>
+                              {apptCancelled ? "CANCELLED" : appt.title}
+                            </Text>
+                          </View>
+                          <Text style={styles.overlapListTime}>{timeLabel}</Text>
+                          <MaterialIcons
+                            name="chevron-right"
+                            size={iconScale(20)}
+                            color={theme.lightGreen}
+                          />
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
                 </Pressable>
               </Pressable>
             )}
