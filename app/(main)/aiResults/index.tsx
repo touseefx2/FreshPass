@@ -764,6 +764,7 @@ export default function AiResults() {
     reelId?: string;
     returnTo?: string;
     fromNotification?: string;
+    resultType?: string;
   }>();
   const jobId = params.jobId;
   const reelId = params.reelId;
@@ -2315,7 +2316,25 @@ export default function AiResults() {
   return (
     <View style={styles.safeArea}>
       <StackHeader
-        title={t("aiResults")}
+        title={
+          (params.resultType === "reel" || reelId)
+            ? t("yourReel")
+            : params.resultType === "post"
+              ? t("yourPost")
+              : params.resultType === "collage"
+                ? t("yourCollage")
+                : params.resultType === "hairTryon"
+                  ? t("yourHairstyleTryOn")
+                  : normalized?.socialMedia?.jobType === "generate_reel"
+                    ? t("yourReel")
+                    : normalized?.socialMedia?.jobType === "generate_post"
+                      ? t("yourPost")
+                      : normalized?.socialMedia?.jobType === "generate_collage"
+                        ? t("yourCollage")
+                        : normalized?.requestPayload
+                          ? t("yourHairstyleTryOn")
+                          : t("aiResults")
+        }
         rightIcon={
           <View
             style={{
