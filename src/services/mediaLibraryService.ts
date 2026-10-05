@@ -1,3 +1,4 @@
+import * as FileSystem from "expo-file-system/legacy";
 import { ApiService, checkInternetConnection } from "@/src/services/api";
 import { mediaEndpoints } from "@/src/services/endpoints";
 import Logger from "@/src/services/logger";
@@ -10,6 +11,7 @@ import type {
   MediaLimitsResponse,
   MediaListMeta,
   MediaListResponse,
+  MediaUploadPurpose,
   MediaUploadSourceType,
   MediaVideo,
 } from "@/src/types/media";
@@ -181,15 +183,42 @@ export async function deleteVideos(
 /** Backend rejects videos longer than this (POST /api/media). */
 export const MAX_VIDEO_UPLOAD_SECONDS = 30;
 
+/** Raw videos for AI Auto Reels (`purpose=auto_reel_source`) may be up to 3 minutes. */
+export const MAX_AUTO_REEL_SOURCE_SECONDS = 180;
+
+/** Server rejects video uploads over 200 MB (nginx answers > 210 MB with HTML 413). */
+export const MAX_VIDEO_UPLOAD_BYTES = 200 * 1024 * 1024;
+
+/** Thrown before upload, or on 413 / non-JSON responses, so the UI can say "too large". */
+export class VideoTooLargeError extends Error {
+  isTooLarge = true;
+  constructor() {
+    super("This video is larger than 200 MB. Trim it or record a shorter one.");
+  }
+}
+
+async function getLocalFileSize(uri: string): Promise<number | null> {
+  try {
+    const info = await FileSystem.getInfoAsync(uri);
+    return info.exists && typeof info.size === "number" ? info.size : null;
+  } catch {
+    return null;
+  }
+}
+
 export type UploadVideoParams = {
   uri: string;
   mimeType?: string | null;
   fileName?: string | null;
   sourceType: MediaUploadSourceType;
-  /** Required by API — integer seconds, max 30 */
+  /** Required by API — integer seconds, max 30 (180 for auto_reel_source) */
   durationSeconds: number;
   width?: number | null;
   height?: number | null;
+  /** Auto reel source videos are hidden from the library and allow 3 minutes */
+  purpose?: MediaUploadPurpose;
+  /** Client-side compression progress (0–100), before the upload starts */
+  onCompressProgress?: (percent: number) => void;
 };
 
 /**
@@ -220,7 +249,14 @@ export function uploadVideo(
       const prepared = await prepareVideoForUpload(params.uri, {
         fileName: params.fileName,
         mimeType: params.mimeType,
+        onProgress: params.onCompressProgress,
       });
+      // Compression can fail and fall back to the original — check before sending
+      const preparedSize = await getLocalFileSize(prepared.uri);
+      if (preparedSize != null && preparedSize > MAX_VIDEO_UPLOAD_BYTES) {
+        reject(new VideoTooLargeError());
+        return;
+      }
       const mimeType = prepared.type || guessMimeType(prepared.uri, params.mimeType);
       const fileName =
         prepared.name || params.fileName || guessFileName(prepared.uri, mimeType);
@@ -232,12 +268,16 @@ export function uploadVideo(
         name: fileName,
       } as any);
       formData.append("source_type", params.sourceType);
+      if (params.purpose) {
+        formData.append("purpose", params.purpose);
+      }
+      const maxSeconds =
+        params.purpose === "auto_reel_source"
+          ? MAX_AUTO_REEL_SOURCE_SECONDS
+          : MAX_VIDEO_UPLOAD_SECONDS;
       const durationSeconds = Math.max(
         1,
-        Math.min(
-          MAX_VIDEO_UPLOAD_SECONDS,
-          Math.round(params.durationSeconds),
-        ),
+        Math.min(maxSeconds, Math.round(params.durationSeconds)),
       );
       formData.append("duration_seconds", String(durationSeconds));
       if (params.width != null) {
@@ -267,6 +307,11 @@ export function uploadVideo(
       };
 
       xhr.onload = () => {
+        // nginx rejects > 210 MB with an HTML 413 page before the API sees it
+        if (xhr.status === 413) {
+          reject(new VideoTooLargeError());
+          return;
+        }
         try {
           const json = JSON.parse(xhr.responseText || "{}") as MediaItemResponse;
           if (xhr.status >= 200 && xhr.status < 300 && json?.data) {
@@ -275,6 +320,7 @@ export function uploadVideo(
             return;
           }
           const message =
+            (json as any)?.errors?.duration_seconds?.[0] ||
             json?.message ||
             (json as any)?.errors?.file?.[0] ||
             (json as any)?.errors?.video?.[0] ||
@@ -285,6 +331,11 @@ export function uploadVideo(
           reject(error);
         } catch (parseError) {
           Logger.error("Failed to parse media upload response:", parseError);
+          // Non-JSON 4xx = proxy body-size rejection (backend guidance)
+          if (xhr.status >= 400 && xhr.status < 500) {
+            reject(new VideoTooLargeError());
+            return;
+          }
           reject(new Error(`Upload failed (${xhr.status})`));
         }
       };

@@ -67,6 +67,15 @@ import { prepareImageForUpload } from "@/src/utils/prepareImageForUpload";
 import { canAddStaffMembers, isSoloSubscription } from "@/src/state/slices/userSlice";
 import { setBusinessPlansModalVisible, setBusinessPlansModalBusinessOnly } from "@/src/state/slices/generalSlice";
 import { getDefaultHoursFromBounds } from "@/src/utils/businessHoursBounds";
+import { MonthlyReelsStepper } from "@/src/components/MonthlyReels";
+import {
+  fetchMonthlyReelLimits,
+  findStaffReelLimit,
+  formatReelsResetDate,
+  maxAssignableForStaff,
+  setStaffMonthlyReelLimit,
+} from "@/src/services/monthlyReelsService";
+import type { MediaLimits } from "@/src/types/media";
 
 const DAYS = [
   "Monday",
@@ -657,6 +666,10 @@ type AddStaffParams = {
   active?: string;
   working_hours?: string;
   invitation_token?: string | null;
+  /** "1" when editing the owner's own staff row (takes no reel number) */
+  is_owner?: string;
+  /** Pre-fill from the staff details; "" = none given */
+  monthly_reel_limit?: string;
 };
 
 export default function AddStaffScreen() {
@@ -742,6 +755,54 @@ export default function AddStaffScreen() {
   const [showImagePickerModal, setShowImagePickerModal] = useState(false);
   const [description, setDescription] = useState("");
   const [isActive, setIsActive] = useState(false);
+
+  // Monthly reels — owner gives each staff member part of the business's 12
+  const showMonthlyReels =
+    isEditMode && userRole === "business" && params.is_owner !== "1";
+  const initialReelLimit = (() => {
+    const n = Number(params.monthly_reel_limit);
+    return params.monthly_reel_limit && Number.isFinite(n) ? n : 0;
+  })();
+  const [reelLimit, setReelLimit] = useState(initialReelLimit);
+  const [savedReelLimit, setSavedReelLimit] = useState(initialReelLimit);
+  const [reelLimits, setReelLimits] = useState<MediaLimits | null>(null);
+  const [reelLimitsLoading, setReelLimitsLoading] = useState(false);
+  const [reelLimitError, setReelLimitError] = useState<string | null>(null);
+  // Without fresh limits we don't know the real saved number — don't allow edits
+  const [reelLimitsLoadFailed, setReelLimitsLoadFailed] = useState(false);
+  const reelLimitDirtyRef = useRef(false);
+
+  const loadReelLimits = useCallback(async () => {
+    if (!showMonthlyReels || !params.id) return;
+    setReelLimitsLoading(true);
+    setReelLimitsLoadFailed(false);
+    try {
+      const limits = await fetchMonthlyReelLimits();
+      setReelLimits(limits);
+      const row = findStaffReelLimit(limits, params.id);
+      if (row) {
+        const current = row.monthly_reel_limit ?? 0;
+        setSavedReelLimit(current);
+        // Keep an in-progress edit; otherwise show the server value
+        if (!reelLimitDirtyRef.current) setReelLimit(current);
+      }
+    } catch (error) {
+      Logger.error("Failed to load monthly reel limits:", error);
+      setReelLimitsLoadFailed(true);
+    } finally {
+      setReelLimitsLoading(false);
+    }
+  }, [showMonthlyReels, params.id]);
+
+  useEffect(() => {
+    void loadReelLimits();
+  }, [loadReelLimits]);
+
+  const staffReelRow = useMemo(
+    () => findStaffReelLimit(reelLimits, params.id),
+    [reelLimits, params.id],
+  );
+  const reelLimitMax = maxAssignableForStaff(reelLimits, savedReelLimit);
   const [businessHours, setBusinessHours] = useState<Record<string, DayData>>(
     () => {
       const init: Record<string, DayData> = {};
@@ -1293,8 +1354,37 @@ export default function AddStaffScreen() {
       return;
     }
     setIsSubmitting(true);
+    // Set when the reel number saved but the rest of the edit may still fail
+    let reelLimitSaved = false;
+    const withReelNote = (message: string) =>
+      reelLimitSaved ? `${t("monthlyReelsSavedNote")} ${message}` : message;
     try {
       if (isEditMode) {
+        // Save the reel number first so a 422 (over 12) stops before other changes
+        if (
+          showMonthlyReels &&
+          params.id &&
+          !reelLimitsLoadFailed &&
+          reelLimit !== savedReelLimit
+        ) {
+          try {
+            await setStaffMonthlyReelLimit(params.id, reelLimit);
+            setSavedReelLimit(reelLimit);
+            setReelLimitError(null);
+            reelLimitSaved = true;
+            reelLimitDirtyRef.current = false;
+            // "Free to give" and the max depend on the new split
+            void loadReelLimits();
+          } catch (error: any) {
+            const message =
+              error?.data?.errors?.monthly_reel_limit?.[0] ||
+              error?.message ||
+              t("monthlyReelsSaveFailed");
+            setReelLimitError(message);
+            showBanner(t("error"), message, "error", 4000);
+            return;
+          }
+        }
         const formData = new FormData();
         if (userRole === "business" && params.id) {
           formData.append("staff_id", params.id);
@@ -1342,10 +1432,12 @@ export default function AddStaffScreen() {
         } else {
           showBanner(
             "Error",
-            (response as any)?.message ||
-              "Failed to update staff. Please try again.",
+            withReelNote(
+              (response as any)?.message ||
+                "Failed to update staff. Please try again.",
+            ),
             "error",
-            3000,
+            4000,
           );
         }
       } else {
@@ -1399,12 +1491,14 @@ export default function AddStaffScreen() {
       );
       showBanner(
         "Error",
-        error?.message ||
-          (isEditMode
-            ? "Failed to update staff. Please try again."
-            : "Failed to invite staff. Please try again."),
+        withReelNote(
+          error?.message ||
+            (isEditMode
+              ? "Failed to update staff. Please try again."
+              : "Failed to invite staff. Please try again."),
+        ),
         "error",
-        3000,
+        4000,
       );
     } finally {
       setIsSubmitting(false);
@@ -1430,6 +1524,11 @@ export default function AddStaffScreen() {
     showBanner,
     t,
     dispatch,
+    showMonthlyReels,
+    reelLimit,
+    savedReelLimit,
+    reelLimitsLoadFailed,
+    loadReelLimits,
   ]);
 
   return (
@@ -1626,6 +1725,36 @@ export default function AddStaffScreen() {
             <Text style={styles.toggleTitle}>Active</Text>
           </View>
         )}
+
+        {showMonthlyReels ? (
+          <View style={{ marginBottom: moderateHeightScale(24) }}>
+            <MonthlyReelsStepper
+              value={reelLimit}
+              onChange={(value) => {
+                reelLimitDirtyRef.current = true;
+                setReelLimit(value);
+                setReelLimitError(null);
+              }}
+              max={reelLimitMax}
+              used={staffReelRow?.reels_used_this_month ?? 0}
+              freeToGive={
+                typeof reelLimits?.unassigned === "number"
+                  ? Math.max(
+                      0,
+                      reelLimits.unassigned - (reelLimit - savedReelLimit),
+                    )
+                  : null
+              }
+              resetLabel={formatReelsResetDate(
+                reelLimits?.monthly_reels_reset_on,
+              )}
+              loading={reelLimitsLoading}
+              error={reelLimitError}
+              loadFailed={reelLimitsLoadFailed}
+              onRetryLoad={() => void loadReelLimits()}
+            />
+          </View>
+        ) : null}
 
         <Text style={styles.sectionTitle}>Working hours</Text>
 
