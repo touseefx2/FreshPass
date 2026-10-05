@@ -11,6 +11,7 @@ export const staffEndpoints = {
   register: `/staff/auth/register`,
   details: (id: string | number) => `/api/staff/${id}/details`,
   delete: (id: number) => `/api/staff/${id}`,
+  update: (id: string | number) => `/api/staff/${id}`,
   profile: `/api/staff/details`,
   availabilityHours: `/api/staff/availability-hours`,
   invite: `/api/staff/invite`,
@@ -930,6 +931,7 @@ export const productEndpoints = {
   update: (id: string | number) => `/api/products/${id}`,
   delete: (id: string | number) => `/api/products/${id}`,
   checkout: `/api/payment-sheet/product-checkout`,
+  deliveryOptions: `/api/business/delivery-options`,
 };
 
 /**
