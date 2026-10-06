@@ -25,7 +25,10 @@ import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
 import Button from "@/src/components/button";
-import AutoReelTrimPromptModal from "@/src/components/autoReelTrimPromptModal";
+import HairPipelineProcessingModal, {
+  INITIAL_HAIR_PIPELINE_STATE,
+  type HairPipelineModalState,
+} from "@/src/components/HairPipelineProcessingModal";
 import ModalizeBottomSheet from "@/src/components/modalizeBottomSheet";
 import StackHeader from "@/src/components/StackHeader";
 import { useNotificationContext } from "@/src/contexts/NotificationContext";
@@ -46,6 +49,7 @@ import {
   formatVideoDuration,
   measureVideoDurationSeconds,
 } from "@/src/utils/videoDuration";
+import { isUploadCancelled } from "@/src/utils/uploadCancel";
 import { extractVideoThumbnail } from "@/src/utils/videoThumbnailCache";
 import {
   handleCameraPermission,
@@ -84,6 +88,9 @@ const iosCompatiblePickerOptions =
     : {};
 
 const CAPTION_MAX = 2200;
+
+/** Share of the single progress bar used by on-phone compression (rest = upload) */
+const COMPRESS_SHARE = 0.4;
 
 type CategoryOption = { id: number; name: string };
 type ServiceOption = { id: number; name: string };
@@ -839,6 +846,11 @@ export default function ReelTemplatesScreen() {
   const [sourcePickerVisible, setSourcePickerVisible] = useState(false);
   const [uploadPercent, setUploadPercent] = useState<number | null>(null);
   // Compression runs first on long clips — show it instead of "Uploading 0%"
+  // "We'll notify you" popup once the auto reel has started (same as template reels)
+  const [startedModal, setStartedModal] = useState<HairPipelineModalState>(
+    INITIAL_HAIR_PIPELINE_STATE,
+  );
+  // One 0–100 bar: compressing fills 0–40, uploading 40–100
   const [uploadPhase, setUploadPhase] = useState<"preparing" | "uploading">(
     "uploading",
   );
@@ -1006,12 +1018,6 @@ export default function ReelTemplatesScreen() {
     fromSelected: boolean;
   } | null>(null);
 
-  /** Too-long pick waiting on the trim prompt */
-  const [trimPrompt, setTrimPrompt] = useState<{
-    asset: ImagePicker.ImagePickerAsset;
-    sourceType: MediaUploadSourceType;
-    durationSeconds: number;
-  } | null>(null);
 
   /** Open the reel editor in "save" mode, capped at the auto reel source limit. */
   const openTrimEditor = useCallback(
@@ -1063,10 +1069,10 @@ export default function ReelTemplatesScreen() {
             MAX_AUTO_REEL_SOURCE_SECONDS;
 
       if (durationSeconds > MAX_AUTO_REEL_SOURCE_SECONDS) {
-        // Offer to trim it in the editor instead of a dead-end error.
-        // iOS: let the picker finish dismissing before presenting the modal.
+        // Straight to the editor: full original video, trim panel open,
+        // required length on top (iOS: let the picker finish closing first)
         setTimeout(
-          () => setTrimPrompt({ asset, sourceType, durationSeconds }),
+          () => openTrimEditor(asset, sourceType),
           Platform.OS === "ios" ? 350 : 0,
         );
         return;
@@ -1101,19 +1107,10 @@ export default function ReelTemplatesScreen() {
         thumbnailUri: localThumb,
       });
     },
-    [],
+    [openTrimEditor],
   );
 
-  const handleTrimPromptTrim = useCallback(() => {
-    if (!trimPrompt) return;
-    setTrimPrompt(null);
-    openTrimEditor(trimPrompt.asset, trimPrompt.sourceType);
-  }, [openTrimEditor, trimPrompt]);
 
-  const handleTrimPromptChooseAnother = useCallback(() => {
-    setTrimPrompt(null);
-    setSourcePickerVisible(true);
-  }, []);
 
   /** Trim / edit the video that's already selected (any length). */
   const handleEditSelectedVideo = useCallback(() => {
@@ -1181,7 +1178,6 @@ export default function ReelTemplatesScreen() {
         mediaTypes: ["videos"],
         quality: 1,
         allowsEditing: false,
-        videoMaxDuration: MAX_AUTO_REEL_SOURCE_SECONDS,
         ...iosCompatiblePickerOptions,
       });
       if (!result.canceled && result.assets?.[0]) {
@@ -1206,7 +1202,7 @@ export default function ReelTemplatesScreen() {
 
   /** Upload the picked file (compress → POST /api/media) and keep its id. */
   const uploadSelectedVideo = useCallback(
-    async (video: SourceVideo): Promise<number | null> => {
+    async (video: SourceVideo, signal?: AbortSignal): Promise<number | null> => {
       const local = video.local;
       if (!local) return null;
       setUploadPhase("preparing");
@@ -1222,11 +1218,15 @@ export default function ReelTemplatesScreen() {
             width: local.width,
             height: local.height,
             purpose: "auto_reel_source",
-            onCompressProgress: (percent) => setUploadPercent(percent),
+            signal,
+            onCompressProgress: (percent) =>
+              setUploadPercent(Math.round(percent * COMPRESS_SHARE)),
           },
           (percent) => {
             setUploadPhase("uploading");
-            setUploadPercent(percent);
+            setUploadPercent(
+              Math.round(COMPRESS_SHARE * 100 + percent * (1 - COMPRESS_SHARE)),
+            );
           },
         );
         // Save the id at once: if the start fails, the next tap won't upload again
@@ -1242,6 +1242,8 @@ export default function ReelTemplatesScreen() {
         );
         return uploaded.id;
       } catch (error: any) {
+        // Left the screen mid-upload — cancelled on purpose, nothing to report
+        if (isUploadCancelled(error)) return null;
         Logger.error("Failed to upload auto reel source video:", error);
         showBanner(
           t("error"),
@@ -1259,6 +1261,11 @@ export default function ReelTemplatesScreen() {
     },
     [showBanner, t],
   );
+
+  // Cancels the running upload when the user leaves mid-upload
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  // Screen gone (any way) → stop an upload that's still running
+  useEffect(() => () => uploadAbortRef.current?.abort(), []);
 
   const handleGenerate = useCallback(async () => {
     if (!selected || !sourceVideo || !categoryId || submitting) return;
@@ -1283,10 +1290,16 @@ export default function ReelTemplatesScreen() {
       return;
     }
 
+    // Cancelled when the user leaves mid-upload ("Leave" / screen closed)
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
     try {
       // 1. Upload only if this video isn't on the server yet
-      const mediaId = sourceVideo.id ?? (await uploadSelectedVideo(sourceVideo));
-      if (mediaId == null) return;
+      const mediaId =
+        sourceVideo.id ??
+        (await uploadSelectedVideo(sourceVideo, controller.signal));
+      // Left before it finished → don't start the reel (nothing is counted)
+      if (mediaId == null || controller.signal.aborted) return;
 
       // 2. Start the auto reel
       const trimmedCaption = caption.trim();
@@ -1297,12 +1310,17 @@ export default function ReelTemplatesScreen() {
         ...(serviceId ? { service_id: serviceId } : {}),
         ...(trimmedCaption ? { caption: trimmedCaption } : {}),
       });
-      // 3. Status screen (polling + auto_reel push as before)
-      router.replace({
-        pathname: "/(main)/autoReel" as any,
-        params: { autoReelId: String(autoReel.id) },
+      // 3. Server does the rest — tell the user they'll get a notification.
+      // Result shows in the auto_reel push and AI Requests → Reels.
+      setStartedModal({
+        ...INITIAL_HAIR_PIPELINE_STATE,
+        visible: true,
+        jobId: String(autoReel.id),
+        jobType: "AI Auto Reel",
+        estimatedMinutes: 3,
       });
     } catch (error: any) {
+      if (controller.signal.aborted || isUploadCancelled(error)) return;
       Logger.error("Failed to start auto reel:", error);
       const mediaError = fieldError(error, "media_asset_id");
       const templateError = fieldError(error, "template_id");
@@ -1339,7 +1357,6 @@ export default function ReelTemplatesScreen() {
     loadTemplates,
     noReelsLeft,
     quotaBlockedMessage,
-    router,
     selected,
     serviceId,
     showBanner,
@@ -1365,7 +1382,11 @@ export default function ReelTemplatesScreen() {
         {
           text: t("autoReelLeave"),
           style: "destructive",
-          onPress: () => navigation.dispatch(event.data.action),
+          // Really cancel: stop compression / upload, no reel is started
+          onPress: () => {
+            uploadAbortRef.current?.abort();
+            navigation.dispatch(event.data.action);
+          },
         },
       ]);
     });
@@ -1756,7 +1777,7 @@ export default function ReelTemplatesScreen() {
                     <View accessibilityLiveRegion="polite">
                       <Text style={styles.slotTitle} numberOfLines={1}>
                         {uploadPhase === "preparing"
-                          ? t("autoReelPreparing", { percent: uploadPercent })
+                          ? t("autoReelCompressing", { percent: uploadPercent })
                           : t("autoReelUploading", { percent: uploadPercent })}
                       </Text>
                       <View style={styles.slotProgressTrack}>
@@ -1991,6 +2012,18 @@ export default function ReelTemplatesScreen() {
         </View>
       ) : null}
 
+      <HairPipelineProcessingModal
+        state={startedModal}
+        onClose={() => {
+          setStartedModal(INITIAL_HAIR_PIPELINE_STATE);
+          if (router.canGoBack()) {
+            router.back();
+          } else {
+            router.replace("/(main)/aiTools/toolList" as any);
+          }
+        }}
+      />
+
       <ModalizeBottomSheet
         visible={sourcePickerVisible}
         onClose={() => setSourcePickerVisible(false)}
@@ -2031,14 +2064,6 @@ export default function ReelTemplatesScreen() {
         </TouchableOpacity>
       </ModalizeBottomSheet>
 
-      <AutoReelTrimPromptModal
-        visible={trimPrompt != null}
-        durationSeconds={trimPrompt?.durationSeconds ?? 0}
-        maxSeconds={MAX_AUTO_REEL_SOURCE_SECONDS}
-        onTrim={handleTrimPromptTrim}
-        onChooseAnother={handleTrimPromptChooseAnother}
-        onClose={() => setTrimPrompt(null)}
-      />
     </View>
   );
 }
