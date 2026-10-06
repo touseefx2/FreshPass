@@ -716,9 +716,19 @@ export const mediaEndpoints = {
 };
 
 /**
- * Shotstack reel template endpoints (legacy reels still report generation status)
+ * Shotstack template reels — pick a template, fill its media/text slots, render
  */
 export const reelTemplateEndpoints = {
+  list: (params?: { category?: string; per_page?: number }) => {
+    const queryParams = new URLSearchParams();
+    if (params?.category) queryParams.append("category", params.category);
+    if (params?.per_page != null)
+      queryParams.append("per_page", String(params.per_page));
+    const query = queryParams.toString();
+    return `/api/reel-templates${query ? `?${query}` : ""}`;
+  },
+  getById: (id: number | string) => `/api/reel-templates/${id}`,
+  generate: `/api/reels/generate`,
   generationStatus: (reelId: number | string) =>
     `/api/reels/${reelId}/generation-status`,
 };
@@ -729,18 +739,27 @@ export const reelTemplateEndpoints = {
 export const autoReelEndpoints = {
   templates: `/api/auto-reels/templates`,
   create: `/api/auto-reels`,
-  list: (params?: { page?: number; per_page?: number; status?: string }) => {
+  list: (params?: {
+    page?: number;
+    per_page?: number;
+    status?: string;
+    /** Only the auto reels the logged-in user started */
+    mine?: boolean;
+  }) => {
     const queryParams = new URLSearchParams();
     if (params?.page != null)
       queryParams.append("page", params.page.toString());
     if (params?.per_page != null)
       queryParams.append("per_page", params.per_page.toString());
     if (params?.status) queryParams.append("status", params.status);
+    if (params?.mine) queryParams.append("mine", "1");
     const query = queryParams.toString();
     return `/api/auto-reels${query ? `?${query}` : ""}`;
   },
   getById: (id: number | string) => `/api/auto-reels/${id}`,
   retry: (id: number | string) => `/api/auto-reels/${id}/retry`,
+  /** Make (or re-publish) the reel from a finished auto reel */
+  publish: (id: number | string) => `/api/auto-reels/${id}/publish`,
 };
 
 /**
@@ -753,10 +772,13 @@ export const reelsEndpoints = {
     page?: number;
     per_page?: number;
     group_by?: string;
+    /** Only the reels the logged-in user created (else the whole business) */
+    mine?: boolean;
   }) => {
     const queryParams = new URLSearchParams();
     if (params?.status) queryParams.append("status", params.status);
     if (params?.group_by) queryParams.append("group_by", params.group_by);
+    if (params?.mine) queryParams.append("mine", "1");
     if (params?.page != null)
       queryParams.append("page", params.page.toString());
     if (params?.per_page != null)
@@ -769,7 +791,9 @@ export const reelsEndpoints = {
   publish: (id: number | string) => `/api/reels/${id}/publish`,
   unpublish: (id: number | string) => `/api/reels/${id}/unpublish`,
   delete: (id: number | string) => `/api/reels/${id}`,
-  mineStats: `/api/reels/mine/stats`,
+  /** Owner: whole business, or own with mine. Staff: always their own. */
+  mineStats: (params?: { mine?: boolean }) =>
+    `/api/reels/mine/stats${params?.mine ? "?mine=1" : ""}`,
   mineReelStats: (id: number | string) => `/api/reels/mine/${id}/stats`,
   categories: `/api/reels/categories`,
   /** R-24: category dwell — call once when leaving a category */

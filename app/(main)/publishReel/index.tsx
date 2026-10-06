@@ -33,6 +33,7 @@ import type { ShopProduct } from "@/src/types/shopProduct";
 import { businessEndpoints } from "@/src/services/endpoints";
 import Logger from "@/src/services/logger";
 import { fetchReelServiceOptions } from "@/src/services/reelServicesOptions";
+import { fetchStaffBusinessCategory } from "@/src/services/staffBusinessService";
 import {
   createReel,
   getMyReel,
@@ -48,6 +49,7 @@ import {
 import { fetchUserStatus } from "@/src/state/thunks/businessThunks";
 import type { MediaUploadSourceType } from "@/src/types/media";
 import type { OwnerReel } from "@/src/types/reels";
+import { canChangeReel } from "@/src/types/reels";
 
 type CategoryOption = { id: number; name: string };
 type ServiceOption = { id: number; name: string; price?: string | number };
@@ -308,12 +310,18 @@ export default function PublishReelScreen() {
     (s) => s.completeProfile.businessCategory,
   );
   const selectBsnsCategory = useAppSelector((s) => s.user.selectBsnsCategory);
+  // Staff: their owner's business category (they have no business status of their own)
+  const [staffBusinessCategory, setStaffBusinessCategory] = useState<{
+    id: number;
+    name: string;
+  } | null>(null);
 
   /** Prefer live status, then onboarding slice, then persisted discovery pick. */
   const resolvedBusinessCategory = useMemo(() => {
     if (businessStatus?.business_category?.id != null) {
       return businessStatus.business_category;
     }
+    if (userRole === "staff") return staffBusinessCategory;
     if (completeProfileCategory?.id != null) {
       return completeProfileCategory;
     }
@@ -324,6 +332,8 @@ export default function PublishReelScreen() {
     return null;
   }, [
     businessStatus?.business_category,
+    userRole,
+    staffBusinessCategory,
     completeProfileCategory,
     selectBsnsCategory,
   ]);
@@ -397,6 +407,15 @@ export default function PublishReelScreen() {
   const userPickedCategoryRef = useRef(false);
 
   useEffect(() => {
+    if (userRole !== "staff") return;
+    fetchStaffBusinessCategory(userBusinessId)
+      .then(setStaffBusinessCategory)
+      .catch((error) => {
+        Logger.error("Failed to load staff business category:", error);
+      });
+  }, [userRole, userBusinessId]);
+
+  useEffect(() => {
     (async () => {
       try {
         setServices(
@@ -455,6 +474,12 @@ export default function PublishReelScreen() {
       setLoading(true);
       try {
         const reel = await getMyReel(reelId);
+        // Staff can only change reels they made — the server would 403 the save
+        if (!canChangeReel(reel, userRole)) {
+          showBanner(t("reelViewOnly"), t("reelViewOnlyHint"), "warning", 3500);
+          router.back();
+          return;
+        }
         setExisting(reel);
         setCaption(reel.caption || "");
         setLookTag(reel.look_tag || "");

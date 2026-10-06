@@ -13,8 +13,11 @@ import type {
   AutoReel,
   AutoReelTemplate,
   CreateAutoReelPayload,
+  PublishAutoReelPayload,
   CreateReelPayload,
   FeedReel,
+  GenerateReelPayload,
+  GenerateReelResponse,
   GenerationStatusResponse,
   LikeResponse,
   MyLookListItem,
@@ -25,6 +28,7 @@ import type {
   ReelEventType,
   ReelLookResponse,
   ReelPerformanceStats,
+  ReelTemplate,
   ReelTryOnStartResponse,
   ReelTryOnStatusResponse,
   ReportReason,
@@ -45,6 +49,30 @@ type Envelope<T> = {
   message?: string;
   data: T;
 };
+
+/** Active Shotstack reel templates (optional category filter). */
+export async function listReelTemplates(
+  category?: string,
+): Promise<ReelTemplate[]> {
+  const response = await ApiService.get<Envelope<ReelTemplate[]>>(
+    reelTemplateEndpoints.list({ category }),
+  );
+  return response?.data ?? [];
+}
+
+/** POST /api/reels/generate — counts toward the monthly reel limit (422 on `reel`). */
+export async function generateReelFromTemplate(
+  payload: GenerateReelPayload,
+): Promise<GenerateReelResponse> {
+  const response = await ApiService.post<Envelope<GenerateReelResponse>>(
+    reelTemplateEndpoints.generate,
+    payload,
+  );
+  if (!response?.data) {
+    throw new Error(response?.message || "Failed to start generation");
+  }
+  return response.data;
+}
 
 export const AUTO_REELS_PER_PAGE = 20;
 
@@ -85,10 +113,11 @@ export async function listAutoReels(
   page: number = 1,
   status?: string,
   perPage: number = AUTO_REELS_PER_PAGE,
+  mine: boolean = false,
 ): Promise<{ autoReels: AutoReel[]; meta: PageMeta }> {
   const response = await ApiService.get<
     Envelope<{ data: AutoReel[]; meta: PageMeta }>
-  >(autoReelEndpoints.list({ page, per_page: perPage, status }));
+  >(autoReelEndpoints.list({ page, per_page: perPage, status, mine }));
   return {
     autoReels: response?.data?.data ?? [],
     meta: response?.data?.meta ?? {
@@ -106,6 +135,25 @@ export async function retryAutoReel(id: number | string): Promise<AutoReel> {
   );
   if (!response?.data) {
     throw new Error(response?.message || "Failed to retry auto reel");
+  }
+  return response.data;
+}
+
+/**
+ * Publish a finished auto reel as a reel. Body is optional — fields left out
+ * use the values chosen when the auto reel was started. Doesn't count toward
+ * the monthly limit (already counted when made). Returns the auto reel with `reel` set.
+ */
+export async function publishAutoReel(
+  id: number | string,
+  payload: PublishAutoReelPayload = {},
+): Promise<AutoReel> {
+  const response = await ApiService.post<Envelope<AutoReel>>(
+    autoReelEndpoints.publish(id),
+    payload,
+  );
+  if (!response?.data) {
+    throw new Error(response?.message || "Failed to publish reel");
   }
   return response.data;
 }
@@ -135,14 +183,16 @@ export async function createReel(
   return response.data;
 }
 
+/** Business reels; `mine` = only the ones the logged-in user created. */
 export async function listMyReels(
   page: number = 1,
   status?: string,
   perPage: number = REELS_MINE_PER_PAGE,
+  mine: boolean = false,
 ): Promise<{ reels: OwnerReel[]; meta: PageMeta }> {
   const response = await ApiService.get<
     Envelope<{ data: OwnerReel[]; meta: PageMeta }>
-  >(reelsEndpoints.mine({ page, per_page: perPage, status }));
+  >(reelsEndpoints.mine({ page, per_page: perPage, status, mine }));
   return {
     reels: response?.data?.data ?? [],
     meta: response?.data?.meta ?? {
@@ -201,9 +251,12 @@ export async function deleteReel(id: number | string): Promise<void> {
   await ApiService.delete(reelsEndpoints.delete(id));
 }
 
-export async function getBusinessReelStats(): Promise<ReelPerformanceStats> {
+/** `mine` = only the caller's reels (owner's "My reels"); staff always get their own. */
+export async function getBusinessReelStats(
+  mine: boolean = false,
+): Promise<ReelPerformanceStats> {
   const response = await ApiService.get<Envelope<ReelPerformanceStats>>(
-    reelsEndpoints.mineStats,
+    reelsEndpoints.mineStats({ mine }),
   );
   if (!response?.data) {
     throw new Error(response?.message || "Failed to load stats");

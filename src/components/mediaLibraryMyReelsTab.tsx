@@ -51,16 +51,13 @@ import {
 } from "@/src/state/slices/generalSlice";
 import type { MediaLimits, MediaUploadSourceType } from "@/src/types/media";
 import type { OwnerReel, ReelPerformanceStats } from "@/src/types/reels";
+import { canChangeReel } from "@/src/types/reels";
 import { resolveApiImageUrl } from "@/src/utils/media";
 import {
   formatReelLimitMessage,
   REEL_LIMIT_FALLBACK,
 } from "@/src/utils/reelLimits";
 import { getReelUploadGate } from "@/src/utils/reelUploadGate";
-import {
-  formatReelsResetDate,
-  monthlyReelsBlockedMessage,
-} from "@/src/services/monthlyReelsService";
 
 const FAB_SIZE = 56;
 const FAB_BOTTOM_EXTRA = 56;
@@ -137,6 +134,21 @@ const createStyles = (theme: Theme) =>
       fontFamily: fonts.fontRegular,
       color: theme.darkGreen,
       lineHeight: fontSize.size16,
+    },
+    viewOnlyChip: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(3),
+      alignSelf: "flex-start",
+      paddingHorizontal: moderateWidthScale(8),
+      paddingVertical: moderateHeightScale(2),
+      borderRadius: moderateWidthScale(10),
+      backgroundColor: theme.lightGreen07,
+    },
+    viewOnlyChipText: {
+      fontSize: fontSize.size10,
+      fontFamily: fonts.fontMedium,
+      color: theme.lightGreen,
     },
     filterTrack: {
       marginHorizontal: moderateWidthScale(20),
@@ -406,7 +418,6 @@ export default function MediaLibraryMyReelsTab({
   const [loadingMore, setLoadingMore] = useState(false);
   const [summary, setSummary] = useState<ReelPerformanceStats | null>(null);
   const [fabOpen, setFabOpen] = useState(false);
-  const [monthlyLimitsFresh, setMonthlyLimitsFresh] = useState(false);
   const [limits, setLimits] = useState<MediaLimits | null>(null);
   const [buyPlanModalVisible, setBuyPlanModalVisible] = useState(false);
 
@@ -416,9 +427,10 @@ export default function MediaLibraryMyReelsTab({
     Math.max(insets.bottom, moderateHeightScale(12)) +
     moderateHeightScale(FAB_BOTTOM_EXTRA);
 
+  // Everyone (owner and staff) sees only their own reels here — card matches the list
   const fetchSummary = useCallback(async () => {
     try {
-      const stats = await getBusinessReelStats();
+      const stats = await getBusinessReelStats(true);
       setSummary(stats);
     } catch (error) {
       Logger.error("Failed to load business reel stats:", error);
@@ -435,6 +447,7 @@ export default function MediaLibraryMyReelsTab({
           pageToLoad,
           status,
           REELS_MINE_PER_PAGE,
+          true,
         );
         // Shotstack drafts / in-progress live on AI Requests → Reels, not Media Library
         const libraryReels = pageReels.filter((r) => {
@@ -476,10 +489,8 @@ export default function MediaLibraryMyReelsTab({
 
   const fetchLimits = useCallback(async () => {
     try {
-      // Forced: monthly reel counters change with every reel posted
-      const data = await getMediaLimits({ force: true });
+      const data = await getMediaLimits();
       setLimits(data);
-      setMonthlyLimitsFresh(true);
     } catch (error) {
       Logger.error("Failed to load media limits:", error);
     }
@@ -566,16 +577,8 @@ export default function MediaLibraryMyReelsTab({
       setBuyPlanModalVisible(true);
       return false;
     }
-    // Monthly reels (12 per business; staff use the owner's number for them)
-    if (monthlyLimitsFresh) {
-      const blocked = monthlyReelsBlockedMessage(limits, t);
-      if (blocked) {
-        showBanner(t("monthlyReelsLimitTitle"), blocked, "error", 5000);
-        return false;
-      }
-    }
     return true;
-  }, [businessStatus, userRole, dispatch, limits, monthlyLimitsFresh, showBanner, t]);
+  }, [businessStatus, userRole, dispatch]);
 
   const handleViewPlans = useCallback(() => {
     setBuyPlanModalVisible(false);
@@ -587,23 +590,6 @@ export default function MediaLibraryMyReelsTab({
     [limits, t],
   );
 
-  // This user's monthly reels (owner: what isn't given to staff; staff: their number)
-  const monthlyLine = useMemo(() => {
-    if (!monthlyLimitsFresh || !limits) return null;
-    const blocked = monthlyReelsBlockedMessage(limits, t);
-    if (blocked) return { text: blocked, blocked: true };
-    if (typeof limits.reels_remaining_this_month !== "number") return null;
-    const date = formatReelsResetDate(limits.monthly_reels_reset_on);
-    return {
-      text: [
-        t("monthlyReelsYouCanPost", { count: limits.reels_remaining_this_month }),
-        date ? t("monthlyReelsResets", { date }) : null,
-      ]
-        .filter(Boolean)
-        .join(" · "),
-      blocked: false,
-    };
-  }, [limits, monthlyLimitsFresh, t]);
 
   const maxSeconds = limits?.max_seconds ?? REEL_LIMIT_FALLBACK.max_seconds;
 
@@ -624,18 +610,8 @@ export default function MediaLibraryMyReelsTab({
       seconds: number,
     ) => {
       if (!asset.uri) return;
-      const durationMs = asset.duration ?? 0;
-      const durationSec =
-        durationMs > 0 ? Math.ceil(durationMs / 1000) : null;
-      if (durationSec != null && durationSec > seconds) {
-        showBanner(
-          t("error"),
-          t("videoTooLong", { max_seconds: seconds }),
-          "error",
-          3000,
-        );
-        return;
-      }
+      // Longer than the limit is fine — the editor loads the whole video
+      // and won't continue until it's trimmed to `seconds`.
       router.push({
         pathname: "/(main)/editVideo" as any,
         params: {
@@ -649,7 +625,7 @@ export default function MediaLibraryMyReelsTab({
         },
       });
     },
-    [router, showBanner, t],
+    [router],
   );
 
   const handleRecord = useCallback(async () => {
@@ -741,10 +717,6 @@ export default function MediaLibraryMyReelsTab({
     void handleUpload();
   }, [handleUpload]);
 
-  const onAutoReelPress = useCallback(() => {
-    setFabOpen(false);
-    router.push("/(main)/reelTemplates" as any);
-  }, [router]);
 
   const confirmDelete = useCallback(
     (reel: OwnerReel) => {
@@ -809,9 +781,11 @@ export default function MediaLibraryMyReelsTab({
 
   const openReelMoreMenu = useCallback(
     (item: OwnerReel, openPreview: () => void) => {
-      const canEdit = item.status !== "removed";
+      // Staff can only change reels they made (backend answers 403 otherwise)
+      const canChange = canChangeReel(item, userRole);
+      const canEdit = canChange && item.status !== "removed";
       const canToggle =
-        item.status === "draft" || item.status === "published";
+        canChange && (item.status === "draft" || item.status === "published");
       const canStats = item.status === "published";
       const toggleLabel =
         item.status === "published" ? t("unpublish") : t("publish");
@@ -847,14 +821,19 @@ export default function MediaLibraryMyReelsTab({
           labels.push(t("viewPerformance"));
           keys.push("stats");
         }
-        labels.push(t("delete"), t("cancel"));
-        keys.push("delete", "cancel");
+        if (canChange) {
+          labels.push(t("delete"));
+          keys.push("delete");
+        }
+        labels.push(t("cancel"));
+        keys.push("cancel");
         const destructiveIndex = keys.indexOf("delete");
         const cancelIndex = keys.indexOf("cancel");
         ActionSheetIOS.showActionSheetWithOptions(
           {
             options: labels,
-            destructiveButtonIndex: destructiveIndex,
+            destructiveButtonIndex:
+              destructiveIndex >= 0 ? destructiveIndex : undefined,
             cancelButtonIndex: cancelIndex,
           },
           (buttonIndex) => {
@@ -882,15 +861,17 @@ export default function MediaLibraryMyReelsTab({
           onPress: () => run("stats"),
         });
       }
-      buttons.push({
-        text: t("delete"),
-        style: "destructive",
-        onPress: () => run("delete"),
-      });
+      if (canChange) {
+        buttons.push({
+          text: t("delete"),
+          style: "destructive",
+          onPress: () => run("delete"),
+        });
+      }
       buttons.push({ text: t("cancel"), style: "cancel" });
       Alert.alert(t("editReel"), undefined, buttons);
     },
-    [confirmDelete, handlePublishToggle, router, t],
+    [confirmDelete, handlePublishToggle, router, t, userRole],
   );
 
   const renderItem = useCallback(
@@ -921,7 +902,7 @@ export default function MediaLibraryMyReelsTab({
               {
                 text: t("tryAgain"),
                 onPress: () =>
-                  router.push("/(main)/reelTemplates" as any),
+                  router.push("/(main)/templateReels" as any),
               },
             ],
           );
@@ -1067,7 +1048,9 @@ export default function MediaLibraryMyReelsTab({
                   />
                 </TouchableOpacity>
               ) : null}
-              {item.status !== "removed" && !isGenerating ? (
+              {item.status !== "removed" &&
+              !isGenerating &&
+              canChangeReel(item, userRole) ? (
                 <TouchableOpacity
                   style={styles.iconBtn}
                   hitSlop={6}
@@ -1118,18 +1101,33 @@ export default function MediaLibraryMyReelsTab({
                 />
               </TouchableOpacity>
               <View style={{ flex: 1 }} />
-              <TouchableOpacity
-                style={[styles.iconBtn, styles.iconBtnDanger]}
-                hitSlop={6}
-                accessibilityLabel={t("delete")}
-                onPress={() => confirmDelete(item)}
-              >
-                <MaterialIcons
-                  name="delete-outline"
-                  size={moderateWidthScale(16)}
-                  color={theme.selectCard}
-                />
-              </TouchableOpacity>
+              {canChangeReel(item, userRole) ? (
+                <TouchableOpacity
+                  style={[styles.iconBtn, styles.iconBtnDanger]}
+                  hitSlop={6}
+                  accessibilityLabel={t("delete")}
+                  onPress={() => confirmDelete(item)}
+                >
+                  <MaterialIcons
+                    name="delete-outline"
+                    size={moderateWidthScale(16)}
+                    color={theme.selectCard}
+                  />
+                </TouchableOpacity>
+              ) : (
+                // Staff viewing a teammate's / the owner's reel
+                <View
+                  style={styles.viewOnlyChip}
+                  accessibilityLabel={t("reelViewOnlyHint")}
+                >
+                  <MaterialIcons
+                    name="lock-outline"
+                    size={moderateWidthScale(11)}
+                    color={theme.lightGreen}
+                  />
+                  <Text style={styles.viewOnlyChipText}>{t("reelViewOnly")}</Text>
+                </View>
+              )}
             </View>
           </View>
         </View>
@@ -1144,6 +1142,7 @@ export default function MediaLibraryMyReelsTab({
       styles,
       t,
       theme,
+      userRole,
     ],
   );
 
@@ -1152,7 +1151,12 @@ export default function MediaLibraryMyReelsTab({
       <TouchableOpacity
         style={styles.statsCard}
         activeOpacity={0.85}
-        onPress={() => router.push("/(main)/reelStats" as any)}
+        onPress={() =>
+          router.push({
+            pathname: "/(main)/reelStats" as any,
+            params: { mine: "1" },
+          })
+        }
       >
         <View style={styles.statsMain}>
           <View style={styles.statsTitleRow}>
@@ -1204,20 +1208,7 @@ export default function MediaLibraryMyReelsTab({
         </View>
       ) : null}
 
-      {monthlyLine ? (
-        <View style={styles.tipRow} accessibilityLiveRegion="polite">
-          <MaterialIcons
-            name={monthlyLine.blocked ? "block" : "movie-filter"}
-            size={moderateWidthScale(16)}
-            color={monthlyLine.blocked ? theme.red : theme.selectCard}
-          />
-          <Text
-            style={[styles.tipText, monthlyLine.blocked && { color: theme.red }]}
-          >
-            {monthlyLine.text}
-          </Text>
-        </View>
-      ) : null}
+
 
       <View style={styles.filterTrack}>
         {filters.map((key) => (
@@ -1340,24 +1331,6 @@ export default function MediaLibraryMyReelsTab({
               />
             </View>
             <Text style={styles.fabMenuOptionLabel}>{t("uploadVideo")}</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={styles.fabMenuOption}
-            onPress={onAutoReelPress}
-            activeOpacity={0.9}
-            accessibilityRole="button"
-            accessibilityLabel={t("autoReelIntroTitle")}
-          >
-            <View style={styles.fabMenuOptionIcon}>
-              <MaterialIcons
-                name="movie-filter"
-                size={moderateWidthScale(22)}
-                color={theme.white}
-              />
-            </View>
-            <Text style={styles.fabMenuOptionLabel}>
-              {t("autoReelIntroTitle")}
-            </Text>
           </TouchableOpacity>
         </View>
       ) : null}

@@ -1,5 +1,6 @@
 import { ApiService } from "@/src/services/api";
-import { businessEndpoints, staffEndpoints } from "@/src/services/endpoints";
+import { businessEndpoints } from "@/src/services/endpoints";
+import { resolveStaffBusinessId } from "@/src/services/staffBusinessService";
 
 export type ReelServiceOption = { id: number; name: string; price?: string | number };
 
@@ -23,13 +24,7 @@ export async function fetchReelServiceOptions(params: {
   if (params.userRole !== "staff") {
     return pickList(await ApiService.get(businessEndpoints.services));
   }
-  let businessId = params.businessId ?? null;
-  if (!businessId) {
-    const details = await ApiService.get<{ data?: { business_id?: number } }>(
-      staffEndpoints.profile,
-    );
-    businessId = details?.data?.business_id ?? null;
-  }
+  const businessId = await resolveStaffBusinessId(params.businessId);
   if (!businessId) return [];
   const list = pickList(
     await ApiService.get(businessEndpoints.servicesForBusiness(businessId)),

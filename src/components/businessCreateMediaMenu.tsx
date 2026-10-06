@@ -309,19 +309,8 @@ export default function BusinessCreateMediaMenu({
       seconds: number,
     ) => {
       if (!asset.uri) return;
-      // expo-image-picker duration is milliseconds
-      const durationMs = asset.duration ?? 0;
-      const durationSec =
-        durationMs > 0 ? Math.ceil(durationMs / 1000) : null;
-      if (durationSec != null && durationSec > seconds) {
-        showBanner(
-          t("error"),
-          t("videoTooLong", { max_seconds: seconds }),
-          "error",
-          3000,
-        );
-        return;
-      }
+      // Longer than the limit is fine — the editor loads the whole video
+      // and won't continue until it's trimmed to `seconds`.
       router.push({
         pathname: "/(main)/editVideo" as any,
         params: {
@@ -335,7 +324,7 @@ export default function BusinessCreateMediaMenu({
         },
       });
     },
-    [router, showBanner, t],
+    [router],
   );
 
   const resolveMaxSeconds = useCallback(async () => {
@@ -419,12 +408,6 @@ export default function BusinessCreateMediaMenu({
     showBanner,
     t,
   ]);
-
-  const handleGenerateFromTemplate = useCallback(() => {
-    if (!ensureCanUploadReel()) return;
-    closeAll();
-    router.push("/(main)/reelTemplates" as any);
-  }, [closeAll, ensureCanUploadReel, router]);
 
   const openReelPicker = useCallback(() => {
     const gate = getReelUploadGate(businessStatus, userRole);
@@ -559,7 +542,6 @@ export default function BusinessCreateMediaMenu({
         onClose={closeAll}
         onRecordPress={handleRecord}
         onUploadPress={handleUpload}
-        onGenerateFromTemplatePress={handleGenerateFromTemplate}
         bottomOffset={reelPickerBottom}
         tabBarClearance={tabBarClearance}
       />

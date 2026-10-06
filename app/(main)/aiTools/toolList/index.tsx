@@ -15,6 +15,7 @@ import { moderateWidthScale } from "@/src/theme/dimensions";
 import { createStyles } from "./styles";
 import StackHeader from "@/src/components/StackHeader";
 import MediaLibraryMyReelsTab from "@/src/components/mediaLibraryMyReelsTab";
+import ReelTypePicker, { type ReelType } from "@/src/components/ReelTypePicker";
 import { canManageReels } from "@/src/utils/reelUploadGate";
 import { LinearGradient } from "expo-linear-gradient";
 import { MaterialIcons } from "@expo/vector-icons";
@@ -97,6 +98,7 @@ export default function ToolList() {
 
   const isCustomer = userRole === "customer";
   const isBusiness = userRole === "business";
+  const isStaff = userRole === "staff";
   // Owner and staff both manage the business's reels (staff within their monthly number)
   const canManageBusinessReels = canManageReels(userRole);
   const showAiTools =
@@ -173,10 +175,20 @@ export default function ToolList() {
     } catch {}
   };
 
+  // "Generate Reel" opens a choice: Shotstack template reel or AI auto reel
+  const [reelTypeOpen, setReelTypeOpen] = useState(false);
+  const handleReelTypeSelect = (type: ReelType) => {
+    setReelTypeOpen(false);
+    router.push(
+      (type === "template"
+        ? "/(main)/templateReels"
+        : "/(main)/reelTemplates") as any,
+    );
+  };
+
   const handleFeaturePress = (featureId: string, paramTitle: string) => {
-    // AI Auto Reels (raw video + template) replace the old AI generate-reel endpoint
     if (featureId === "generateReel") {
-      router.push("/(main)/reelTemplates" as any);
+      setReelTypeOpen((open) => !open);
       return;
     }
     router.push({
@@ -341,6 +353,11 @@ export default function ToolList() {
                   }
                 }}
                 activeOpacity={0.82}
+                accessibilityState={
+                  feature.id === "generateReel"
+                    ? { expanded: reelTypeOpen }
+                    : undefined
+                }
               >
                 <LinearGradient
                   colors={[
@@ -376,6 +393,102 @@ export default function ToolList() {
           );
         })}
       </View>
+
+      {isBusiness ? (
+        <ReelTypePicker visible={reelTypeOpen} onSelect={handleReelTypeSelect} />
+      ) : null}
+    </>
+  );
+
+  const renderStaffAiTools = () => (
+    <>
+      <View style={styles.actionButtonsRow}>
+        <View style={styles.actionButtonShadow}>
+          <TouchableOpacity
+            style={styles.actionButtonCard}
+            onPress={() =>
+              router.push({
+                pathname: "/(main)/aiRequests",
+                params: { tab: "reels" },
+              } as any)
+            }
+            activeOpacity={0.85}
+          >
+            <LinearGradient
+              colors={[
+                theme.darkGreenLight,
+                theme.buttonBack,
+                theme.darkGreen,
+              ]}
+              locations={[0, 0.45, 1]}
+              start={{ x: 0.15, y: 0 }}
+              end={{ x: 0.85, y: 1 }}
+              style={styles.actionButtonGradient}
+            >
+              <LinearGradient
+                colors={[theme.white15, "transparent"]}
+                start={{ x: 0.5, y: 0 }}
+                end={{ x: 0.5, y: 1 }}
+                style={styles.cardHighlight}
+                pointerEvents="none"
+              />
+              <View style={styles.actionButtonIconWrap}>
+                <MaterialIcons
+                  name="list-alt"
+                  size={moderateWidthScale(20)}
+                  color={theme.white}
+                />
+              </View>
+              <Text style={styles.actionButtonLabel} numberOfLines={1}>
+                {t("aiRequests")}
+              </Text>
+            </LinearGradient>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      <View style={styles.featuresContainer}>
+        {/* Monthly reel limit is checked on Reel Templates (before Make my reel) */}
+        <View style={styles.featureShadow}>
+          <TouchableOpacity
+            style={styles.featureBox}
+            onPress={() => handleFeaturePress("generateReel", "Generate Reel")}
+            activeOpacity={0.82}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: reelTypeOpen }}
+          >
+            <LinearGradient
+              colors={[
+                theme.darkGreenLight,
+                theme.buttonBack,
+                theme.darkGreen,
+              ]}
+              locations={[0, 0.4, 1]}
+              start={{ x: 0.1, y: 0 }}
+              end={{ x: 0.9, y: 1 }}
+              style={styles.gradientContainer}
+            >
+              <LinearGradient
+                colors={[theme.white15, "transparent"]}
+                start={{ x: 0.5, y: 0 }}
+                end={{ x: 0.5, y: 1 }}
+                style={styles.cardHighlight}
+                pointerEvents="none"
+              />
+              <View style={styles.iconContainer}>
+                <GenerateReelIcon
+                  width={moderateWidthScale(30)}
+                  height={moderateWidthScale(30)}
+                  color={theme.white}
+                />
+              </View>
+              <Text style={styles.featureTitle}>{t("generateReel")}</Text>
+            </LinearGradient>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      <ReelTypePicker visible={reelTypeOpen} onSelect={handleReelTypeSelect} />
     </>
   );
 
@@ -393,7 +506,9 @@ export default function ToolList() {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          {renderShortcutsAndFeatures(isCustomer)}
+          {isStaff
+            ? renderStaffAiTools()
+            : renderShortcutsAndFeatures(isCustomer)}
         </ScrollView>
       )}
     </View>

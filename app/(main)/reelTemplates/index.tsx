@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   Image,
   Platform,
@@ -10,7 +11,12 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import {
+  useFocusEffect,
+  useLocalSearchParams,
+  useNavigation,
+  useRouter,
+} from "expo-router";
 import { useTranslation } from "react-i18next";
 import { MaterialIcons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
@@ -19,6 +25,7 @@ import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
 import Button from "@/src/components/button";
+import AutoReelTrimPromptModal from "@/src/components/autoReelTrimPromptModal";
 import ModalizeBottomSheet from "@/src/components/modalizeBottomSheet";
 import StackHeader from "@/src/components/StackHeader";
 import { useNotificationContext } from "@/src/contexts/NotificationContext";
@@ -27,6 +34,7 @@ import { ApiService } from "@/src/services/api";
 import { businessEndpoints } from "@/src/services/endpoints";
 import Logger from "@/src/services/logger";
 import { fetchReelServiceOptions } from "@/src/services/reelServicesOptions";
+import { fetchStaffBusinessCategory } from "@/src/services/staffBusinessService";
 import {
   getMediaLimits,
   getVideo,
@@ -34,7 +42,10 @@ import {
   uploadVideo,
   VideoTooLargeError,
 } from "@/src/services/mediaLibraryService";
-import { measureVideoDurationSeconds } from "@/src/utils/videoDuration";
+import {
+  formatVideoDuration,
+  measureVideoDurationSeconds,
+} from "@/src/utils/videoDuration";
 import { extractVideoThumbnail } from "@/src/utils/videoThumbnailCache";
 import {
   handleCameraPermission,
@@ -49,6 +60,10 @@ import {
   monthlyReelsBlockedMessage,
 } from "@/src/services/monthlyReelsService";
 import { fetchUserStatus } from "@/src/state/thunks/businessThunks";
+import {
+  createEditRequestId,
+  takeEditedVideo,
+} from "@/src/components/videoEditor/editorHandoff";
 import { Theme } from "@/src/theme/colors";
 import {
   iconScale,
@@ -74,8 +89,31 @@ type CategoryOption = { id: number; name: string };
 type ServiceOption = { id: number; name: string };
 
 /** Raw video uploaded with purpose=auto_reel_source */
+/** File picked on the phone — uploaded only when "Make my reel" is tapped */
+type PickedVideoFile = {
+  uri: string;
+  mimeType: string;
+  fileName: string;
+  sourceType: MediaUploadSourceType;
+  durationSeconds: number;
+  width?: number;
+  height?: number;
+};
+
+/** What the editor needs: a picker asset or the selected local file */
+type EditorSource = {
+  uri: string;
+  mimeType?: string | null;
+  fileName?: string | null;
+  width?: number;
+  height?: number;
+};
+
 type SourceVideo = {
-  id: number;
+  /** Server media id (purpose=auto_reel_source) once uploaded, or reused from "Try another template" */
+  id: number | null;
+  /** Picked file still to upload; null when the video only exists on the server */
+  local: PickedVideoFile | null;
   name: string | null;
   durationSeconds: number | null;
   thumbnailUri: string | null;
@@ -86,14 +124,6 @@ function fieldError(error: any, field: string): string | null {
   const value = error?.data?.errors?.[field];
   if (Array.isArray(value) && typeof value[0] === "string") return value[0];
   return null;
-}
-
-function formatDuration(seconds: number | null): string {
-  if (seconds == null || !Number.isFinite(seconds)) return "";
-  const total = Math.max(0, Math.round(seconds));
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  return `${m}:${String(s).padStart(2, "0")}`;
 }
 
 type Styles = ReturnType<typeof createStyles>;
@@ -569,6 +599,27 @@ const createStyles = (theme: Theme) =>
       borderRadius: moderateWidthScale(999),
       backgroundColor: theme.buttonBack,
     },
+    editVideoBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      alignSelf: "flex-start",
+      gap: moderateWidthScale(6),
+      minHeight: moderateHeightScale(40),
+      marginTop: moderateHeightScale(10),
+      paddingHorizontal: moderateWidthScale(14),
+      borderRadius: moderateWidthScale(999),
+      borderWidth: 1,
+      borderColor: theme.borderNormal,
+      backgroundColor: theme.white,
+    },
+    editVideoBtnDisabled: {
+      opacity: 0.5,
+    },
+    editVideoText: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontBold,
+      color: theme.darkGreen,
+    },
     slotChevron: {
       width: moderateWidthScale(28),
       height: moderateWidthScale(28),
@@ -733,11 +784,17 @@ export default function ReelTemplatesScreen() {
     (s) => s.completeProfile.businessCategory,
   );
   const selectBsnsCategory = useAppSelector((s) => s.user.selectBsnsCategory);
+  // Staff: their owner's business category (they have no business status of their own)
+  const [staffBusinessCategory, setStaffBusinessCategory] = useState<{
+    id: number;
+    name: string;
+  } | null>(null);
 
   const resolvedBusinessCategory = useMemo(() => {
     if (businessStatus?.business_category?.id != null) {
       return businessStatus.business_category;
     }
+    if (userRole === "staff") return staffBusinessCategory;
     if (completeProfileCategory?.id != null) {
       return completeProfileCategory;
     }
@@ -746,6 +803,8 @@ export default function ReelTemplatesScreen() {
     return null;
   }, [
     businessStatus?.business_category,
+    userRole,
+    staffBusinessCategory,
     completeProfileCategory,
     selectBsnsCategory,
   ]);
@@ -800,10 +859,10 @@ export default function ReelTemplatesScreen() {
     try {
       const data = await listAutoReelTemplates();
       setTemplates(data);
-      setSelectedId((prev) => {
-        if (prev != null && data.some((item) => item.id === prev)) return prev;
-        return data.length === 1 ? data[0].id : null;
-      });
+      // User always picks the template themselves, even when there's only one
+      setSelectedId((prev) =>
+        prev != null && data.some((item) => item.id === prev) ? prev : null,
+      );
     } catch (error: any) {
       Logger.error("Failed to load auto reel templates:", error);
       setTemplates([]);
@@ -817,20 +876,39 @@ export default function ReelTemplatesScreen() {
     void loadTemplates();
   }, [loadTemplates]);
 
-  // Monthly limit is shared with staff — warn before starting
-  useEffect(() => {
-    getMediaLimits({ force: true })
-      .then((limits) => {
-        if (typeof limits.reels_remaining_this_month === "number") {
-          setReelsRemaining(limits.reels_remaining_this_month);
-        }
-        setQuotaBlockedMessage(monthlyReelsBlockedMessage(limits, t));
-        setQuotaResetLabel(formatReelsResetDate(limits.monthly_reels_reset_on));
-      })
-      .catch((error) => {
-        Logger.error("Failed to load media limits for auto reel:", error);
-      });
+  // Monthly limit (owner + staff). Loaded on open; "Make my reel" loads it
+  // first if it isn't known yet. Returns the blocked message, "" when the user
+  // can post, or null when the limit couldn't be loaded.
+  const limitsLoadedRef = useRef(false);
+  const loadReelLimits = useCallback(async (): Promise<string | null> => {
+    try {
+      const limits = await getMediaLimits({ force: true });
+      const blocked = monthlyReelsBlockedMessage(limits, t);
+      if (typeof limits.reels_remaining_this_month === "number") {
+        setReelsRemaining(limits.reels_remaining_this_month);
+      }
+      setQuotaBlockedMessage(blocked);
+      setQuotaResetLabel(formatReelsResetDate(limits.monthly_reels_reset_on));
+      limitsLoadedRef.current = true;
+      return blocked ?? "";
+    } catch (error) {
+      Logger.error("Failed to load media limits for auto reel:", error);
+      return null;
+    }
   }, [t]);
+
+  useEffect(() => {
+    void loadReelLimits();
+  }, [loadReelLimits]);
+
+  useEffect(() => {
+    if (userRole !== "staff") return;
+    fetchStaffBusinessCategory(userBusinessId)
+      .then(setStaffBusinessCategory)
+      .catch((error) => {
+        Logger.error("Failed to load staff business category:", error);
+      });
+  }, [userRole, userBusinessId]);
 
   useEffect(() => {
     (async () => {
@@ -850,7 +928,13 @@ export default function ReelTemplatesScreen() {
       ? Number(params.sourceMediaAssetId)
       : null;
     if (!id) return;
-    setSourceVideo({ id, name: null, durationSeconds: null, thumbnailUri: null });
+    setSourceVideo({
+      id,
+      local: null,
+      name: null,
+      durationSeconds: null,
+      thumbnailUri: null,
+    });
     getVideo(id)
       .then(async (video) => {
         // Raw auto reel sources get no server poster — grab the first frame
@@ -863,6 +947,7 @@ export default function ReelTemplatesScreen() {
           prev?.id === id
             ? {
                 id,
+                local: null,
                 name: video.original_name,
                 durationSeconds: video.duration_seconds,
                 thumbnailUri,
@@ -913,7 +998,50 @@ export default function ReelTemplatesScreen() {
     if (!showCategoryPicker) await loadCategories();
   }, [loadCategories, showCategoryPicker]);
 
-  const uploadPickedVideo = useCallback(
+  // Video sent to the editor; its edited copy comes back on focus.
+  const editRequestRef = useRef<{
+    id: string;
+    sourceType: MediaUploadSourceType;
+    /** Editing the already-selected video — keep it as is when nothing changed */
+    fromSelected: boolean;
+  } | null>(null);
+
+  /** Too-long pick waiting on the trim prompt */
+  const [trimPrompt, setTrimPrompt] = useState<{
+    asset: ImagePicker.ImagePickerAsset;
+    sourceType: MediaUploadSourceType;
+    durationSeconds: number;
+  } | null>(null);
+
+  /** Open the reel editor in "save" mode, capped at the auto reel source limit. */
+  const openTrimEditor = useCallback(
+    (
+      asset: EditorSource,
+      sourceType: MediaUploadSourceType,
+      fromSelected = false,
+    ) => {
+      const requestId = createEditRequestId();
+      editRequestRef.current = { id: requestId, sourceType, fromSelected };
+      router.push({
+        pathname: "/(main)/editVideo" as any,
+        params: {
+          uri: encodeURIComponent(asset.uri),
+          mimeType: asset.mimeType || "video/mp4",
+          fileName: asset.fileName || "video.mp4",
+          sourceType,
+          maxSeconds: String(MAX_AUTO_REEL_SOURCE_SECONDS),
+          ...(asset.width ? { width: String(asset.width) } : {}),
+          ...(asset.height ? { height: String(asset.height) } : {}),
+          mode: "save",
+          requestId,
+        },
+      });
+    },
+    [router],
+  );
+
+  /** Pick = select only. Upload happens on "Make my reel" (no wasted uploads). */
+  const selectPickedVideo = useCallback(
     async (asset: ImagePicker.ImagePickerAsset, sourceType: MediaUploadSourceType) => {
       if (!asset.uri) return;
 
@@ -935,7 +1063,12 @@ export default function ReelTemplatesScreen() {
             MAX_AUTO_REEL_SOURCE_SECONDS;
 
       if (durationSeconds > MAX_AUTO_REEL_SOURCE_SECONDS) {
-        showBanner(t("error"), t("autoReelVideoTooLong"), "error", 3500);
+        // Offer to trim it in the editor instead of a dead-end error.
+        // iOS: let the picker finish dismissing before presenting the modal.
+        setTimeout(
+          () => setTrimPrompt({ asset, sourceType, durationSeconds }),
+          Platform.OS === "ios" ? 350 : 0,
+        );
         return;
       }
 
@@ -950,51 +1083,72 @@ export default function ReelTemplatesScreen() {
         // Thumbnail is cosmetic only
       }
 
-      setUploadPhase("preparing");
-      setUploadPercent(0);
-      try {
-        const mime = (asset as { mimeType?: string }).mimeType ?? "";
-        const uploaded = await uploadVideo(
-          {
-            uri: asset.uri,
-            mimeType: mime || "video/mp4",
-            fileName: asset.fileName || "video.mp4",
-            sourceType,
-            durationSeconds,
-            width: asset.width,
-            height: asset.height,
-            purpose: "auto_reel_source",
-            onCompressProgress: (percent) => setUploadPercent(percent),
-          },
-          (percent) => {
-            setUploadPhase("uploading");
-            setUploadPercent(percent);
-          },
-        );
-        setSourceVideo({
-          id: uploaded.id,
-          name: uploaded.original_name || asset.fileName || null,
-          durationSeconds:
-            uploaded.duration_seconds ??
-            (lengthSeconds != null ? durationSeconds : null),
-          thumbnailUri: localThumb || uploaded.thumbnail_url,
-        });
-      } catch (error: any) {
-        Logger.error("Failed to upload auto reel source video:", error);
-        showBanner(
-          t("error"),
-          error instanceof VideoTooLargeError
-            ? t("autoReelVideoTooLarge")
-            : error?.message || t("failedToUploadVideo"),
-          "error",
-          4000,
-        );
-      } finally {
-        setUploadPercent(null);
-        setUploadPhase("uploading");
-      }
+      const mime = (asset as { mimeType?: string }).mimeType ?? "";
+      // A new pick replaces any earlier upload — that id is no longer used
+      setSourceVideo({
+        id: null,
+        local: {
+          uri: asset.uri,
+          mimeType: mime || "video/mp4",
+          fileName: asset.fileName || "video.mp4",
+          sourceType,
+          durationSeconds,
+          width: asset.width || undefined,
+          height: asset.height || undefined,
+        },
+        name: asset.fileName || null,
+        durationSeconds: lengthSeconds != null ? durationSeconds : null,
+        thumbnailUri: localThumb,
+      });
     },
-    [showBanner, t],
+    [],
+  );
+
+  const handleTrimPromptTrim = useCallback(() => {
+    if (!trimPrompt) return;
+    setTrimPrompt(null);
+    openTrimEditor(trimPrompt.asset, trimPrompt.sourceType);
+  }, [openTrimEditor, trimPrompt]);
+
+  const handleTrimPromptChooseAnother = useCallback(() => {
+    setTrimPrompt(null);
+    setSourcePickerVisible(true);
+  }, []);
+
+  /** Trim / edit the video that's already selected (any length). */
+  const handleEditSelectedVideo = useCallback(() => {
+    const local = sourceVideo?.local;
+    if (!local) return;
+    openTrimEditor(local, local.sourceType, true);
+  }, [openTrimEditor, sourceVideo?.local]);
+
+  // Back from the editor: select its edited copy like a fresh pick.
+  useFocusEffect(
+    useCallback(() => {
+      const request = editRequestRef.current;
+      const result = takeEditedVideo(request?.id ?? null);
+      if (!request || !result) return;
+      editRequestRef.current = null;
+      // Nothing changed — keep the current selection (and any upload id)
+      if (request.fromSelected && !result.edited) return;
+      void selectPickedVideo(
+        {
+          uri: result.uri,
+          duration: result.durationMs,
+          fileName: result.fileName,
+          mimeType: result.mimeType,
+          width: result.width,
+          height: result.height,
+          type: "video",
+        } as ImagePicker.ImagePickerAsset,
+        request.sourceType,
+      );
+      if (result.savedToGallery) {
+        showBanner(t("success"), t("editedVideoSaved"), "success", 3000);
+      } else if (result.edited) {
+        showBanner(t("autoReelTrimTitle"), t("editedVideoNotSaved"), "warning", 4000);
+      }
+    }, [selectPickedVideo, showBanner, t]),
   );
 
   const handleSelectFromGallery = useCallback(async () => {
@@ -1010,13 +1164,13 @@ export default function ReelTemplatesScreen() {
         ...iosCompatiblePickerOptions,
       });
       if (!result.canceled && result.assets?.[0]) {
-        await uploadPickedVideo(result.assets[0], "device");
+        await selectPickedVideo(result.assets[0], "device");
       }
     } catch (error) {
       Logger.error("Error selecting auto reel video from gallery:", error);
       showBanner(t("error"), t("failedToSelectMedia"), "error", 3000);
     }
-  }, [showBanner, t, uploadPickedVideo]);
+  }, [showBanner, t, selectPickedVideo]);
 
   const handleRecordVideo = useCallback(async () => {
     setSourcePickerVisible(false);
@@ -1031,34 +1185,119 @@ export default function ReelTemplatesScreen() {
         ...iosCompatiblePickerOptions,
       });
       if (!result.canceled && result.assets?.[0]) {
-        await uploadPickedVideo(result.assets[0], "camera");
+        await selectPickedVideo(result.assets[0], "camera");
       }
     } catch (error) {
       Logger.error("Error recording auto reel video:", error);
       showBanner(t("error"), t("failedToSelectMedia"), "error", 3000);
     }
-  }, [showBanner, t, uploadPickedVideo]);
+  }, [showBanner, t, selectPickedVideo]);
 
   const noReelsLeft = reelsRemaining != null && reelsRemaining <= 0;
   const fewReelsLeft =
     reelsRemaining != null && reelsRemaining > 0 && reelsRemaining <= 2;
 
   const canGenerate =
-    !!selected && !!sourceVideo && !!categoryId && !noReelsLeft;
+    !!selected &&
+    !!sourceVideo &&
+    (sourceVideo.id != null || sourceVideo.local != null) &&
+    !!categoryId &&
+    !noReelsLeft;
+
+  /** Upload the picked file (compress → POST /api/media) and keep its id. */
+  const uploadSelectedVideo = useCallback(
+    async (video: SourceVideo): Promise<number | null> => {
+      const local = video.local;
+      if (!local) return null;
+      setUploadPhase("preparing");
+      setUploadPercent(0);
+      try {
+        const uploaded = await uploadVideo(
+          {
+            uri: local.uri,
+            mimeType: local.mimeType,
+            fileName: local.fileName,
+            sourceType: local.sourceType,
+            durationSeconds: local.durationSeconds,
+            width: local.width,
+            height: local.height,
+            purpose: "auto_reel_source",
+            onCompressProgress: (percent) => setUploadPercent(percent),
+          },
+          (percent) => {
+            setUploadPhase("uploading");
+            setUploadPercent(percent);
+          },
+        );
+        // Save the id at once: if the start fails, the next tap won't upload again
+        setSourceVideo((prev) =>
+          prev?.local === local
+            ? {
+                ...prev,
+                id: uploaded.id,
+                durationSeconds:
+                  uploaded.duration_seconds ?? prev.durationSeconds,
+              }
+            : prev,
+        );
+        return uploaded.id;
+      } catch (error: any) {
+        Logger.error("Failed to upload auto reel source video:", error);
+        showBanner(
+          t("error"),
+          error instanceof VideoTooLargeError
+            ? t("autoReelVideoTooLarge")
+            : error?.message || t("failedToUploadVideo"),
+          "error",
+          4000,
+        );
+        return null;
+      } finally {
+        setUploadPercent(null);
+        setUploadPhase("uploading");
+      }
+    },
+    [showBanner, t],
+  );
 
   const handleGenerate = useCallback(async () => {
     if (!selected || !sourceVideo || !categoryId || submitting) return;
 
     setSubmitting(true);
+    // Limit not known yet (still loading / failed on open) → load it before going on
+    let blocked: string | null = noReelsLeft
+      ? quotaBlockedMessage || t("autoReelNoReelsLeft")
+      : "";
+    if (!limitsLoadedRef.current) {
+      blocked = await loadReelLimits();
+      if (blocked == null) {
+        setSubmitting(false);
+        showBanner(t("error"), t("monthlyReelsLoadFailed"), "error", 4000);
+        return;
+      }
+    }
+    // No reels left → say so before uploading anything
+    if (blocked) {
+      setSubmitting(false);
+      showBanner(t("monthlyReelsLimitTitle"), blocked, "error", 5000);
+      return;
+    }
+
     try {
+      // 1. Upload only if this video isn't on the server yet
+      const mediaId = sourceVideo.id ?? (await uploadSelectedVideo(sourceVideo));
+      if (mediaId == null) return;
+
+      // 2. Start the auto reel
       const trimmedCaption = caption.trim();
       const autoReel = await createAutoReel({
-        media_asset_id: sourceVideo.id,
+        media_asset_id: mediaId,
         template_id: selected.id,
         category_id: categoryId,
         ...(serviceId ? { service_id: serviceId } : {}),
         ...(trimmedCaption ? { caption: trimmedCaption } : {}),
       });
+      // 3. Status screen (polling + auto_reel push as before)
       router.replace({
         pathname: "/(main)/autoReel" as any,
         params: { autoReelId: String(autoReel.id) },
@@ -1068,13 +1307,17 @@ export default function ReelTemplatesScreen() {
       const mediaError = fieldError(error, "media_asset_id");
       const templateError = fieldError(error, "template_id");
       if (mediaError) {
-        // Video is gone / not an auto reel source — ask for a fresh upload
-        setSourceVideo(null);
+        // Server can't use that upload — drop the id so the next tap uploads
+        // the picked file again (or asks for a video if there's no local file)
+        setSourceVideo((prev) =>
+          prev?.local ? { ...prev, id: null } : null,
+        );
       }
       if (templateError) {
         // Admin may have turned it off — refresh the list
         void loadTemplates();
       }
+      // Any other 422 (e.g. `reel` monthly limit) keeps the uploaded id
       const message =
         fieldError(error, "reel") ||
         fieldError(error, "auto_reel") ||
@@ -1092,7 +1335,10 @@ export default function ReelTemplatesScreen() {
   }, [
     caption,
     categoryId,
+    loadReelLimits,
     loadTemplates,
+    noReelsLeft,
+    quotaBlockedMessage,
     router,
     selected,
     serviceId,
@@ -1100,15 +1346,37 @@ export default function ReelTemplatesScreen() {
     sourceVideo,
     submitting,
     t,
+    uploadSelectedVideo,
   ]);
 
   const isHaircut = selected?.kind === "haircut";
+
+  // Compress + upload of a 3-minute video can take a minute — the screen must
+  // stay open until it finishes, so confirm before leaving mid-upload
+  const navigation = useNavigation();
+  const uploadingRef = useRef(false);
+  uploadingRef.current = uploadPercent != null;
+  useEffect(() => {
+    const unsubscribe = navigation.addListener("beforeRemove", (event: any) => {
+      if (!uploadingRef.current) return;
+      event.preventDefault();
+      Alert.alert(t("autoReelLeaveUploadTitle"), t("autoReelLeaveUploadMessage"), [
+        { text: t("autoReelKeepUploading"), style: "cancel" },
+        {
+          text: t("autoReelLeave"),
+          style: "destructive",
+          onPress: () => navigation.dispatch(event.data.action),
+        },
+      ]);
+    });
+    return unsubscribe;
+  }, [navigation, t]);
 
   // Tell the barber what is still missing instead of a silent disabled button
   const missingHint = !selected
     ? null
     : uploadPercent != null
-      ? t("autoReelWaitForUpload")
+      ? t("autoReelKeepOpenWhileUploading")
       : !sourceVideo
         ? t("autoReelNeedVideo")
         : !categoryId
@@ -1117,7 +1385,7 @@ export default function ReelTemplatesScreen() {
 
   return (
     <View style={[styles.safeArea, { paddingBottom: insets.bottom }]}>
-      <StackHeader title={t("reelTemplates")} />
+      <StackHeader title={t("autoReelIntroTitle")} />
 
       <KeyboardAwareScrollView
         style={styles.flex}
@@ -1453,7 +1721,7 @@ export default function ReelTemplatesScreen() {
                 ]}
                 onPress={() => setSourcePickerVisible(true)}
                 activeOpacity={0.85}
-                disabled={uploadPercent != null}
+                disabled={uploadPercent != null || submitting}
                 accessibilityRole="button"
                 accessibilityLabel={
                   sourceVideo
@@ -1461,7 +1729,9 @@ export default function ReelTemplatesScreen() {
                     : t("autoReelPickVideo")
                 }
                 accessibilityHint={t("autoReelPickVideoHint")}
-                accessibilityState={{ disabled: uploadPercent != null }}
+                accessibilityState={{
+                  disabled: uploadPercent != null || submitting,
+                }}
               >
                 {uploadPercent == null && sourceVideo?.thumbnailUri ? (
                   <Image
@@ -1508,8 +1778,11 @@ export default function ReelTemplatesScreen() {
                       <Text style={styles.slotSub} numberOfLines={1}>
                         {sourceVideo
                           ? [
-                              formatDuration(sourceVideo.durationSeconds),
-                              t("autoReelChangeVideo"),
+                              formatVideoDuration(sourceVideo.durationSeconds),
+                              // Make clear nothing is uploaded until the tap
+                              sourceVideo.id == null
+                                ? t("autoReelUploadsOnMake")
+                                : t("autoReelChangeVideo"),
                             ]
                               .filter(Boolean)
                               .join(" · ")
@@ -1528,6 +1801,31 @@ export default function ReelTemplatesScreen() {
                   </View>
                 ) : null}
               </TouchableOpacity>
+              {/* Picked file can be trimmed / edited before it's uploaded */}
+              {sourceVideo?.local && uploadPercent == null ? (
+                <TouchableOpacity
+                  style={[
+                    styles.editVideoBtn,
+                    submitting && styles.editVideoBtnDisabled,
+                  ]}
+                  onPress={handleEditSelectedVideo}
+                  disabled={submitting}
+                  activeOpacity={0.75}
+                  hitSlop={{ top: 4, bottom: 4 }}
+                  accessibilityRole="button"
+                  accessibilityHint={t("autoReelEditVideoHint")}
+                  accessibilityState={{ disabled: submitting }}
+                >
+                  <MaterialIcons
+                    name="content-cut"
+                    size={moderateWidthScale(16)}
+                    color={theme.darkGreen}
+                  />
+                  <Text style={styles.editVideoText}>
+                    {t("autoReelEditVideo")}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
 
             <View style={styles.section}>
@@ -1733,6 +2031,14 @@ export default function ReelTemplatesScreen() {
         </TouchableOpacity>
       </ModalizeBottomSheet>
 
+      <AutoReelTrimPromptModal
+        visible={trimPrompt != null}
+        durationSeconds={trimPrompt?.durationSeconds ?? 0}
+        maxSeconds={MAX_AUTO_REEL_SOURCE_SECONDS}
+        onTrim={handleTrimPromptTrim}
+        onChooseAnother={handleTrimPromptChooseAnother}
+        onClose={() => setTrimPrompt(null)}
+      />
     </View>
   );
 }
