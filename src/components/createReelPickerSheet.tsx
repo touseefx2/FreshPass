@@ -11,6 +11,7 @@ import { BlurView } from "expo-blur";
 import { MaterialIcons } from "@expo/vector-icons";
 import { useTranslation } from "react-i18next";
 import { useTheme } from "@/src/hooks/hooks";
+import { MAX_VIDEO_UPLOAD_SECONDS } from "@/src/services/mediaLibraryService";
 import { Theme } from "@/src/theme/colors";
 import { fontSize, fonts } from "@/src/theme/fonts";
 import {
@@ -179,6 +180,11 @@ const createStyles = (theme: Theme) =>
 export type CreateReelPickerSheetProps = {
   visible: boolean;
   onClose: () => void;
+  /**
+   * "Upload a Reel" → step-by-step Reel Studio (Add video → Trim → Style →
+   * Preview → Publish). When set, the old Record / Upload source step is skipped.
+   */
+  onSimpleReelPress?: () => void;
   onRecordPress: () => void;
   onUploadPress: () => void;
   onGenerateFromTemplatePress?: () => void;
@@ -221,13 +227,14 @@ const REEL_TYPES: {
 ];
 
 /**
- * Create Reel picker: first the reel type (Simple / Image / AI), then for
- * Simple the video source (Record / Upload / Template).
+ * Create Reel picker: first the reel type (Upload / Image / AI), then for
+ * Upload the video source (Record / Gallery, max 30s).
  * Floating card just above the center tab FAB — tab bar / X stay visible.
  */
 export default function CreateReelPickerSheet({
   visible,
   onClose,
+  onSimpleReelPress,
   onRecordPress,
   onUploadPress,
   onGenerateFromTemplatePress,
@@ -250,8 +257,10 @@ export default function CreateReelPickerSheet({
   if (!visible) return null;
 
   const handleTypePress = (key: (typeof REEL_TYPES)[number]["key"]) => {
-    if (key === "simple") setStep("source");
-    else if (key === "image") onImageReelPress();
+    if (key === "simple") {
+      if (onSimpleReelPress) onSimpleReelPress();
+      else setStep("source");
+    } else if (key === "image") onImageReelPress();
     else onAiReelPress();
   };
 
@@ -280,7 +289,13 @@ export default function CreateReelPickerSheet({
 
         {isTypeStep ? (
           <View style={styles.typeList}>
-            {REEL_TYPES.map((type) => (
+            {REEL_TYPES.map((type) => {
+              // Step-by-step studio trims any length — say so instead of the 30 s cap
+              const descKey =
+                type.key === "simple" && onSimpleReelPress
+                  ? "simpleReelDescSteps"
+                  : type.descKey;
+              return (
               <TouchableOpacity
                 key={type.key}
                 style={styles.typeCard}
@@ -288,7 +303,9 @@ export default function CreateReelPickerSheet({
                 activeOpacity={0.85}
                 accessibilityRole="button"
                 accessibilityLabel={t(type.titleKey)}
-                accessibilityHint={t(type.descKey)}
+                accessibilityHint={t(descKey, {
+                  max_seconds: MAX_VIDEO_UPLOAD_SECONDS,
+                })}
               >
                 <View
                   style={[
@@ -304,7 +321,9 @@ export default function CreateReelPickerSheet({
                 </View>
                 <View style={styles.optionTextCol}>
                   <Text style={styles.typeTitle}>{t(type.titleKey)}</Text>
-                  <Text style={styles.typeDesc}>{t(type.descKey)}</Text>
+                  <Text style={styles.typeDesc}>
+                    {t(descKey, { max_seconds: MAX_VIDEO_UPLOAD_SECONDS })}
+                  </Text>
                 </View>
                 <MaterialIcons
                   name="chevron-right"
@@ -312,7 +331,8 @@ export default function CreateReelPickerSheet({
                   color={theme.lightGreen}
                 />
               </TouchableOpacity>
-            ))}
+              );
+            })}
           </View>
         ) : (
           <>

@@ -9,7 +9,6 @@ import {
 } from "react-native";
 import { BlurView } from "expo-blur";
 import { MaterialCommunityIcons, MaterialIcons } from "@expo/vector-icons";
-import * as ImagePicker from "expo-image-picker";
 import { useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
 import BuyBusinessPlanModal from "@/src/components/BuyBusinessPlanModal";
@@ -23,13 +22,7 @@ import {
   moderateWidthScale,
   widthScale,
 } from "@/src/theme/dimensions";
-import { useNotificationContext } from "@/src/contexts/NotificationContext";
-import Logger from "@/src/services/logger";
-import { getMediaLimits, MAX_VIDEO_UPLOAD_SECONDS } from "@/src/services/mediaLibraryService";
-import {
-  handleCameraPermission,
-  handleMediaLibraryPermission,
-} from "@/src/services/mediaPermissionService";
+import { useUploadReel } from "@/src/hooks/useUploadReel";
 import {
   setBusinessPlansModalBusinessOnly,
   setBusinessPlansModalVisible,
@@ -40,10 +33,7 @@ import {
   isSoloSubscription,
   isStripeOnboardingCompleted,
 } from "@/src/state/slices/userSlice";
-import type { MediaLimits, MediaUploadSourceType } from "@/src/types/media";
-import { REEL_LIMIT_FALLBACK } from "@/src/utils/reelLimits";
 import { getReelUploadGate } from "@/src/utils/reelUploadGate";
-import { monthlyReelsBlockedMessage } from "@/src/services/monthlyReelsService";
 
 const androidBlurMethod =
   Platform.OS === "android" ? ("dimezisBlurView" as const) : ("none" as const);
@@ -182,12 +172,11 @@ export default function BusinessCreateMediaMenu({
   const styles = useMemo(() => createStyles(theme), [theme]);
   const { t } = useTranslation();
   const router = useRouter();
-  const { showBanner } = useNotificationContext();
+  const { recordReel, pickReel } = useUploadReel();
   const dispatch = useAppDispatch();
   const userRole = useAppSelector((state) => state.user.userRole);
   const businessStatus = useAppSelector((state) => state.user.businessStatus);
 
-  const [limits, setLimits] = useState<MediaLimits | null>(null);
   const [buyPlanModalVisible, setBuyPlanModalVisible] = useState(false);
   const [upgradeModalVisible, setUpgradeModalVisible] = useState(false);
   const [reelPickerVisible, setReelPickerVisible] = useState(false);
@@ -203,36 +192,10 @@ export default function BusinessCreateMediaMenu({
    */
   const reelPickerBottom = tabBarClearance + moderateHeightScale(12);
 
-  const maxSeconds = limits?.max_seconds ?? REEL_LIMIT_FALLBACK.max_seconds;
-
   useEffect(() => {
     if (!visible) {
       setReelPickerVisible(false);
     }
-  }, [visible]);
-
-  // Monthly counters change with every reel — only gate on numbers fetched
-  // for this opening of the menu (stale ones could wrongly block, e.g. after reset)
-  const [monthlyLimitsFresh, setMonthlyLimitsFresh] = useState(false);
-
-  useEffect(() => {
-    if (!visible) {
-      setMonthlyLimitsFresh(false);
-      return;
-    }
-    let cancelled = false;
-    void getMediaLimits({ force: true })
-      .then((data) => {
-        if (cancelled) return;
-        setLimits(data);
-        setMonthlyLimitsFresh(true);
-      })
-      .catch((error) => {
-        Logger.error("Failed to load media limits:", error);
-      });
-    return () => {
-      cancelled = true;
-    };
   }, [visible]);
 
   /** Close both speed-dial and reel picker; keeps center tab as +. */
@@ -240,17 +203,6 @@ export default function BusinessCreateMediaMenu({
     setReelPickerVisible(false);
     onClose();
   }, [onClose]);
-
-  /** Monthly reels (12 per business, shared with staff) — warn before starting */
-  const ensureMonthlyReelsLeft = useCallback((): boolean => {
-    // Not loaded yet → let it through; the server still answers 422 on `reel`
-    if (!monthlyLimitsFresh) return true;
-    const blocked = monthlyReelsBlockedMessage(limits, t);
-    if (!blocked) return true;
-    closeAll();
-    showBanner(t("monthlyReelsLimitTitle"), blocked, "error", 5000);
-    return false;
-  }, [closeAll, limits, monthlyLimitsFresh, showBanner, t]);
 
   const ensureCanUploadReel = useCallback((): boolean => {
     const gate = getReelUploadGate(businessStatus, userRole);
@@ -264,8 +216,9 @@ export default function BusinessCreateMediaMenu({
       setBuyPlanModalVisible(true);
       return false;
     }
-    return ensureMonthlyReelsLeft();
-  }, [businessStatus, userRole, closeAll, dispatch, ensureMonthlyReelsLeft]);
+    // Monthly reels only limit AI / template reels — those screens check it.
+    return true;
+  }, [businessStatus, userRole, closeAll, dispatch]);
 
   const handleViewPlans = useCallback(() => {
     setBuyPlanModalVisible(false);
@@ -302,112 +255,24 @@ export default function BusinessCreateMediaMenu({
     router,
   ]);
 
-  const openEditor = useCallback(
-    (
-      asset: ImagePicker.ImagePickerAsset,
-      sourceType: MediaUploadSourceType,
-      seconds: number,
-    ) => {
-      if (!asset.uri) return;
-      // Longer than the limit is fine — the editor loads the whole video
-      // and won't continue until it's trimmed to `seconds`.
-      router.push({
-        pathname: "/(main)/editVideo" as any,
-        params: {
-          uri: encodeURIComponent(asset.uri),
-          mimeType: asset.mimeType || "video/mp4",
-          fileName: asset.fileName || "video.mp4",
-          sourceType,
-          maxSeconds: String(seconds),
-          ...(asset.width ? { width: String(asset.width) } : {}),
-          ...(asset.height ? { height: String(asset.height) } : {}),
-        },
-      });
-    },
-    [router],
-  );
-
-  const resolveMaxSeconds = useCallback(async () => {
-    let seconds = maxSeconds;
-    try {
-      const data = await getMediaLimits();
-      setLimits(data);
-      seconds = data.max_seconds;
-    } catch {
-      // keep last known / default
-    }
-    return Math.min(seconds, MAX_VIDEO_UPLOAD_SECONDS);
-  }, [maxSeconds]);
-
-  const handleRecord = useCallback(async () => {
+  const handleRecord = useCallback(() => {
     if (!ensureCanUploadReel()) return;
     closeAll();
-    const hasPermission = await handleCameraPermission();
-    if (!hasPermission) return;
+    void recordReel();
+  }, [closeAll, ensureCanUploadReel, recordReel]);
 
-    const seconds = await resolveMaxSeconds();
-
-    try {
-      const result = await ImagePicker.launchCameraAsync({
-        mediaTypes: ["videos"],
-        quality: 1,
-        // No length cap: a long recording opens in the editor to trim
-        ...(Platform.OS === "ios" && {
-          preferredAssetRepresentationMode:
-            ImagePicker.UIImagePickerPreferredAssetRepresentationMode
-              .Compatible,
-        }),
-      });
-      if (!result.canceled && result.assets?.[0]) {
-        openEditor(result.assets[0], "camera", seconds);
-      }
-    } catch (error) {
-      Logger.error("Error recording video:", error);
-      showBanner(t("error"), t("failedToRecordVideo"), "error", 3000);
-    }
-  }, [
-    closeAll,
-    ensureCanUploadReel,
-    openEditor,
-    resolveMaxSeconds,
-    showBanner,
-    t,
-  ]);
-
-  const handleUpload = useCallback(async () => {
+  const handleUpload = useCallback(() => {
     if (!ensureCanUploadReel()) return;
     closeAll();
-    const hasPermission = await handleMediaLibraryPermission();
-    if (!hasPermission) return;
+    void pickReel();
+  }, [closeAll, ensureCanUploadReel, pickReel]);
 
-    const seconds = await resolveMaxSeconds();
-
-    try {
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ["videos"],
-        allowsMultipleSelection: false,
-        quality: 1,
-        ...(Platform.OS === "ios" && {
-          preferredAssetRepresentationMode:
-            ImagePicker.UIImagePickerPreferredAssetRepresentationMode
-              .Compatible,
-        }),
-      });
-      if (!result.canceled && result.assets?.[0]) {
-        openEditor(result.assets[0], "device", seconds);
-      }
-    } catch (error) {
-      Logger.error("Error selecting video:", error);
-      showBanner(t("error"), t("failedToSelectMedia"), "error", 3000);
-    }
-  }, [
-    closeAll,
-    ensureCanUploadReel,
-    openEditor,
-    resolveMaxSeconds,
-    showBanner,
-    t,
-  ]);
+  /** Upload a Reel → step-by-step Reel Studio, starting at "Add your video". */
+  const openReelStudio = useCallback(() => {
+    if (!ensureCanUploadReel()) return;
+    closeAll();
+    router.push("/(main)/reelStudio" as any);
+  }, [closeAll, ensureCanUploadReel, router]);
 
   const openReelPicker = useCallback(() => {
     const gate = getReelUploadGate(businessStatus, userRole);
@@ -421,10 +286,9 @@ export default function BusinessCreateMediaMenu({
       setBuyPlanModalVisible(true);
       return;
     }
-    if (!ensureMonthlyReelsLeft()) return;
     // Keep parent `visible` true so center tab stays as X while picker is open.
     setReelPickerVisible(true);
-  }, [businessStatus, userRole, closeAll, dispatch, ensureMonthlyReelsLeft]);
+  }, [businessStatus, userRole, closeAll, dispatch]);
 
   /**
    * Image / AI reel: AI Tools → that reel screen, so Back lands on AI Tools
@@ -558,6 +422,7 @@ export default function BusinessCreateMediaMenu({
       <CreateReelPickerSheet
         visible={visible && reelPickerVisible}
         onClose={closeAll}
+        onSimpleReelPress={openReelStudio}
         onRecordPress={handleRecord}
         onUploadPress={handleUpload}
         onImageReelPress={() => openAiToolsReel("/(main)/templateReels")}

@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActionSheetIOS,
   ActivityIndicator,
   Alert,
   Keyboard,
@@ -18,7 +17,9 @@ import type { TextInput as TextInputType } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
 import { CloseIcon } from "@/assets/icons";
 import * as DocumentPicker from "expo-document-picker";
+import * as FileSystem from "expo-file-system/legacy";
 import * as ImagePicker from "expo-image-picker";
+import { Image as ExpoImage } from "expo-image";
 import Slider from "@react-native-community/slider";
 import { Audio } from "expo-av";
 import { useVideoPlayer, VideoView } from "expo-video";
@@ -68,9 +69,37 @@ import StickerLayer, {
   type StickerTransformPatch,
 } from "@/src/components/videoEditor/stickerLayer";
 import StickerPanel from "@/src/components/videoEditor/stickerPanel";
+import MusicLibrarySheet from "@/src/components/videoEditor/musicLibrarySheet";
+import MusicTrimmer from "@/src/components/videoEditor/musicTrimmer";
+import MusicCoverage from "@/src/components/videoEditor/musicCoverage";
+import MusicSongChips from "@/src/components/videoEditor/musicSongChips";
+import {
+  MAX_MUSIC_SEGMENTS,
+  MIN_MUSIC_PART_MS,
+  buildMusicSchedule,
+  musicCreditText,
+  musicPartsTotalMs,
+  musicSegmentOffsets,
+  musicSlotAt,
+  newMusicSegment,
+  probeAudioDurationMs,
+  segmentPart,
+  splitMusicName,
+  type MusicSegment,
+  type MusicSlot,
+} from "@/src/components/videoEditor/musicModel";
+import AddClipSheet, {
+  type AddClipSource,
+} from "@/src/components/videoEditor/addClipSheet";
+import {
+  trackCredit,
+  type DownloadedTrack,
+} from "@/src/services/musicLibraryService";
 import { deliverEditedVideo } from "@/src/components/videoEditor/editorHandoff";
 import { saveLocalVideoToGallery } from "@/src/services/downloadMediaService";
 import {
+  IMAGE_CLIP_MAX_MS,
+  IMAGE_CLIP_MIN_MS,
   MAX_EDITOR_CLIPS,
   MAX_EDITOR_STICKERS,
   MAX_IMAGE_STICKERS,
@@ -83,10 +112,11 @@ import {
   clipOffsetMs,
   clipPlayRange,
   clipThumbnail,
+  isImageClip,
   normalizeDegrees,
   prepareEditorClip,
+  prepareImageClip,
   playToSourceMs,
-  cutTrimWindow,
   prepareStickerImage,
   skipCutAt,
   sourceFilmstrip,
@@ -94,7 +124,6 @@ import {
   splitClip,
   stickerToOverlay,
   totalClipsMs,
-  type CutRange,
   type EditorClip,
   type EditorSticker,
 } from "@/src/components/videoEditor/editorModel";
@@ -116,9 +145,10 @@ type EditorSnapshot = {
   clips: EditorClip[];
   stickers: EditorSticker[];
   aspect: AspectPreset;
-  musicUri: string | null;
-  musicName: string | null;
-  musicVolume: number;
+  /** Songs, played one after another over the reel. */
+  musicTracks: MusicSegment[];
+  /** Song that repeats to fill the rest of the reel; null = none. */
+  musicRepeatId: string | null;
   overlayText: string;
   overlayX: number;
   overlayY: number;
@@ -391,6 +421,9 @@ const createStyles = (theme: Theme) =>
     },
     videoLayer: {
       ...StyleSheet.absoluteFillObject,
+    },
+    photoLayer: {
+      backgroundColor: theme.black,
     },
     playOverlay: {
       ...StyleSheet.absoluteFillObject,
@@ -696,34 +729,79 @@ const createStyles = (theme: Theme) =>
       borderRadius: moderateWidthScale(9),
       borderWidth: 1.5,
     },
-    musicRow: {
+    musicCard: {
       flexDirection: "row",
       alignItems: "center",
       gap: moderateWidthScale(10),
+      paddingVertical: moderateHeightScale(7),
+      paddingHorizontal: moderateWidthScale(10),
+      borderRadius: moderateWidthScale(10),
+      backgroundColor: theme.white15,
       marginBottom: moderateHeightScale(10),
     },
-    musicBtn: {
+    musicCardInfo: { flex: 1, minWidth: 0 },
+    musicAddCard: {
+      paddingVertical: 0,
+      paddingHorizontal: 0,
+      gap: 0,
+      overflow: "hidden",
+    },
+    musicAddMain: {
       flex: 1,
       flexDirection: "row",
       alignItems: "center",
-      justifyContent: "center",
-      gap: moderateWidthScale(8),
-      paddingVertical: moderateHeightScale(12),
-      borderRadius: moderateWidthScale(12),
-      backgroundColor: theme.buttonBack,
+      gap: moderateWidthScale(10),
+      minHeight: heightScale(52),
+      paddingHorizontal: moderateWidthScale(12),
     },
-    musicBtnText: {
+    musicAddDivider: {
+      width: StyleSheet.hairlineWidth,
+      alignSelf: "stretch",
+      marginVertical: moderateHeightScale(10),
+      backgroundColor: theme.white50,
+    },
+    musicPhoneBtn: {
+      minWidth: widthScale(64),
+      minHeight: heightScale(52),
+      alignItems: "center",
+      justifyContent: "center",
+      gap: moderateHeightScale(2),
+      paddingHorizontal: moderateWidthScale(10),
+    },
+    musicPhoneText: {
+      fontSize: fontSize.size10,
+      fontFamily: fonts.fontMedium,
+      color: theme.white70,
+    },
+    musicTitleRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+    },
+    musicCancelText: {
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontBold,
+      color: theme.orangeBrown,
+    },
+    musicCardTitle: {
       fontSize: fontSize.size13,
       fontFamily: fonts.fontBold,
-      color: theme.buttonText,
-    },
-    musicName: {
-      flex: 1,
-      fontSize: fontSize.size12,
-      fontFamily: fonts.fontRegular,
       color: theme.white,
-      opacity: 0.75,
+    },
+    musicCardSub: {
+      fontSize: fontSize.size11,
+      fontFamily: fonts.fontRegular,
+      color: theme.white70,
+    },
+    musicReorderHint: {
+      marginTop: -moderateHeightScale(4),
       marginBottom: moderateHeightScale(8),
+    },
+    musicCoverageWrap: {
+      marginTop: moderateHeightScale(14),
+    },
+    musicTrimWrap: {
+      marginBottom: moderateHeightScale(10),
     },
     rowBetween: {
       flexDirection: "row",
@@ -744,25 +822,28 @@ const createStyles = (theme: Theme) =>
     },
     busyOverlay: {
       ...StyleSheet.absoluteFillObject,
-      backgroundColor: theme.borderDark,
+      backgroundColor: "rgba(0, 0, 0, 0.85)",
       alignItems: "center",
       justifyContent: "center",
       zIndex: 30,
     },
+    busySpinner: {
+      transform: [{ scale: 1.6 }],
+    },
     progressText: {
-      marginTop: moderateHeightScale(12),
-      fontSize: fontSize.size13,
-      fontFamily: fonts.fontMedium,
+      marginTop: moderateHeightScale(28),
+      fontSize: fontSize.size22,
+      fontFamily: fonts.fontBold,
       color: theme.white,
     },
     progressHint: {
-      marginTop: moderateHeightScale(8),
-      paddingHorizontal: moderateWidthScale(40),
-      fontSize: fontSize.size12,
-      fontFamily: fonts.fontRegular,
-      color: theme.white80,
+      marginTop: moderateHeightScale(12),
+      paddingHorizontal: moderateWidthScale(36),
+      fontSize: fontSize.size16,
+      fontFamily: fonts.fontMedium,
+      color: theme.white,
       textAlign: "center",
-      lineHeight: fontSize.size16,
+      lineHeight: fontSize.size22,
     },
   });
 
@@ -814,9 +895,21 @@ export default function EditVideoScreen() {
   const [loadingInfo, setLoadingInfo] = useState(true);
   const [maxSeconds, setMaxSeconds] = useState(initialMaxSeconds);
   const [aspect, setAspect] = useState<AspectPreset>("original");
-  const [musicUri, setMusicUri] = useState<string | null>(null);
-  const [musicName, setMusicName] = useState<string | null>(null);
-  const [musicVolume, setMusicVolume] = useState(0.8);
+  const [musicTracks, setMusicTracks] = useState<MusicSegment[]>([]);
+  /** Song that repeats after the others to fill the reel; null = none. */
+  const [musicRepeatId, setMusicRepeatId] = useState<string | null>(null);
+  const [selectedMusicId, setSelectedMusicId] = useState<string | null>(null);
+  /** Picking a song: "add" = a new one at the end, "replace" = swap the selected one. */
+  const [musicPickMode, setMusicPickMode] = useState<"add" | "replace" | null>(
+    null,
+  );
+  const [musicLibraryOpen, setMusicLibraryOpen] = useState(false);
+  const selectedMusicIdRef = useRef(selectedMusicId);
+  selectedMusicIdRef.current = selectedMusicId;
+  const musicPickModeRef = useRef(musicPickMode);
+  musicPickModeRef.current = musicPickMode;
+  const musicTracksRef = useRef(musicTracks);
+  musicTracksRef.current = musicTracks;
   const [overlayText, setOverlayText] = useState("");
   const [overlayX, setOverlayX] = useState(0.5);
   const [overlayY, setOverlayY] = useState(0.45);
@@ -853,18 +946,21 @@ export default function EditVideoScreen() {
   const trimHistoryPushedRef = useRef(false);
   const textHistoryPushedRef = useRef(false);
   const textInputRef = useRef<TextInputType>(null);
-  const musicSoundRef = useRef<Audio.Sound | null>(null);
 
   const maxClipMs = Math.max(MIN_CLIP_MS, Math.round(maxSeconds * 1000));
   const totalMs = totalClipsMs(clips);
+  const totalMsRef = useRef(totalMs);
+  totalMsRef.current = totalMs;
   // Outside the allowed length (e.g. a long recording) — shown on top until it fits
   const lengthOutOfRange =
     clips.length > 0 &&
     (totalMs > maxSeconds * 1000 + 50 ||
       totalMs < MIN_REEL_SECONDS * 1000 - 50);
-  const mutedClipCount = clips.filter((c) => c.muted).length;
+  // Photos have no sound — mute state only counts videos.
+  const videoClipCount = clips.filter((c) => !isImageClip(c)).length;
+  const mutedClipCount = clips.filter((c) => c.muted && !isImageClip(c)).length;
   /** "Mute original audio" (Music panel) = every clip's own sound is off. */
-  const allClipsMuted = clips.length > 0 && mutedClipCount === clips.length;
+  const allClipsMuted = videoClipCount > 0 && mutedClipCount === videoClipCount;
   const editingIndex = clips.findIndex((c) => c.id === editingClipId);
   const editingClip: EditorClip | null =
     editingIndex >= 0 ? clips[editingIndex] : null;
@@ -895,6 +991,12 @@ export default function EditVideoScreen() {
   } | null>(null);
   const engineGenRef = useRef(0);
   const engineLoadingRef = useRef(false);
+  /** Photo clip on screen (preview players are paused while it shows). */
+  const [activeImageUri, setActiveImageUri] = useState<string | null>(null);
+  const imageActiveRef = useRef(false);
+  /** Ms of the current photo clip already shown. */
+  const imageElapsedRef = useRef(0);
+  const [addClipOpen, setAddClipOpen] = useState(false);
   const scrubbingRef = useRef(false);
   const filmstripLoadingRef = useRef(new Set<string>());
 
@@ -938,9 +1040,8 @@ export default function EditVideoScreen() {
       clips,
       stickers,
       aspect,
-      musicUri,
-      musicName,
-      musicVolume,
+      musicTracks,
+      musicRepeatId,
       overlayText,
       overlayX,
       overlayY,
@@ -954,9 +1055,8 @@ export default function EditVideoScreen() {
     [
       aspect,
       clips,
-      musicName,
-      musicUri,
-      musicVolume,
+      musicRepeatId,
+      musicTracks,
       overlayBgColorKey,
       overlayBold,
       overlayColorKey,
@@ -979,9 +1079,8 @@ export default function EditVideoScreen() {
         last.clips === snap.clips &&
         last.stickers === snap.stickers &&
         last.aspect === snap.aspect &&
-        last.musicUri === snap.musicUri &&
-        last.musicName === snap.musicName &&
-        last.musicVolume === snap.musicVolume &&
+        last.musicTracks === snap.musicTracks &&
+        last.musicRepeatId === snap.musicRepeatId &&
         last.overlayText === snap.overlayText &&
         last.overlayX === snap.overlayX &&
         last.overlayY === snap.overlayY &&
@@ -1010,9 +1109,8 @@ export default function EditVideoScreen() {
       setClips(snap.clips);
       setStickers(snap.stickers);
       setAspect(snap.aspect);
-      setMusicUri(snap.musicUri);
-      setMusicName(snap.musicName);
-      setMusicVolume(snap.musicVolume);
+      setMusicTracks(snap.musicTracks);
+      setMusicRepeatId(snap.musicRepeatId);
       setOverlayText(snap.overlayText);
       setOverlayX(snap.overlayX);
       setOverlayY(snap.overlayY);
@@ -1147,6 +1245,8 @@ export default function EditVideoScreen() {
       if (focusIndexRef.current != null || list.length < 2) return;
       const nextIndex = (activeIndexRef.current + 1) % list.length;
       const clip = list[nextIndex];
+      // Photos don't use a player — nothing to preload.
+      if (!clip || isImageClip(clip)) return;
       const slot = otherSlot(activeSlotRef.current);
       try {
         players[slot].pause();
@@ -1173,6 +1273,23 @@ export default function EditVideoScreen() {
       if (!clip) return;
       const slot = activeSlotRef.current;
       const p = players[slot];
+      if (isImageClip(clip)) {
+        try {
+          players.forEach((pl) => pl.pause());
+        } catch {}
+        activeIndexRef.current = index;
+        imageActiveRef.current = true;
+        imageElapsedRef.current = 0;
+        setActiveImageUri(clip.uri);
+        engineLoadingRef.current = false;
+        setPreviewTimeMs(
+          focusIndexRef.current != null ? 0 : clipOffsetMs(list, index),
+        );
+        void preloadNext(gen);
+        return;
+      }
+      imageActiveRef.current = false;
+      setActiveImageUri(null);
       engineLoadingRef.current = true;
       try {
         players[otherSlot(slot)].pause();
@@ -1207,6 +1324,11 @@ export default function EditVideoScreen() {
     if (focus != null || list.length < 2) {
       const clip = list[focus ?? idx] ?? list[0];
       if (!clip) return;
+      if (isImageClip(clip)) {
+        imageElapsedRef.current = 0;
+        setPreviewTimeMs(0);
+        return;
+      }
       try {
         players[slot].currentTime = clipPlayRange(clip).startMs / 1000;
         if (playingRef.current) players[slot].play();
@@ -1227,6 +1349,8 @@ export default function EditVideoScreen() {
       preloadRef.current = null;
       activeSlotRef.current = pre.slot;
       activeIndexRef.current = nextIndex;
+      imageActiveRef.current = false;
+      setActiveImageUri(null);
       setActiveSlot(pre.slot);
       try {
         if (playingRef.current) players[pre.slot].play();
@@ -1252,7 +1376,8 @@ export default function EditVideoScreen() {
           if (
             slot !== activeSlotRef.current ||
             engineLoadingRef.current ||
-            scrubbingRef.current
+            scrubbingRef.current ||
+            imageActiveRef.current
           ) {
             return;
           }
@@ -1288,7 +1413,11 @@ export default function EditVideoScreen() {
           );
         }),
         p.addListener("playToEnd", () => {
-          if (slot !== activeSlotRef.current || engineLoadingRef.current) {
+          if (
+            slot !== activeSlotRef.current ||
+            engineLoadingRef.current ||
+            imageActiveRef.current
+          ) {
             return;
           }
           advance();
@@ -1314,13 +1443,40 @@ export default function EditVideoScreen() {
   useEffect(() => {
     try {
       players[otherSlot(activeSlot)].pause();
-      if (playing && !engineLoadingRef.current) {
+      if (activeImageUri) {
+        players[activeSlot].pause();
+      } else if (playing && !engineLoadingRef.current) {
         players[activeSlot].play();
       } else if (!playing) {
         players[activeSlot].pause();
       }
     } catch {}
-  }, [activeSlot, players, playing]);
+  }, [activeImageUri, activeSlot, players, playing]);
+
+  // Photo clip clock: no player drives time, so tick the playhead here.
+  useEffect(() => {
+    if (!activeImageUri || !playing) return;
+    let last = Date.now();
+    const id = setInterval(() => {
+      if (scrubbingRef.current || !imageActiveRef.current) return;
+      const now = Date.now();
+      imageElapsedRef.current += now - last;
+      last = now;
+      const list = clipsRef.current;
+      const idx = activeIndexRef.current;
+      const clip = list[idx];
+      if (!clip || !isImageClip(clip)) return;
+      const elapsed = imageElapsedRef.current;
+      if (elapsed >= clipLengthMs(clip)) {
+        advance();
+        return;
+      }
+      setPreviewTimeMs(
+        focusIndexRef.current != null ? elapsed : clipOffsetMs(list, idx) + elapsed,
+      );
+    }, 100);
+    return () => clearInterval(id);
+  }, [activeImageUri, advance, playing]);
 
   // (Re)start playback when the clip list / trims / focus change.
   const clipsKey = clips
@@ -1518,45 +1674,34 @@ export default function EditVideoScreen() {
     [loadThumbnail, playheadSourceMs, pushHistory, showBanner, t],
   );
 
-  /**
-   * Cut: remove the part between the orange handles right away (no confirm)
-   * and open the window back up so the rest of the video stays. Undo brings
-   * it back.
-   */
-  const cutSelectedClip = useCallback(
-    (id: string, outer: CutRange) => {
+  /** Clip editor "Reset": the whole clip again (trim + removed parts undone). */
+  const resetClip = useCallback(
+    (id: string) => {
       const list = clipsRef.current;
       const index = list.findIndex((c) => c.id === id);
       const clip = list[index];
-      if (!clip) return;
-      if (
-        clip.trimStartMs <= outer.startMs &&
-        clip.trimEndMs >= outer.endMs
-      ) {
-        // Handles still around everything — nothing picked to cut yet
-        showBanner(t("cutClip"), t("cutSelectFirst"), "info", 3500);
-        return;
-      }
-      const next = cutTrimWindow(clip, outer);
-      if (!next) {
-        showBanner(t("cutClip"), t("cutClipTooMuch"), "info", 3500);
-        return;
-      }
+      if (!clip || isImageClip(clip)) return;
       pushHistory();
       const updated = [...list];
-      updated[index] = next;
+      updated[index] = {
+        ...clip,
+        trimStartMs: 0,
+        trimEndMs: clip.sourceDurationMs,
+        cuts: undefined,
+      };
       clipsRef.current = updated;
       setClips(updated);
-      loadThumbnail(next);
     },
-    [loadThumbnail, pushHistory, showBanner, t],
+    [pushHistory],
   );
 
   // Load trimmer frames for the open clip's file (once per file).
   const selectedUri = editingClip?.uri;
   const selectedSourceMs = editingClip?.sourceDurationMs ?? 0;
+  const selectedIsImage = !!editingClip && isImageClip(editingClip);
   useEffect(() => {
     if (activeTool !== "trim" || !selectedUri || exporting) return;
+    if (selectedIsImage) return;
     if (filmstrips[selectedUri] || filmstripLoadingRef.current.has(selectedUri)) {
       return;
     }
@@ -1568,61 +1713,194 @@ export default function EditVideoScreen() {
       .finally(() => {
         filmstripLoadingRef.current.delete(selectedUri);
       });
-  }, [activeTool, exporting, filmstrips, selectedSourceMs, selectedUri]);
+  }, [activeTool, exporting, filmstrips, selectedIsImage, selectedSourceMs, selectedUri]);
 
-  // Background music preview (live)
+  // ── Background music: songs back to back over the reel ─────────────
+  const musicSchedule = useMemo(
+    () => buildMusicSchedule(musicTracks, totalMs, musicRepeatId),
+    [musicRepeatId, musicTracks, totalMs],
+  );
+  const musicPartsMs = useMemo(
+    () => musicPartsTotalMs(musicTracks, totalMs),
+    [musicTracks, totalMs],
+  );
+  const selectedMusicIndex = Math.max(
+    0,
+    musicTracks.findIndex((m) => m.id === selectedMusicId),
+  );
+  const selectedMusic: MusicSegment | null = musicTracks[selectedMusicIndex] ?? null;
+  // Selected song gone (undo / delete) → select the first one again.
+  useEffect(() => {
+    if (musicTracks.length === 0) {
+      if (selectedMusicId) setSelectedMusicId(null);
+    } else if (!musicTracks.some((m) => m.id === selectedMusicId)) {
+      setSelectedMusicId(musicTracks[0].id);
+    }
+  }, [musicTracks, selectedMusicId]);
+  // Reel playhead (single-clip view → that clip's place in the reel)
+  const reelPlayheadMs =
+    focusIndex != null ? clipOffsetMs(clips, focusIndex) + previewTimeMs : previewTimeMs;
+
+  const musicSoundsRef = useRef<Map<string, Audio.Sound>>(new Map());
+  const musicScheduleRef = useRef<MusicSlot[]>(musicSchedule);
+  musicScheduleRef.current = musicSchedule;
+  const activeMusicSlotRef = useRef<MusicSlot | null>(null);
+  const reelPlayheadRef = useRef(reelPlayheadMs);
+  reelPlayheadRef.current = reelPlayheadMs;
+
+  /** Bumped on every music sync; an older sync that finishes late must not play. */
+  const musicSyncGenRef = useRef(0);
+
+  /** Play the song part that belongs at `reelMs`; every other song is paused. */
+  const syncMusic = useCallback(async (reelMs: number, force: boolean) => {
+    const slot = musicSlotAt(musicScheduleRef.current, reelMs);
+    const prev = activeMusicSlotRef.current;
+    if (!force && slot?.key === prev?.key) return;
+    const gen = ++musicSyncGenRef.current;
+    activeMusicSlotRef.current = slot;
+    const sounds = musicSoundsRef.current;
+    const pauseOthers = () =>
+      Promise.all(
+        [...sounds].map(([id, snd]) =>
+          id === slot?.segId ? null : snd.pauseAsync().catch(() => {}),
+        ),
+      );
+    await pauseOthers();
+    if (gen !== musicSyncGenRef.current || !slot) return;
+    const snd = sounds.get(slot.segId);
+    if (!snd) return;
+    try {
+      await snd.setVolumeAsync(slot.volume);
+      await snd.setPositionAsync(slot.srcStart + Math.max(0, reelMs - slot.at));
+      if (gen !== musicSyncGenRef.current) return;
+      if (!playingRef.current) {
+        await snd.pauseAsync();
+        return;
+      }
+      await snd.playAsync();
+      if (gen !== musicSyncGenRef.current) {
+        // A newer sync took over while this one started — stop unless it's the same song.
+        if (activeMusicSlotRef.current?.segId !== slot.segId) await snd.pauseAsync();
+        return;
+      }
+      // Belt and braces: anything a late call started gets stopped here.
+      await pauseOthers();
+    } catch {}
+  }, []);
+
+  // One preview sound per song; load new ones, unload removed ones.
+  const musicFilesKey = musicTracks.map((m) => `${m.id}:${m.uri}`).join("|");
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      if (musicSoundRef.current) {
-        try {
-          await musicSoundRef.current.unloadAsync();
-        } catch {}
-        musicSoundRef.current = null;
+    const sounds = musicSoundsRef.current;
+    const wanted = new Map(musicTracks.map((m) => [m.id, m.uri]));
+    for (const [id, snd] of sounds) {
+      if (!wanted.has(id)) {
+        sounds.delete(id);
+        snd.unloadAsync().catch(() => {});
       }
-      if (!musicUri) return;
+    }
+    (async () => {
       try {
         await Audio.setAudioModeAsync({
           playsInSilentModeIOS: true,
           staysActiveInBackground: false,
         });
-        const { sound } = await Audio.Sound.createAsync(
-          { uri: musicUri },
-          {
-            shouldPlay: playing,
-            isLooping: true,
-            volume: musicVolume,
-          },
-        );
-        if (cancelled) {
-          await sound.unloadAsync();
-          return;
+      } catch {}
+      for (const [id, uri] of wanted) {
+        if (sounds.has(id)) continue;
+        try {
+          const { sound } = await Audio.Sound.createAsync(
+            { uri },
+            { shouldPlay: false, isLooping: false },
+          );
+          if (cancelled || !wanted.has(id)) {
+            await sound.unloadAsync();
+            continue;
+          }
+          sounds.set(id, sound);
+        } catch (error) {
+          Logger.error("Music preview failed:", error);
         }
-        musicSoundRef.current = sound;
-      } catch (error) {
-        Logger.error("Music preview failed:", error);
       }
+      if (!cancelled) void syncMusic(reelPlayheadRef.current, true);
     })();
     return () => {
       cancelled = true;
-      if (musicSoundRef.current) {
-        void musicSoundRef.current.unloadAsync();
-        musicSoundRef.current = null;
-      }
     };
-  }, [musicUri]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [musicFilesKey, syncMusic]);
 
+  useEffect(
+    () => () => {
+      for (const snd of musicSoundsRef.current.values()) {
+        snd.unloadAsync().catch(() => {});
+      }
+      musicSoundsRef.current.clear();
+    },
+    [],
+  );
+
+  // Follow the playhead: switch songs at their boundaries, re-seek when it jumps back.
+  const lastReelPlayheadRef = useRef(reelPlayheadMs);
   useEffect(() => {
-    const sound = musicSoundRef.current;
-    if (!sound) return;
-    void (async () => {
-      try {
-        await sound.setVolumeAsync(musicVolume);
-        if (playing) await sound.playAsync();
-        else await sound.pauseAsync();
-      } catch {}
-    })();
-  }, [musicVolume, playing]);
+    const last = lastReelPlayheadRef.current;
+    lastReelPlayheadRef.current = reelPlayheadMs;
+    void syncMusic(reelPlayheadMs, reelPlayheadMs < last - 800);
+  }, [reelPlayheadMs, syncMusic]);
+
+  /** Move the reel preview to `reelMs` and play from there (overview only). */
+  const seekReelTo = useCallback(
+    async (reelMs: number) => {
+      if (focusIndexRef.current != null) return;
+      const list = clipsRef.current;
+      let offset = 0;
+      let idx = list.length - 1;
+      for (let i = 0; i < list.length; i++) {
+        const len = clipLengthMs(list[i]);
+        if (reelMs < offset + len) {
+          idx = i;
+          break;
+        }
+        offset += len;
+      }
+      const clip = list[idx];
+      if (!clip) return;
+      const local = Math.max(0, reelMs - offset);
+      playingRef.current = true;
+      setPlaying(true);
+      await startAt(idx);
+      if (isImageClip(clip)) {
+        imageElapsedRef.current = local;
+      } else {
+        try {
+          players[activeSlotRef.current].currentTime =
+            playToSourceMs(clip, local) / 1000;
+        } catch {}
+      }
+      setPreviewTimeMs(offset + local);
+      void syncMusic(offset + local, true);
+    },
+    [players, startAt, syncMusic],
+  );
+
+  /** Tap a song (chip or bar block): select it and play from where it starts. */
+  const selectMusicSong = useCallback(
+    (id: string) => {
+      setSelectedMusicId(id);
+      const slot = musicScheduleRef.current.find((m) => m.segId === id && !m.repeat);
+      if (slot) void seekReelTo(slot.at);
+    },
+    [seekReelTo],
+  );
+
+  // Parts / order / volume / Repeat changed, or play ↔ pause → re-apply.
+  const musicScheduleKey = musicSchedule
+    .map((m) => `${m.key}@${m.at}+${m.len}:${m.srcStart}:${m.volume}`)
+    .join("|");
+  useEffect(() => {
+    void syncMusic(reelPlayheadRef.current, true);
+  }, [musicScheduleKey, playing, syncMusic]);
 
   const firstClip = clips[0];
   const videoSize = useMemo(
@@ -1652,20 +1930,19 @@ export default function EditVideoScreen() {
       },
     ];
 
-    if (musicUri) {
+    if (musicSchedule.length > 0) {
+      // Every song part at its own place on the reel (repeats included).
       tracks.push({
         kind: "audio",
         id: "a",
-        clips: [
-          {
-            id: STABLE_CLIP_IDS.music,
-            sourceUri: musicUri,
-            sourceRange: { startMs: 0, endMs: reelDuration },
-            timelineRange: { startMs: 0, endMs: reelDuration },
-            volume: musicVolume,
-            trimToVideo: true,
-          },
-        ],
+        clips: musicSchedule.map((slot, i) => ({
+          id: i === 0 ? STABLE_CLIP_IDS.music : `${STABLE_CLIP_IDS.music}-${i}`,
+          sourceUri: slot.uri,
+          sourceRange: { startMs: slot.srcStart, endMs: slot.srcStart + slot.len },
+          timelineRange: { startMs: slot.at, endMs: slot.at + slot.len },
+          volume: slot.volume,
+          trimToVideo: true,
+        })),
       });
     }
 
@@ -1720,8 +1997,7 @@ export default function EditVideoScreen() {
   }, [
     canvasSize,
     clips,
-    musicUri,
-    musicVolume,
+    musicSchedule,
     overlayBgColorKey,
     overlayBold,
     overlayColorKey,
@@ -1735,9 +2011,53 @@ export default function EditVideoScreen() {
     stickers,
   ]);
 
+  /** Put a picked song in: append ("add") or swap the selected one ("replace"). */
+  const placeMusic = useCallback(
+    async (input: { uri: string; name: string; credit: string | null }) => {
+      const durationMs = await probeAudioDurationMs(input.uri);
+      const seg = newMusicSegment({ ...input, durationMs });
+      pushHistory();
+      // First song repeats by default (fills a long reel); a replaced
+      // repeating song hands the repeat to its replacement.
+      const replacing =
+        musicPickModeRef.current === "replace" &&
+        musicTracksRef.current.some((m) => m.id === selectedMusicIdRef.current);
+      setMusicRepeatId((cur) => {
+        if (musicTracksRef.current.length === 0) return seg.id;
+        if (replacing && cur === selectedMusicIdRef.current) return seg.id;
+        return cur;
+      });
+      setMusicTracks((list) => {
+        const sel = list.findIndex((m) => m.id === selectedMusicIdRef.current);
+        if (musicPickModeRef.current === "replace" && sel >= 0) {
+          const next = [...list];
+          next[sel] = { ...seg, volume: list[sel].volume };
+          return next;
+        }
+        // Earlier songs already fill the reel → shorten the last one to make room.
+        const next = [...list];
+        const total = musicPartsTotalMs(next, totalMsRef.current);
+        const lastIdx = next.length - 1;
+        if (lastIdx >= 0 && total >= totalMsRef.current - MIN_MUSIC_PART_MS) {
+          const offsets = musicSegmentOffsets(next, totalMsRef.current);
+          const lastPart = segmentPart(
+            next[lastIdx],
+            totalMsRef.current - offsets[lastIdx],
+          );
+          const keep = Math.max(MIN_MUSIC_PART_MS, Math.round(lastPart.len / 2));
+          next[lastIdx] = { ...next[lastIdx], startMs: lastPart.start, endMs: lastPart.start + keep };
+        }
+        return [...next, seg];
+      });
+      setSelectedMusicId(seg.id);
+      setMusicPickMode(null);
+      setPlaying(true);
+    },
+    [pushHistory],
+  );
+
   const pickMusic = useCallback(async () => {
     try {
-      pushHistory();
       const result = await DocumentPicker.getDocumentAsync({
         type: ["audio/*"],
         copyToCacheDirectory: true,
@@ -1749,28 +2069,94 @@ export default function EditVideoScreen() {
         asset.uri,
         (asset.name || "music.mp3").split(".").pop() || "mp3",
       );
-      setMusicUri(localMusic);
-      setMusicName(asset.name || t("backgroundMusic"));
-      setPlaying(true);
+      await placeMusic({
+        uri: localMusic,
+        name: asset.name || t("backgroundMusic"),
+        credit: null,
+      });
     } catch (error) {
       Logger.error("Music pick failed:", error);
       showBanner(t("error"), t("failedToSelectMusic"), "error", 2500);
     }
-  }, [pushHistory, showBanner, t]);
+  }, [placeMusic, showBanner, t]);
+
+  /** Free library pick. Copies into cache so removing the download later can't break export. */
+  const applyLibraryTrack = useCallback(
+    async (track: DownloadedTrack) => {
+      setMusicLibraryOpen(false);
+      try {
+        const cacheDir = FileSystem.cacheDirectory;
+        if (!cacheDir) throw new Error("Cache directory unavailable");
+        const dest = `${cacheDir}media-edit-music-${Date.now()}.mp3`;
+        await FileSystem.copyAsync({ from: track.localUri, to: dest });
+        await placeMusic({
+          uri: dest,
+          name: `${track.title} · ${track.artist}`,
+          credit: trackCredit(track),
+        });
+      } catch (error) {
+        Logger.error("Library music apply failed:", error);
+        showBanner(t("error"), t("failedToSelectMusic"), "error", 2500);
+      }
+    },
+    [placeMusic, showBanner, t],
+  );
+
+  /** Pauses the editor preview so the library's track preview isn't mixed with it. */
+  const openMusicLibrary = useCallback(() => {
+    setPlaying(false);
+    setMusicLibraryOpen(true);
+  }, []);
+
+  const removeSelectedMusic = useCallback(() => {
+    const id = selectedMusicIdRef.current;
+    pushHistory();
+    setMusicTracks((list) => {
+      const idx = list.findIndex((m) => m.id === id);
+      if (idx < 0) return list;
+      const next = list.filter((m) => m.id !== id);
+      setMusicRepeatId((cur) => (cur === id ? null : cur));
+      setSelectedMusicId(next[Math.max(0, idx - 1)]?.id ?? null);
+      return next;
+    });
+    setMusicPickMode(null);
+  }, [pushHistory]);
+
+  /** Drag-and-drop on the song chips: new play order. */
+  const reorderMusic = useCallback(
+    (orderedIds: string[]) => {
+      pushHistory();
+      setMusicTracks((list) => {
+        const byId = new Map(list.map((m) => [m.id, m]));
+        const next = orderedIds
+          .map((id) => byId.get(id))
+          .filter((m): m is MusicSegment => !!m);
+        return next.length === list.length ? next : list;
+      });
+    },
+    [pushHistory],
+  );
+
+  /** Change the selected song's part / volume (no history — callers push it). */
+  const updateSelectedMusic = useCallback((patch: Partial<MusicSegment>) => {
+    const id = selectedMusicIdRef.current;
+    setMusicTracks((list) =>
+      list.map((m) => (m.id === id ? { ...m, ...patch } : m)),
+    );
+  }, []);
 
   // ── Clips: add (gallery / camera), reorder, remove ────────────────
 
-  /** Returns a reason the user can't add another clip, or null. */
+  /**
+   * Returns a reason the user can't add another clip, or null. Length is NOT
+   * checked here — add freely; Save / Next checks the final reel.
+   */
   const clipAddBlocker = useCallback((): string | null => {
-    const list = clipsRef.current;
-    if (list.length >= MAX_EDITOR_CLIPS) {
+    if (clipsRef.current.length >= MAX_EDITOR_CLIPS) {
       return t("clipsLimitReached", { max: MAX_EDITOR_CLIPS });
     }
-    if (maxClipMs - totalClipsMs(list) < MIN_CLIP_MS) {
-      return t("clipsNoTimeLeft", { max_seconds: maxSeconds });
-    }
     return null;
-  }, [maxClipMs, maxSeconds, t]);
+  }, [t]);
 
   const appendClips = useCallback(
     async (
@@ -1781,28 +2167,29 @@ export default function EditVideoScreen() {
       setAddingClips(true);
       const added: EditorClip[] = [];
       let failed = 0;
-      let outOfTime = 0;
-      let shortened = false;
-      let budget = maxClipMs - totalClipsMs(clipsRef.current);
       // Original audio muted for every clip → new clips come in muted too
       const inheritMute =
         clipsRef.current.length > 0 && clipsRef.current.every((c) => c.muted);
       for (const asset of assets) {
         if (!asset.uri) continue;
         if (clipsRef.current.length + added.length >= MAX_EDITOR_CLIPS) break;
-        if (budget < MIN_CLIP_MS) {
-          outOfTime += 1;
-          continue;
-        }
         try {
-          const clip = await prepareEditorClip({
-            uri: asset.uri,
-            fileName: asset.fileName,
-            sourceType: type,
-            budgetMs: budget,
-          });
-          if (clip.trimEndMs < clip.sourceDurationMs) shortened = true;
-          budget -= clipLengthMs(clip);
+          const isPhoto = asset.type === "image";
+          // Whole videos / default photo length — the user trims afterwards.
+          const clip = isPhoto
+            ? await prepareImageClip({
+                uri: asset.uri,
+                width: asset.width,
+                height: asset.height,
+                sourceType: type,
+                budgetMs: Number.POSITIVE_INFINITY,
+              })
+            : await prepareEditorClip({
+                uri: asset.uri,
+                fileName: asset.fileName,
+                sourceType: type,
+                budgetMs: Number.POSITIVE_INFINITY,
+              });
           added.push(inheritMute ? { ...clip, muted: true } : clip);
         } catch (error) {
           Logger.error("Add clip failed:", error);
@@ -1821,23 +2208,9 @@ export default function EditVideoScreen() {
 
       if (failed > 0) {
         showBanner(t("error"), t("failedToAddClip"), "error", 3000);
-      } else if (outOfTime > 0) {
-        showBanner(
-          t("trimVideo"),
-          t("clipsNoTimeLeft", { max_seconds: maxSeconds }),
-          "warning",
-          4000,
-        );
-      } else if (shortened) {
-        showBanner(
-          t("trimVideo"),
-          t("clipsShortenedToFit", { max_seconds: maxSeconds }),
-          "info",
-          3500,
-        );
       }
     },
-    [loadThumbnail, maxClipMs, maxSeconds, pushSnapshot, showBanner, t],
+    [loadThumbnail, pushSnapshot, showBanner, t],
   );
 
   const addClipsFromGallery = useCallback(async () => {
@@ -1853,7 +2226,7 @@ export default function EditVideoScreen() {
     setPlaying(false);
     try {
       const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ["videos"],
+        mediaTypes: ["videos", "images"],
         allowsMultipleSelection: true,
         orderedSelection: true,
         selectionLimit: Math.max(1, MAX_EDITOR_CLIPS - clipsRef.current.length),
@@ -1878,7 +2251,7 @@ export default function EditVideoScreen() {
     t,
   ]);
 
-  const addClipFromCamera = useCallback(async () => {
+  const addClipFromCamera = useCallback(async (mode: "video" | "photo" = "video") => {
     dismissKeyboard();
     const blocked = clipAddBlocker();
     if (blocked) {
@@ -1887,16 +2260,19 @@ export default function EditVideoScreen() {
     }
     const hasPermission = await handleCameraPermission();
     if (!hasPermission) return;
-    const remainingMs = maxClipMs - totalClipsMs(clipsRef.current);
     const snap = currentSnapshot();
     setPlaying(false);
     try {
-      const result = await ImagePicker.launchCameraAsync({
-        mediaTypes: ["videos"],
-        quality: 1,
-        videoMaxDuration: Math.max(1, Math.floor(remainingMs / 1000)),
-        ...IOS_PICKER_COMPAT,
-      });
+      const result = await ImagePicker.launchCameraAsync(
+        mode === "photo"
+          ? { mediaTypes: ["images"], quality: 1, ...IOS_PICKER_COMPAT }
+          : {
+              mediaTypes: ["videos"],
+              quality: 1,
+              videoMaxDuration: Math.max(1, Math.floor(maxSeconds)),
+              ...IOS_PICKER_COMPAT,
+            },
+      );
       if (!result.canceled && result.assets?.[0]) {
         await appendClips([result.assets[0]], "camera", snap);
       }
@@ -1911,7 +2287,7 @@ export default function EditVideoScreen() {
     clipAddBlocker,
     currentSnapshot,
     dismissKeyboard,
-    maxClipMs,
+    maxSeconds,
     showBanner,
     t,
   ]);
@@ -1964,7 +2340,7 @@ export default function EditVideoScreen() {
     [pushHistory],
   );
 
-  /** "+" tile → native chooser (action sheet on iOS, dialog on Android). */
+  /** "+" tile → add-clip sheet (gallery / record / photo). */
   const openAddClipChooser = useCallback(() => {
     dismissKeyboard();
     const blocked = clipAddBlocker();
@@ -1972,40 +2348,36 @@ export default function EditVideoScreen() {
       showBanner(t("trimVideo"), blocked, "warning", 3500);
       return;
     }
-    const gallery = () => void addClipsFromGallery();
-    const camera = () => void addClipFromCamera();
-    if (Platform.OS === "ios") {
-      ActionSheetIOS.showActionSheetWithOptions(
-        {
-          title: t("addClip"),
-          options: [t("clipsGallery"), t("clipsCamera"), t("cancel")],
-          cancelButtonIndex: 2,
-        },
-        (i) => {
-          if (i === 0) gallery();
-          else if (i === 1) camera();
-        },
-      );
-      return;
-    }
-    Alert.alert(
-      t("addClip"),
-      undefined,
-      [
-        { text: t("cancel"), style: "cancel" },
-        { text: t("clipsCamera"), onPress: camera },
-        { text: t("clipsGallery"), onPress: gallery },
-      ],
-      { cancelable: true },
+    setAddClipOpen(true);
+  }, [clipAddBlocker, dismissKeyboard, showBanner, t]);
+
+  const onAddClipSource = useCallback(
+    (source: AddClipSource) => {
+      setAddClipOpen(false);
+      // Pickers can't present while the sheet's Modal is still dismissing (iOS).
+      setTimeout(() => {
+        if (source === "gallery") void addClipsFromGallery();
+        else void addClipFromCamera(source === "takePhoto" ? "photo" : "video");
+      }, 400);
+    },
+    [addClipFromCamera, addClipsFromGallery],
+  );
+
+  /** Photo clip length (Trim → open a photo). */
+  const setSelectedPhotoDuration = useCallback((ms: number) => {
+    const list = clipsRef.current;
+    const idx = list.findIndex((c) => c.id === editingClipIdRef.current);
+    const clip = list[idx];
+    if (!clip || !isImageClip(clip)) return;
+    const end = Math.round(
+      Math.min(IMAGE_CLIP_MAX_MS, Math.max(IMAGE_CLIP_MIN_MS, ms)),
     );
-  }, [
-    addClipFromCamera,
-    addClipsFromGallery,
-    clipAddBlocker,
-    dismissKeyboard,
-    showBanner,
-    t,
-  ]);
+    if (end === clip.trimEndMs) return;
+    const updated = [...list];
+    updated[idx] = { ...clip, trimStartMs: 0, trimEndMs: end };
+    clipsRef.current = updated;
+    setClips(updated);
+  }, []);
 
   // ── Stickers ──────────────────────────────────────────────────────
 
@@ -2232,15 +2604,16 @@ export default function EditVideoScreen() {
     setPlaying(false);
     playingRef.current = false;
     await releasePlayers();
-    try {
-      await musicSoundRef.current?.pauseAsync();
-    } catch {}
+    for (const snd of musicSoundsRef.current.values()) {
+      snd.pauseAsync().catch(() => {});
+    }
 
     const single = clips.length === 1 ? clips[0] : null;
     const hasEdits =
       !single ||
+      isImageClip(single) ||
       aspect !== "original" ||
-      !!musicUri ||
+      musicTracks.length > 0 ||
       mutedClipCount > 0 ||
       !!overlayText.trim() ||
       stickers.length > 0 ||
@@ -2303,6 +2676,7 @@ export default function EditVideoScreen() {
         height: hasEdits ? canvasSize.height : Math.round(videoSize.height),
         edited: hasEdits,
         savedToGallery,
+        musicCredit: musicCreditText(musicTracks),
       });
       router.back();
       return;
@@ -2332,6 +2706,9 @@ export default function EditVideoScreen() {
         durationSeconds: String(clipDurationSeconds),
         ...(widthParam ? { width: widthParam } : {}),
         ...(heightParam ? { height: heightParam } : {}),
+        ...(musicCreditText(musicTracks)
+          ? { musicCredit: encodeURIComponent(musicCreditText(musicTracks)!) }
+          : {}),
       },
     });
   }, [
@@ -2344,7 +2721,7 @@ export default function EditVideoScreen() {
     exporting,
     isSaveMode,
     maxSeconds,
-    musicUri,
+    musicTracks,
     mutedClipCount,
     overlayText,
     params.fileName,
@@ -2520,6 +2897,19 @@ export default function EditVideoScreen() {
   }));
 
   const busy = exporting || savingToGallery;
+  const selectedMusicName = selectedMusic ? splitMusicName(selectedMusic) : null;
+  const selectedMusicPart = selectedMusic
+    ? segmentPart(
+        selectedMusic,
+        totalMs - (musicSegmentOffsets(musicTracks, totalMs)[selectedMusicIndex] ?? 0),
+      )
+    : null;
+  // White line on the song strip: where in the selected song's part we are now
+  const selectedMusicSlot = musicSlotAt(musicSchedule, reelPlayheadMs);
+  const selectedMusicPlayheadMs =
+    selectedMusicSlot && selectedMusicSlot.segId === selectedMusic?.id
+      ? reelPlayheadMs - selectedMusicSlot.at
+      : null;
   const canUndo = history.length > 0;
   const tools: {
     key: Exclude<EditorTool, null>;
@@ -2601,6 +2991,15 @@ export default function EditVideoScreen() {
                 pointerEvents="none"
               />
             ))}
+            {activeImageUri ? (
+              // Export letterboxes photos into the frame — preview matches.
+              <ExpoImage
+                source={{ uri: activeImageUri }}
+                style={[styles.videoLayer, styles.photoLayer]}
+                contentFit="contain"
+                pointerEvents="none"
+              />
+            ) : null}
 
             <View style={styles.playOverlay} pointerEvents="box-none">
               <TouchableOpacity
@@ -2834,7 +3233,7 @@ export default function EditVideoScreen() {
                   disabled={busy}
                   onDone={() => setEditingClipId(null)}
                   onSplit={() => splitSelectedClip(editingClip.id)}
-                  onCut={(outer) => cutSelectedClip(editingClip.id, outer)}
+                  onReset={() => resetClip(editingClip.id)}
                   onToggleMute={() => toggleClipMuted(editingClip.id)}
                   onRemove={() => removeClip(editingClip.id)}
                   onTrimBegin={onTrimSlideStart}
@@ -2844,6 +3243,8 @@ export default function EditVideoScreen() {
                   onScrubBegin={onScrubBegin}
                   onScrub={onScrub}
                   onScrubEnd={onScrubEnd}
+                  onImageDurationBegin={pushHistory}
+                  onImageDurationChange={setSelectedPhotoDuration}
                 />
               ) : null}
 
@@ -2854,10 +3255,7 @@ export default function EditVideoScreen() {
                     thumbs={thumbs}
                     totalMs={totalMs}
                     maxMs={maxClipMs}
-                    canAdd={
-                      clips.length < MAX_EDITOR_CLIPS &&
-                      maxClipMs - totalMs >= MIN_CLIP_MS
-                    }
+                    canAdd={clips.length < MAX_EDITOR_CLIPS}
                     adding={addingClips}
                     disabled={busy}
                     formatMs={formatMs}
@@ -2867,7 +3265,7 @@ export default function EditVideoScreen() {
                     onMove={moveClip}
                     onReorder={reorderClips}
                   />
-                  {maxClipMs - totalMs < MIN_CLIP_MS ? (
+                  {totalMs > maxClipMs + 50 ? (
                     <Text style={styles.panelHint}>
                       {t("reelTrimMaxHint", { max_seconds: maxSeconds })}
                     </Text>
@@ -2917,64 +3315,186 @@ export default function EditVideoScreen() {
 
               {activeTool === "music" ? (
                 <>
-                  <Text style={styles.panelTitle}>{t("backgroundMusic")}</Text>
-                  <View style={styles.musicRow}>
-                    <TouchableOpacity
-                      style={styles.musicBtn}
-                      onPress={pickMusic}
-                      disabled={busy}
-                      activeOpacity={0.85}
-                    >
-                      <MaterialIcons
-                        name="library-music"
-                        size={moderateWidthScale(18)}
-                        color={theme.buttonText}
-                      />
-                      <Text style={styles.musicBtnText}>
-                        {musicUri ? t("changeMusic") : t("selectMusic")}
-                      </Text>
-                    </TouchableOpacity>
-                    {musicUri ? (
+                  <View style={styles.musicTitleRow}>
+                    <Text style={styles.panelTitle}>{t("backgroundMusic")}</Text>
+                    {musicPickMode && musicTracks.length > 0 ? (
                       <TouchableOpacity
-                        onPress={() => {
-                          pushHistory();
-                          setMusicUri(null);
-                          setMusicName(null);
-                        }}
+                        onPress={() => setMusicPickMode(null)}
                         disabled={busy}
-                        hitSlop={8}
+                        hitSlop={12}
                       >
-                        <MaterialIcons
-                          name="close"
-                          size={moderateWidthScale(24)}
-                          color={theme.white}
-                        />
+                        <Text style={styles.musicCancelText}>{t("cancel")}</Text>
                       </TouchableOpacity>
                     ) : null}
                   </View>
-                  {musicName ? (
-                    <Text style={styles.musicName} numberOfLines={1}>
-                      {musicName}
-                    </Text>
-                  ) : null}
-                  {musicUri ? (
-                    <>
-                      <Text style={styles.label}>
-                        {t("musicVolume")}: {Math.round(musicVolume * 100)}%
-                      </Text>
-                      <Slider
-                        minimumValue={0}
-                        maximumValue={1}
-                        value={musicVolume}
-                        onSlidingStart={() => pushHistory()}
-                        onValueChange={setMusicVolume}
-                        minimumTrackTintColor={theme.selectCard}
-                        maximumTrackTintColor={theme.white15}
-                        thumbTintColor={theme.selectCard}
+                  {musicTracks.length === 0 || musicPickMode ? (
+                    <View style={[styles.musicCard, styles.musicAddCard]}>
+                      <TouchableOpacity
+                        style={styles.musicAddMain}
+                        onPress={openMusicLibrary}
                         disabled={busy}
+                        activeOpacity={0.75}
+                        accessibilityRole="button"
+                        accessibilityLabel={t("musicAddTitle")}
+                      >
+                        <MaterialIcons
+                          name="library-music"
+                          size={moderateWidthScale(20)}
+                          color={theme.orangeBrown}
+                        />
+                        <View style={styles.musicCardInfo}>
+                          <Text style={styles.musicCardTitle} numberOfLines={1}>
+                            {t("musicAddTitle")}
+                          </Text>
+                          <Text style={styles.musicCardSub} numberOfLines={1}>
+                            {t("musicAddSub")}
+                          </Text>
+                        </View>
+                        <MaterialIcons
+                          name="chevron-right"
+                          size={moderateWidthScale(22)}
+                          color={theme.white70}
+                        />
+                      </TouchableOpacity>
+                      <View style={styles.musicAddDivider} />
+                      <TouchableOpacity
+                        style={styles.musicPhoneBtn}
+                        onPress={() => void pickMusic()}
+                        disabled={busy}
+                        activeOpacity={0.75}
+                        accessibilityRole="button"
+                        accessibilityLabel={t("musicFromPhone")}
+                      >
+                        <MaterialIcons
+                          name="folder-open"
+                          size={moderateWidthScale(20)}
+                          color={theme.white}
+                        />
+                        <Text style={styles.musicPhoneText}>
+                          {t("musicPhoneShort")}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  ) : (
+                    <>
+                      <MusicSongChips
+                        songs={musicTracks.map((m) => ({
+                          id: m.id,
+                          title: splitMusicName(m).title,
+                        }))}
+                        selectedId={selectedMusic?.id ?? null}
+                        canAdd={musicTracks.length < MAX_MUSIC_SEGMENTS}
+                        disabled={busy}
+                        onSelect={selectMusicSong}
+                        onAdd={() => setMusicPickMode("add")}
+                        onReorder={reorderMusic}
                       />
+                      {musicTracks.length > 1 ? (
+                        <Text style={[styles.panelHint, styles.musicReorderHint]}>
+                          {t("musicReorderHint")}
+                        </Text>
+                      ) : null}
+
+                      {selectedMusic && selectedMusicName ? (
+                        <>
+                          <View style={styles.musicCard}>
+                            <MaterialIcons
+                              name="music-note"
+                              size={moderateWidthScale(18)}
+                              color={theme.orangeBrown}
+                            />
+                            <View style={styles.musicCardInfo}>
+                              <Text style={styles.musicCardTitle} numberOfLines={1}>
+                                {selectedMusicName.title}
+                              </Text>
+                              {selectedMusicName.artist ? (
+                                <Text style={styles.musicCardSub} numberOfLines={1}>
+                                  {selectedMusicName.artist}
+                                </Text>
+                              ) : null}
+                            </View>
+                            <TouchableOpacity
+                              onPress={() => setMusicPickMode("replace")}
+                              disabled={busy}
+                              hitSlop={10}
+                              accessibilityLabel={t("changeMusic")}
+                            >
+                              <MaterialIcons
+                                name="swap-horiz"
+                                size={moderateWidthScale(22)}
+                                color={theme.white}
+                              />
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              onPress={removeSelectedMusic}
+                              disabled={busy}
+                              hitSlop={10}
+                              accessibilityLabel={t("remove")}
+                            >
+                              <MaterialIcons
+                                name="delete-outline"
+                                size={moderateWidthScale(22)}
+                                color={theme.white70}
+                              />
+                            </TouchableOpacity>
+                          </View>
+
+                          {selectedMusicPart && selectedMusic.durationMs > 0 ? (
+                            <View style={styles.musicTrimWrap}>
+                              <MusicTrimmer
+                                seed={selectedMusic.uri}
+                                musicDurationMs={selectedMusic.durationMs}
+                                startMs={selectedMusicPart.start}
+                                endMs={selectedMusicPart.end}
+                                playheadMs={selectedMusicPlayheadMs}
+                                disabled={busy}
+                                onDragStart={pushHistory}
+                                onChange={(start, end) =>
+                                  updateSelectedMusic({ startMs: start, endMs: end })
+                                }
+                              />
+                            </View>
+                          ) : null}
+
+                          <Text style={styles.label}>
+                            {t("musicVolume")}: {Math.round(selectedMusic.volume * 100)}%
+                          </Text>
+                          <Slider
+                            minimumValue={0}
+                            maximumValue={1}
+                            value={selectedMusic.volume}
+                            onSlidingStart={() => pushHistory()}
+                            onValueChange={(v) => updateSelectedMusic({ volume: v })}
+                            minimumTrackTintColor={theme.selectCard}
+                            maximumTrackTintColor={theme.white15}
+                            thumbTintColor={theme.selectCard}
+                            disabled={busy}
+                          />
+                        </>
+                      ) : null}
+
+                      <View style={styles.musicCoverageWrap}>
+                        <MusicCoverage
+                          videoMs={totalMs}
+                          slots={musicSchedule}
+                          selectedIndex={selectedMusicIndex}
+                          partsTotalMs={musicPartsMs}
+                          repeatIndex={musicTracks.findIndex((m) => m.id === musicRepeatId)}
+                          playheadMs={reelPlayheadMs}
+                          disabled={busy}
+                          onSelect={(i) => {
+                            const m = musicTracks[i];
+                            if (m) selectMusicSong(m.id);
+                          }}
+                          onToggleLoop={() => {
+                            pushHistory();
+                            const id = selectedMusic?.id ?? null;
+                            setMusicRepeatId((cur) => (cur === id ? null : id));
+                          }}
+                        />
+                      </View>
                     </>
-                  ) : null}
+                  )}
                   <View style={styles.rowBetween}>
                     <Text style={styles.label}>{t("muteOriginalAudio")}</Text>
                     <Switch
@@ -3279,7 +3799,11 @@ export default function EditVideoScreen() {
 
       {busy ? (
         <View style={styles.busyOverlay}>
-          <ActivityIndicator size="large" color={theme.white} />
+          <ActivityIndicator
+            size="large"
+            color={theme.white}
+            style={styles.busySpinner}
+          />
           <Text style={styles.progressText}>
             {savingToGallery
               ? t("savingVideo")
@@ -3288,6 +3812,26 @@ export default function EditVideoScreen() {
           <Text style={styles.progressHint}>{t("exportKeepAppOpen")}</Text>
         </View>
       ) : null}
+
+      <AddClipSheet
+        visible={addClipOpen}
+        timeLabel={
+          totalMs > maxClipMs + 50
+            ? t("addClipOverLimit", {
+                time: formatMs(totalMs - maxClipMs),
+                max: formatMs(maxClipMs),
+              })
+            : t("addClipTimeLeft", { time: formatMs(maxClipMs - totalMs) })
+        }
+        onClose={() => setAddClipOpen(false)}
+        onPick={onAddClipSource}
+      />
+
+      <MusicLibrarySheet
+        visible={musicLibraryOpen}
+        onClose={() => setMusicLibraryOpen(false)}
+        onSelect={(track) => void applyLibraryTrack(track)}
+      />
     </View>
   );
 }

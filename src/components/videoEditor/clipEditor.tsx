@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useRef } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
+import Slider from "@react-native-community/slider";
 import { useTranslation } from "react-i18next";
 import { useTheme } from "@/src/hooks/hooks";
 import { Theme } from "@/src/theme/colors";
@@ -10,23 +11,27 @@ import {
   moderateHeightScale,
   moderateWidthScale,
 } from "@/src/theme/dimensions";
-import ClipTrimmer, { type TrimEdge } from "./clipTrimmer";
+import ClipTrimmer, { formatPrecise, type TrimEdge } from "./clipTrimmer";
 import {
   FILMSTRIP_FRAMES,
+  IMAGE_CLIP_MAX_MS,
+  IMAGE_CLIP_MIN_MS,
+  MIN_CLIP_MS,
   clipLengthMs,
+  isImageClip,
   sourceToViewMs,
   viewDurationMs,
   viewToSourceMs,
-  type CutRange,
   type EditorClip,
 } from "./editorModel";
 import { formatVideoDuration } from "@/src/utils/videoDuration";
 
 /**
- * Level 2 of the trim tool: one clip at a time (Instagram "trim clip").
- * Handles trim, the white playhead picks the split point, and every
- * action sits in one labelled toolbar. Cut removes the part between the
- * handles: it drops out of the strip and the rest of the clip stays.
+ * Level 2 of the trim tool: one clip at a time, CapCut / Instagram Edits
+ * style — no modes. The strip always shows the orange trim ends and the
+ * white line; tools act on them (Split at the white line, Mute, Delete),
+ * and one full-width Done closes it. Removing a middle part = Split, then
+ * delete the piece. Photos get a duration picker instead of the strip.
  *
  * The trimmer works on a "view" of the source with cut parts taken out;
  * everything going in or out of it is mapped here, so the screen only
@@ -38,15 +43,14 @@ type Props = {
   count: number;
   frames?: (string | null)[];
   maxLengthMs: number;
+  /** White line, SOURCE ms (null when it isn't on this clip). */
   playheadMs: number | null;
   disabled: boolean;
   onDone: () => void;
+  /** Split at the white line. */
   onSplit: () => void;
-  /**
-   * Remove the part between the handles; `outer` is the window to open
-   * back up to afterwards (SOURCE ms).
-   */
-  onCut: (outer: CutRange) => void;
+  /** Back to the whole clip (trim + removed parts undone). */
+  onReset: () => void;
   /** Mute / unmute this clip's own sound. */
   onToggleMute: () => void;
   onRemove: () => void;
@@ -58,7 +62,13 @@ type Props = {
   onScrubBegin: () => void;
   onScrub: (ms: number) => void;
   onScrubEnd: () => void;
+  /** Photo clips: how long the photo shows. */
+  onImageDurationBegin: () => void;
+  onImageDurationChange: (ms: number) => void;
 };
+
+/** Quick picks for photo length (seconds). */
+const PHOTO_PRESETS_S = [2, 3, 5, 7, 10];
 
 /** "1.2s" under a minute (Instagram style), "1:05.3" above. */
 function formatClipLength(ms: number): string {
@@ -76,34 +86,55 @@ const createStyles = (theme: Theme) =>
       flexDirection: "row",
       alignItems: "center",
       justifyContent: "space-between",
+      minHeight: heightScale(32),
     },
     title: {
       fontSize: fontSize.size13,
       fontFamily: fonts.fontBold,
       color: theme.white,
     },
-    doneBtn: {
-      height: heightScale(34),
-      paddingHorizontal: moderateWidthScale(14),
-      borderRadius: moderateWidthScale(17),
-      backgroundColor: theme.buttonBack,
+    resetBtn: {
       flexDirection: "row",
       alignItems: "center",
       gap: moderateWidthScale(4),
+      paddingHorizontal: moderateWidthScale(10),
+      height: heightScale(30),
+      borderRadius: heightScale(15),
+      borderWidth: 1,
+      borderColor: theme.white15,
     },
-    doneText: {
+    resetText: {
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontMedium,
+      color: theme.white,
+    },
+    lengthRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      marginTop: moderateHeightScale(6),
+    },
+    edgeTime: {
+      fontSize: fontSize.size11,
+      fontFamily: fonts.fontMedium,
+      color: theme.white70,
+      fontVariant: ["tabular-nums"],
+      minWidth: moderateWidthScale(52),
+    },
+    edgeTimeEnd: { textAlign: "right" },
+    lengthPill: {
+      paddingHorizontal: moderateWidthScale(10),
+      paddingVertical: moderateHeightScale(3),
+      borderRadius: moderateWidthScale(10),
+      backgroundColor: theme.white15,
+    },
+    lengthText: {
       fontSize: fontSize.size13,
-      fontFamily: fonts.fontBold,
-      color: theme.buttonText,
-    },
-    length: {
-      alignSelf: "center",
-      marginTop: moderateHeightScale(2),
-      fontSize: fontSize.size14,
       fontFamily: fonts.fontBold,
       color: theme.white,
       fontVariant: ["tabular-nums"],
     },
+    overLimit: { color: theme.link },
     hint: {
       textAlign: "center",
       marginTop: moderateHeightScale(8),
@@ -111,36 +142,78 @@ const createStyles = (theme: Theme) =>
       fontFamily: fonts.fontRegular,
       color: theme.white70,
     },
-    overLimit: {
-      color: theme.link,
-    },
     hintOverLimit: {
+      color: theme.link,
       fontFamily: fonts.fontBold,
     },
-    toolbar: {
+    tools: {
       flexDirection: "row",
-      justifyContent: "space-around",
-      marginTop: moderateHeightScale(8),
+      justifyContent: "center",
+      gap: moderateWidthScale(10),
+      marginTop: moderateHeightScale(10),
     },
-    action: {
+    tool: {
       flex: 1,
-      minHeight: heightScale(48),
+      maxWidth: moderateWidthScale(110),
+      minHeight: heightScale(56),
+      borderRadius: moderateWidthScale(12),
+      backgroundColor: theme.white15,
       alignItems: "center",
       justifyContent: "center",
-      gap: moderateHeightScale(2),
+      gap: moderateHeightScale(3),
     },
-    actionDisabled: {
-      opacity: 0.35,
-    },
-    actionLabel: {
+    toolDisabled: { opacity: 0.35 },
+    toolLabel: {
       fontSize: fontSize.size11,
       fontFamily: fonts.fontMedium,
       color: theme.white,
     },
-    actionLabelActive: {
+    toolLabelActive: {
       color: theme.selectCard,
       fontFamily: fonts.fontBold,
     },
+    doneBtn: {
+      marginTop: moderateHeightScale(12),
+      minHeight: heightScale(46),
+      borderRadius: moderateWidthScale(14),
+      backgroundColor: theme.buttonBack,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: moderateWidthScale(6),
+    },
+    doneText: {
+      fontSize: fontSize.size14,
+      fontFamily: fonts.fontBold,
+      color: theme.buttonText,
+    },
+    photoPresets: {
+      flexDirection: "row",
+      justifyContent: "center",
+      gap: moderateWidthScale(8),
+      marginTop: moderateHeightScale(10),
+    },
+    preset: {
+      minWidth: moderateWidthScale(48),
+      height: heightScale(34),
+      paddingHorizontal: moderateWidthScale(10),
+      borderRadius: heightScale(17),
+      borderWidth: 1,
+      borderColor: theme.white15,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    presetActive: {
+      backgroundColor: theme.buttonBack,
+      borderColor: theme.buttonBack,
+    },
+    presetText: {
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontBold,
+      color: theme.white,
+      fontVariant: ["tabular-nums"],
+    },
+    photoSlider: { marginTop: moderateHeightScale(6) },
   });
 
 export default function ClipEditor({
@@ -153,7 +226,7 @@ export default function ClipEditor({
   disabled,
   onDone,
   onSplit,
-  onCut,
+  onReset,
   onToggleMute,
   onRemove,
   onTrimBegin,
@@ -163,15 +236,23 @@ export default function ClipEditor({
   onScrubBegin,
   onScrub,
   onScrubEnd,
+  onImageDurationBegin,
+  onImageDurationChange,
 }: Props) {
   const { colors } = useTheme();
   const theme = colors as Theme;
   const styles = useMemo(() => createStyles(theme), [theme]);
   const { t } = useTranslation();
   const multi = count > 1;
+  const isPhoto = isImageClip(clip);
   const lengthMs = clipLengthMs(clip);
   // e.g. a full long auto reel source that still has to be trimmed down
   const overLimit = lengthMs > maxLengthMs + 50;
+  const edited =
+    !isPhoto &&
+    (clip.trimStartMs > 0 ||
+      clip.trimEndMs < clip.sourceDurationMs ||
+      (clip.cuts?.length ?? 0) > 0);
 
   // ── Trimmer view (cut parts taken out of the source)
   const cutsKey = (clip.cuts ?? []).map((c) => `${c.startMs}-${c.endMs}`).join(",");
@@ -228,33 +309,39 @@ export default function ClipEditor({
     [onScrub],
   );
 
-  const actions: {
+  // Split needs the white line clear of both trim ends
+  const canSplit =
+    viewPlayheadMs != null &&
+    viewPlayheadMs - viewClip.trimStartMs >= MIN_CLIP_MS &&
+    viewClip.trimEndMs - viewPlayheadMs >= MIN_CLIP_MS;
+
+  const tools: {
     key: string;
     icon: keyof typeof MaterialIcons.glyphMap;
     label: string;
     onPress: () => void;
     enabled: boolean;
-    /** Toggle that's on (e.g. clip muted) — drawn in the accent colour */
     active?: boolean;
   }[] = [
-    // Split hidden for now — not needed yet.
-    // { key: "split", icon: "vertical-split", label: t("splitClip"), onPress: onSplit, enabled: true },
-    {
-      key: "cut",
-      icon: "content-cut",
-      label: t("cutClip"),
-      // Remove the picked part from the FULL video; everything else stays
-      onPress: () => onCut({ startMs: 0, endMs: clip.sourceDurationMs }),
-      enabled: true,
-    },
-    {
-      key: "mute",
-      icon: clip.muted ? "volume-off" : "volume-up",
-      label: clip.muted ? t("clipMuted") : t("muteClip"),
-      onPress: onToggleMute,
-      enabled: true,
-      active: !!clip.muted,
-    },
+    ...(!isPhoto
+      ? [
+          {
+            key: "split",
+            icon: "call-split" as const,
+            label: t("clipModeSplit"),
+            onPress: onSplit,
+            enabled: canSplit,
+          },
+          {
+            key: "mute",
+            icon: (clip.muted ? "volume-off" : "volume-up") as keyof typeof MaterialIcons.glyphMap,
+            label: clip.muted ? t("clipMuted") : t("muteClip"),
+            onPress: onToggleMute,
+            enabled: true,
+            active: !!clip.muted,
+          },
+        ]
+      : []),
     ...(multi
       ? [
           {
@@ -268,82 +355,156 @@ export default function ClipEditor({
       : []),
   ];
 
+  const hintText = overLimit
+    ? t("clipTrimToFit", { max: formatVideoDuration(maxLengthMs / 1000) })
+    : isPhoto
+      ? t("photoClipHint")
+      : t("clipEditHint");
+
   return (
     <View>
       <View style={styles.header}>
-        <Text style={styles.title}>
+        <Text style={styles.title} numberOfLines={1}>
           {multi ? t("clipLabel", { index: index + 1, count }) : t("trimVideo")}
         </Text>
-        <TouchableOpacity
-          style={styles.doneBtn}
-          onPress={onDone}
-          disabled={disabled}
-          activeOpacity={0.85}
-          hitSlop={6}
-          accessibilityRole="button"
-          accessibilityLabel={t("done")}
-        >
-          <MaterialIcons name="check" size={moderateWidthScale(16)} color={theme.buttonText} />
-          <Text style={styles.doneText}>{t("done")}</Text>
-        </TouchableOpacity>
+        {edited ? (
+          <TouchableOpacity
+            style={styles.resetBtn}
+            onPress={onReset}
+            disabled={disabled}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={t("clipReset")}
+          >
+            <MaterialIcons name="restart-alt" size={moderateWidthScale(15)} color={theme.white} />
+            <Text style={styles.resetText}>{t("clipReset")}</Text>
+          </TouchableOpacity>
+        ) : null}
       </View>
 
-      <Text style={[styles.length, overLimit && styles.overLimit]} accessibilityLabel={t("clipLengthA11y", { length: formatClipLength(lengthMs) })}>
-        {formatClipLength(lengthMs)}
-      </Text>
+      {isPhoto ? (
+        <>
+          <View style={styles.photoPresets}>
+            {PHOTO_PRESETS_S.map((sec) => {
+              const ms = sec * 1000;
+              const active = Math.abs(lengthMs - ms) < 50;
+              return (
+                <TouchableOpacity
+                  key={sec}
+                  style={[styles.preset, active && styles.presetActive]}
+                  onPress={() => {
+                    onImageDurationBegin();
+                    onImageDurationChange(ms);
+                  }}
+                  disabled={disabled}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active, disabled }}
+                >
+                  <Text style={styles.presetText}>{sec}s</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+          <Slider
+            style={styles.photoSlider}
+            minimumValue={IMAGE_CLIP_MIN_MS}
+            maximumValue={IMAGE_CLIP_MAX_MS}
+            step={500}
+            value={lengthMs}
+            onSlidingStart={onImageDurationBegin}
+            onValueChange={onImageDurationChange}
+            minimumTrackTintColor={theme.selectCard}
+            maximumTrackTintColor={theme.white15}
+            thumbTintColor={theme.selectCard}
+            disabled={disabled}
+            accessibilityLabel={t("photoClipDuration")}
+          />
+        </>
+      ) : (
+        <ClipTrimmer
+          clip={viewClip}
+          frames={viewFrames}
+          playheadMs={viewPlayheadMs}
+          disabled={disabled}
+          onTrimBegin={onTrimBegin}
+          onTrimChange={handleTrimChange}
+          onTrimEnd={onTrimEnd}
+          onTrimMove={handleTrimMove}
+          onScrubBegin={onScrubBegin}
+          onScrub={handleScrub}
+          onScrubEnd={onScrubEnd}
+        />
+      )}
 
-      <ClipTrimmer
-        clip={viewClip}
-        frames={viewFrames}
-        playheadMs={viewPlayheadMs}
-        disabled={disabled}
-        onTrimBegin={onTrimBegin}
-        onTrimChange={handleTrimChange}
-        onTrimEnd={onTrimEnd}
-        onTrimMove={handleTrimMove}
-        onScrubBegin={onScrubBegin}
-        onScrub={handleScrub}
-        onScrubEnd={onScrubEnd}
-      />
+      <View style={styles.lengthRow}>
+        <Text style={styles.edgeTime}>
+          {isPhoto ? "" : formatPrecise(viewClip.trimStartMs)}
+        </Text>
+        <View style={styles.lengthPill}>
+          <Text
+            style={[styles.lengthText, overLimit && styles.overLimit]}
+            accessibilityLabel={t("clipLengthA11y", { length: formatClipLength(lengthMs) })}
+          >
+            {formatClipLength(lengthMs)}
+          </Text>
+        </View>
+        <Text style={[styles.edgeTime, styles.edgeTimeEnd]}>
+          {isPhoto ? "" : formatPrecise(viewClip.trimEndMs)}
+        </Text>
+      </View>
 
       <Text
-        style={[styles.hint, overLimit && [styles.overLimit, styles.hintOverLimit]]}
+        style={[styles.hint, overLimit && styles.hintOverLimit]}
         accessibilityLiveRegion="polite"
       >
-        {overLimit
-          ? t("clipTrimToFit", { max: formatVideoDuration(maxLengthMs / 1000) })
-          : t("clipEditorHint")}
+        {hintText}
       </Text>
 
-      <View style={styles.toolbar}>
-        {actions.map((action) => {
-          const enabled = action.enabled && !disabled;
-          return (
-            <TouchableOpacity
-              key={action.key}
-              style={[styles.action, !enabled && styles.actionDisabled]}
-              onPress={action.onPress}
-              disabled={!enabled}
-              activeOpacity={0.7}
-              accessibilityRole={action.active === undefined ? "button" : "switch"}
-              accessibilityLabel={action.key === "mute" ? t("muteClip") : action.label}
-              accessibilityState={{
-                disabled: !enabled,
-                ...(action.active === undefined ? {} : { checked: action.active }),
-              }}
-            >
-              <MaterialIcons
-                name={action.icon}
-                size={moderateWidthScale(22)}
-                color={action.active ? theme.selectCard : theme.white}
-              />
-              <Text style={[styles.actionLabel, action.active && styles.actionLabelActive]}>
-                {action.label}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
+      {tools.length > 0 ? (
+        <View style={styles.tools}>
+          {tools.map((tool) => {
+            const enabled = tool.enabled && !disabled;
+            return (
+              <TouchableOpacity
+                key={tool.key}
+                style={[styles.tool, !enabled && styles.toolDisabled]}
+                onPress={tool.onPress}
+                disabled={!enabled}
+                activeOpacity={0.75}
+                accessibilityRole={tool.active === undefined ? "button" : "switch"}
+                accessibilityLabel={tool.key === "mute" ? t("muteClip") : tool.label}
+                accessibilityHint={tool.key === "split" ? t("clipSplitToolHint") : undefined}
+                accessibilityState={{
+                  disabled: !enabled,
+                  ...(tool.active === undefined ? {} : { checked: tool.active }),
+                }}
+              >
+                <MaterialIcons
+                  name={tool.icon}
+                  size={moderateWidthScale(22)}
+                  color={tool.active ? theme.selectCard : theme.white}
+                />
+                <Text style={[styles.toolLabel, tool.active && styles.toolLabelActive]}>
+                  {tool.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      ) : null}
+
+      <TouchableOpacity
+        style={styles.doneBtn}
+        onPress={onDone}
+        disabled={disabled}
+        activeOpacity={0.85}
+        accessibilityRole="button"
+        accessibilityLabel={t("done")}
+      >
+        <MaterialIcons name="check" size={moderateWidthScale(18)} color={theme.buttonText} />
+        <Text style={styles.doneText}>{t("done")}</Text>
+      </TouchableOpacity>
     </View>
   );
 }
