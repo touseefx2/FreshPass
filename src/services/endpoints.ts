@@ -399,6 +399,8 @@ export const appointmentsEndpoints = {
     `/api/appointments/checkout/${checkoutId}`,
   cancellationPreview: (id: string | number) =>
     `/api/appointments/${id}/cancellation-preview`,
+  reschedulePreview: (id: string | number) =>
+    `/api/appointments/${id}/reschedule-preview`,
   awaitingOutcome: (params?: { per_page?: number; page?: number }) => {
     const q = new URLSearchParams();
     if (params?.per_page != null)
@@ -760,6 +762,8 @@ export const autoReelEndpoints = {
   retry: (id: number | string) => `/api/auto-reels/${id}/retry`,
   /** Make (or re-publish) the reel from a finished auto reel */
   publish: (id: number | string) => `/api/auto-reels/${id}/publish`,
+  /** Video design in `review`: build with the user's slot choices */
+  build: (id: number | string) => `/api/auto-reels/${id}/build`,
 };
 
 /**
