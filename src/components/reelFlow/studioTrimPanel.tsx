@@ -51,6 +51,17 @@ type Props = {
   addingClip: boolean;
   /** Smaller paddings on short screens. */
   compact?: boolean;
+  /** Only these tool buttons (e.g. ["split"] for a plain trim); all when unset */
+  onlyTools?: string[] | null;
+  /**
+   * Just the trimmer and one line ("Keep 0:15 – 0:17") — no Start / End
+   * boxes, no tools (the AI auto reel strip shows the total and "+").
+   */
+  simple?: boolean;
+  /** Simple mode: which clip this is ("Clip 2: …") */
+  clipNumber?: number | null;
+  /** Simple mode: also a Mute button (not for an AI auto reel — always silent) */
+  simpleMute?: boolean;
   onSplit: () => void;
   onReset: () => void;
   onToggleMute: () => void;
@@ -173,6 +184,58 @@ const createStyles = (theme: Theme, compact: boolean) =>
       color: theme.darkGreen,
     },
     toolLabelActive: { color: theme.orangeBrownText },
+    // Simple mode: Split / Remove as one row of small buttons
+    simpleActions: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      justifyContent: "center",
+      gap: moderateWidthScale(10),
+    },
+    simpleAction: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(6),
+      minHeight: 44,
+      paddingHorizontal: moderateWidthScale(16),
+      borderRadius: moderateWidthScale(22),
+      borderWidth: 1.5,
+      borderColor: theme.borderNormal,
+      backgroundColor: theme.white,
+    },
+    simpleActionText: {
+      fontSize: fontSize.size14,
+      fontFamily: fonts.fontBold,
+      color: theme.darkGreen,
+    },
+    simpleRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(10),
+    },
+    simpleLines: { flex: 1, gap: moderateHeightScale(2) },
+    splitChip: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(5),
+      minHeight: 40,
+      paddingHorizontal: moderateWidthScale(12),
+      borderRadius: 20,
+      borderWidth: 1.5,
+      borderColor: theme.borderNormal,
+      backgroundColor: theme.white,
+    },
+    simpleLine: {
+      fontSize: fontSize.size15,
+      fontFamily: fonts.fontBold,
+      color: theme.darkGreen,
+      fontVariant: ["tabular-nums"],
+    },
+    simpleTotal: {
+      fontSize: fontSize.size14,
+      fontFamily: fonts.fontMedium,
+      color: theme.lightGreen,
+      fontVariant: ["tabular-nums"],
+    },
     photoPresets: {
       flexDirection: "row",
       gap: moderateWidthScale(8),
@@ -217,6 +280,10 @@ export default function StudioTrimPanel({
   canAddClip,
   addingClip,
   compact = false,
+  onlyTools = null,
+  simple = false,
+  clipNumber = null,
+  simpleMute = false,
   onSplit,
   onReset,
   onToggleMute,
@@ -312,7 +379,7 @@ export default function StudioTrimPanel({
   const minLabel = minMs ? formatVideoDuration(minMs / 1000) : null;
   const selectedLabel = formatTimecode(multi ? reelTotalMs : lengthMs, overLimit);
 
-  const tools: {
+  const allTools: {
     key: string;
     icon: keyof typeof MaterialIcons.glyphMap;
     label: string;
@@ -360,6 +427,9 @@ export default function StudioTrimPanel({
         ]
       : []),
   ];
+  const tools = onlyTools
+    ? allTools.filter((tool) => onlyTools.includes(tool.key))
+    : allTools;
 
   return (
     <View style={styles.wrap}>
@@ -423,6 +493,85 @@ export default function StudioTrimPanel({
         />
       )}
 
+      {simple ? (
+        <>
+          {/* What this clip keeps (the total is on the strip above) + Split */}
+          <View style={styles.simpleRow}>
+            <View style={styles.simpleLines} accessibilityLiveRegion="polite">
+              <Text style={styles.simpleLine} numberOfLines={1}>
+                {isPhoto
+                  ? t("photoClipHint")
+                  : t(multi ? "flowTrimClipLine" : "flowTrimVideoLine", {
+                      n: clipNumber ?? 1,
+                      length: formatVideoDuration(lengthMs / 1000),
+                      start: formatVideoDuration(viewClip.trimStartMs / 1000),
+                      end: formatVideoDuration(viewClip.trimEndMs / 1000),
+                    })}
+              </Text>
+              {!isPhoto ? (
+                <Text style={styles.simpleTotal}>{t("flowTrimDragHint")}</Text>
+              ) : null}
+            </View>
+            {/* Split where the white line is → two boxes in the strip */}
+            {!isPhoto ? (
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={onSplit}
+                disabled={disabled || !canSplit}
+                hitSlop={4}
+                style={[
+                  styles.splitChip,
+                  (disabled || !canSplit) && styles.toolDisabled,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel={t("flowSplitHere")}
+                accessibilityHint={t("clipSplitToolHint")}
+                accessibilityState={{ disabled: disabled || !canSplit }}
+              >
+                <MaterialIcons
+                  name="content-cut"
+                  size={moderateWidthScale(16)}
+                  color={theme.darkGreen}
+                />
+                <Text style={styles.simpleActionText}>{t("flowSplitShort")}</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+          {simpleMute && !isPhoto ? (
+            <View style={styles.simpleActions}>
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={onToggleMute}
+                disabled={disabled}
+                style={[
+                  styles.simpleAction,
+                  clip.muted && styles.toolActive,
+                  disabled && styles.toolDisabled,
+                ]}
+                accessibilityRole="switch"
+                accessibilityLabel={t("muteClip")}
+                accessibilityState={{ checked: !!clip.muted, disabled }}
+              >
+                <MaterialIcons
+                  name={clip.muted ? "volume-off" : "volume-up"}
+                  size={moderateWidthScale(18)}
+                  color={clip.muted ? theme.selectCard : theme.darkGreen}
+                />
+                <Text
+                  style={[
+                    styles.simpleActionText,
+                    clip.muted && styles.toolLabelActive,
+                  ]}
+                >
+                  {clip.muted ? t("clipMuted") : t("muteClip")}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+        </>
+      ) : null}
+
+      {simple ? null : (
       <View style={styles.timeRow}>
         {!isPhoto ? (
           <View style={styles.timeCol}>
@@ -469,8 +618,10 @@ export default function StudioTrimPanel({
         ) : null}
       </View>
 
+      )}
+
       {/* Short screens keep only the "too long" warning */}
-      {!compact || overLimit ? (
+      {!simple && (!compact || overLimit) ? (
         <Text
           style={[styles.hint, overLimit && styles.hintOver]}
           accessibilityLiveRegion="polite"
@@ -489,6 +640,7 @@ export default function StudioTrimPanel({
         </Text>
       ) : null}
 
+      {simple ? null : (
       <View style={styles.tools}>
         {tools.map((tool) => {
           const enabled = tool.enabled && !disabled;
@@ -526,6 +678,7 @@ export default function StudioTrimPanel({
           );
         })}
       </View>
+      )}
     </View>
   );
 }

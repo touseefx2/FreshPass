@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Alert,
   AppState,
   Modal,
   Platform,
@@ -44,10 +43,10 @@ import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons, MaterialIcons } from "@expo/vector-icons";
 import { useVideoPlayer, VideoView } from "expo-video";
+import { useLoopingMusic } from "@/src/hooks/useLoopingMusic";
 import * as Haptics from "expo-haptics";
 import SkeletonPlaceholder from "react-native-skeleton-placeholder";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import StackHeader from "@/src/components/StackHeader";
 import Button from "@/src/components/button";
 import { useTheme } from "@/src/hooks/hooks";
 import Logger from "@/src/services/logger";
@@ -57,7 +56,11 @@ import {
   listReelTemplates,
 } from "@/src/services/reelsService";
 import { Theme } from "@/src/theme/colors";
-import { iconScale, moderateWidthScale } from "@/src/theme/dimensions";
+import {
+  iconScale,
+  moderateHeightScale,
+  moderateWidthScale,
+} from "@/src/theme/dimensions";
 import { fontSize } from "@/src/theme/fonts";
 import type { ReelCredits } from "@/src/types/reels";
 import type {
@@ -81,6 +84,12 @@ import {
   SIDE_SCALE,
   SKELETON_BG,
   SKELETON_HIGHLIGHT,
+  VIDEO_SKELETON_BG,
+  VIDEO_SKELETON_HIGHLIGHT,
+  VIDEO_CARD_GAP,
+  VIDEO_ART_CENTER,
+  VIDEO_HEADLINE_WIDTH,
+  VIDEO_MEDALLION_RATIO,
   createStyles,
 } from "./styles";
 
@@ -97,7 +106,6 @@ const KINDS: {
   kind: TemplateGalleryKind;
   icon: React.ComponentProps<typeof Ionicons>["name"];
   labelKey: string;
-  headerKey: string;
   /** Chip on the cover */
   chipKey: string;
   chipIcon: IconName;
@@ -106,7 +114,6 @@ const KINDS: {
     kind: "video",
     icon: "videocam",
     labelKey: "templateGalleryVideoTab",
-    headerKey: "templateGalleryHeaderVideo",
     chipKey: "reelTypeAutoTitle",
     chipIcon: "auto-awesome",
   },
@@ -114,13 +121,15 @@ const KINDS: {
     kind: "photo",
     icon: "image-outline",
     labelKey: "templateGalleryPhotoTab",
-    headerKey: "templateGalleryHeaderPhoto",
     chipKey: "reelTypeTemplateTitle",
     chipIcon: "photo-library",
   },
 ];
 
-/** Rings around the cover medallion: radius (share of cover height) + opacity */
+/**
+ * Rings around the cover medallion: radius (share of cover height; of its
+ * width on a Video Reel cover) + opacity
+ */
 const RINGS = [
   { r: 0.29, opacity: 0.16 },
   { r: 0.43, opacity: 0.1 },
@@ -151,7 +160,11 @@ function coverTitleSize(words: string[], maxWidth: number): number {
   const longest = Math.max(1, ...words.map((w) => w.length));
   const total = words.join(" ").length;
   const base =
-    total > 16 ? fontSize.size24 : total > 10 ? fontSize.size28 : fontSize.size34;
+    total > 16
+      ? fontSize.size24
+      : total > 10
+        ? fontSize.size28
+        : fontSize.size34;
   return Math.floor(Math.min(base, maxWidth / (longest * 0.68)));
 }
 
@@ -213,11 +226,14 @@ function PreviewVideo({
   playing,
   muted,
   onFirstFrame,
+  onPlayingChange,
 }: {
   uri: string;
   playing: boolean;
   muted: boolean;
   onFirstFrame: () => void;
+  /** The video really playing (not buffering / paused), for a song to follow */
+  onPlayingChange?: (isPlaying: boolean) => void;
 }) {
   const player = useVideoPlayer(uri, (p) => {
     p.loop = true;
@@ -227,6 +243,14 @@ function PreviewVideo({
   useEffect(() => {
     player.muted = muted;
   }, [player, muted]);
+
+  useEffect(() => {
+    if (!onPlayingChange) return;
+    const sub = player.addListener("playingChange", ({ isPlaying }) =>
+      onPlayingChange(isPlaying),
+    );
+    return () => sub.remove();
+  }, [player, onPlayingChange]);
 
   useEffect(() => {
     if (!playing) {
@@ -334,15 +358,19 @@ function CoverArt({
   width,
   height,
   theme,
+  portrait = false,
 }: {
   id: string;
   width: number;
   height: number;
   theme: Theme;
+  /** Tall Video Reel cover: glow and rings centred, sized by the width */
+  portrait?: boolean;
 }) {
-  const cx = width * ART_CENTER;
-  const cy = height / 2;
-  const glowR = height * 0.62;
+  const cx = portrait ? width / 2 : width * ART_CENTER;
+  const cy = portrait ? height * VIDEO_ART_CENTER : height / 2;
+  const base = portrait ? width : height;
+  const glowR = base * 0.62;
   return (
     <Svg width={width} height={height} style={StyleSheet.absoluteFill}>
       <Defs>
@@ -380,7 +408,7 @@ function CoverArt({
           key={ring.r}
           cx={cx}
           cy={cy}
-          r={height * ring.r}
+          r={base * ring.r}
           fill="none"
           stroke={theme.white}
           strokeOpacity={ring.opacity}
@@ -635,7 +663,6 @@ function TemplateCover({
                     </Text>,
                   )
                 : null}
-              {layer(3, <View style={styles.accentBar} />)}
             </View>
             {facts.length
               ? layer(
@@ -778,6 +805,331 @@ function TemplateCover({
 }
 
 /**
+ * Template name for a Video Reel cover without the "Template" word, the
+ * number and the brackets: "Template #1 - ( Before & After)" → "Before &
+ * After". The full name when nothing is left.
+ */
+function videoCoverTitle(name: string): string {
+  const title = name
+    .trim()
+    .replace(/^templates?\b\s*/i, "")
+    .replace(/^#?\d+\s*[-–—:.)]?\s*/, "")
+    .replace(/^\(\s*(.*?)\s*\)$/, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+  return title || name.trim();
+}
+
+/**
+ * Video Reel cover, CapCut style: the sample fills the tall card and plays on
+ * its own, with the template's song when it has one (else the video's own
+ * sound); tapping it pauses / plays. Title, facts and song sit over a dark
+ * fade at the bottom. Neighbours shrink and fade while swiping; tapping one
+ * brings it to the centre.
+ */
+function VideoTemplateCover({
+  item,
+  index,
+  width,
+  height,
+  progress,
+  reduceMotion,
+  videoOn,
+  centred,
+  onSelect,
+  bottomInset,
+  styles,
+  theme,
+}: {
+  item: TemplateGalleryItem;
+  index: number;
+  width: number;
+  height: number;
+  /** Swipe position in templates (0 = first) */
+  progress: SharedValue<number>;
+  reduceMotion: boolean;
+  /** Its sample is loaded: the centred template, with this screen in front */
+  videoOn: boolean;
+  /** The template in the middle (tap = pause / play; side covers come to the centre) */
+  centred: boolean;
+  onSelect: () => void;
+  /** Height of the dots / credits / button laid over the bottom of the cover */
+  bottomInset: number;
+  styles: Styles;
+  theme: Theme;
+}) {
+  const { t } = useTranslation();
+  // The poster stays under the sample until its first frame is on screen
+  const [frameShown, setFrameShown] = useState(false);
+  useEffect(() => {
+    if (!videoOn) setFrameShown(false);
+  }, [videoOn]);
+  const showFrame = useCallback(() => setFrameShown(true), []);
+  // Paused by a tap; each time the sample comes back it plays again
+  const [paused, setPaused] = useState(false);
+  useEffect(() => {
+    if (!videoOn) setPaused(false);
+  }, [videoOn]);
+  const playing = videoOn && !paused;
+  // The video really playing: the song starts / stops with it (also while
+  // it buffers), not with its first frame
+  const [videoPlaying, setVideoPlaying] = useState(false);
+  useEffect(() => {
+    if (!videoOn) setVideoPlaying(false);
+  }, [videoOn]);
+  // The template's song starts with the first frame, in place of the video's sound
+  const musicFailed = useLoopingMusic(
+    videoOn ? item.musicUrl : null,
+    playing && videoPlaying,
+  );
+
+  const motion = useAnimatedStyle(() => {
+    const range = [index - 1, index, index + 1];
+    const opacity = interpolate(
+      progress.value,
+      range,
+      [SIDE_OPACITY, 1, SIDE_OPACITY],
+      Extrapolation.CLAMP,
+    );
+    if (reduceMotion) return { opacity };
+    const scale = interpolate(
+      progress.value,
+      range,
+      [SIDE_SCALE, 1, SIDE_SCALE],
+      Extrapolation.CLAMP,
+    );
+    // Shrinking pulls the near edge away; shift it back so the peek stays
+    const shift = ((1 - SIDE_SCALE) * width) / 2;
+    const translateX = interpolate(
+      progress.value,
+      range,
+      [-shift, 0, shift],
+      Extrapolation.CLAMP,
+    );
+    return { opacity, transform: [{ translateX }, { scale }] };
+  }, [index, width, reduceMotion]);
+
+  const hasMedia = !!item.coverUrl || !!item.previewVideoUrl;
+  // "Template #1 - (Before & After)" → "Before & After": the word
+  // "Template" and the number say nothing on the card
+  const words = videoCoverTitle(item.headline.join(" ")).split(" ");
+  const size = coverTitleSize(
+    words,
+    (width - moderateWidthScale(32)) * VIDEO_HEADLINE_WIDTH,
+  );
+  const titleSize = { fontSize: size, lineHeight: Math.round(size * 1.04) };
+  const medallion = Math.round(width * VIDEO_MEDALLION_RATIO);
+  const medallionStyle = {
+    width: medallion,
+    height: medallion,
+    borderRadius: medallion / 2,
+  };
+  const facts = coverFacts(item, t);
+  const layer = (order: number, children: React.ReactNode, style?: object) => (
+    <SwipeLayer
+      progress={progress}
+      index={index}
+      order={order}
+      distance={width}
+      reduceMotion={reduceMotion}
+      style={style}
+    >
+      {children}
+    </SwipeLayer>
+  );
+
+  return (
+    <Animated.View
+      style={[
+        styles.cardShadow,
+        styles.videoCardFlat,
+        { width, height },
+        motion,
+      ]}
+    >
+      <TouchableOpacity
+        style={[styles.card, styles.videoCardShape]}
+        onPress={() => {
+          if (!centred) {
+            onSelect();
+            return;
+          }
+          if (item.previewVideoUrl) setPaused((p) => !p);
+        }}
+        disabled={centred && !item.previewVideoUrl}
+        activeOpacity={1}
+        accessibilityRole="button"
+        accessibilityLabel={
+          !centred
+            ? item.name
+            : paused
+              ? t("templateGalleryPlay")
+              : t("templateGalleryPause")
+        }
+      >
+        {/* Poster (photo, else brand art) under the sample until its first frame */}
+        <View
+          style={[
+            StyleSheet.absoluteFill,
+            videoOn && frameShown && styles.posterHidden,
+          ]}
+          pointerEvents="none"
+        >
+          {item.coverUrl ? (
+            <Image
+              source={{ uri: item.coverUrl }}
+              style={StyleSheet.absoluteFill}
+              contentFit="cover"
+              transition={200}
+              cachePolicy="memory-disk"
+              accessibilityIgnoresInvertColors
+            />
+          ) : (
+            <CoverArt
+              id={`${item.kind}-${item.id}`}
+              width={width}
+              height={height}
+              theme={theme}
+              portrait
+            />
+          )}
+          {/* Brand art with nothing to play: the template's icon on the rings */}
+          {!hasMedia ? (
+            <View
+              style={styles.videoArtCentre}
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+            >
+              {layer(
+                2,
+                <View style={[styles.medallion, medallionStyle]}>
+                  <MaterialIcons
+                    name={item.icon}
+                    size={Math.round(medallion * 0.46)}
+                    color={theme.white}
+                  />
+                </View>,
+              )}
+            </View>
+          ) : null}
+        </View>
+        {videoOn ? (
+          <PreviewVideo
+            uri={item.previewVideoUrl!}
+            playing={playing}
+            // The template's song plays instead (unless it failed to load)
+            muted={!!item.musicUrl && !musicFailed}
+            onFirstFrame={showFrame}
+            onPlayingChange={setVideoPlaying}
+          />
+        ) : null}
+
+        {/* Paused by a tap: a play sign in the middle */}
+        {videoOn && paused ? (
+          <View style={styles.videoPausedCentre} pointerEvents="none">
+            <View style={styles.videoPlayBadge}>
+              <MaterialIcons
+                name="play-arrow"
+                size={moderateWidthScale(40)}
+                color={theme.white}
+              />
+            </View>
+          </View>
+        ) : null}
+
+        {/* Keeps the title, facts and song readable on any frame */}
+        <LinearGradient
+          colors={[
+            "transparent",
+            "rgba(24, 33, 14, 0.6)",
+            "rgba(24, 33, 14, 0.96)",
+          ]}
+          locations={[0, 0.4, 1]}
+          style={styles.videoBottomFade}
+          pointerEvents="none"
+        />
+
+        <View
+          style={[
+            styles.cardInner,
+            styles.videoCardInner,
+            { paddingBottom: bottomInset + moderateHeightScale(14) },
+          ]}
+          pointerEvents="none"
+        >
+          <View>
+            <View style={styles.videoTitleBlock}>
+              {words.length
+                ? layer(
+                    1,
+                    <Text
+                      style={[
+                        styles.coverTitle,
+                        styles.coverTitleAccent,
+                        styles.videoTitle,
+                        titleSize,
+                      ]}
+                      numberOfLines={2}
+                    >
+                      {words.join(" ")}
+                    </Text>,
+                  )
+                : null}
+            </View>
+            {/* Length, clips and song as glass chips in one row */}
+            {facts.length || item.musicTitle
+              ? layer(
+                  4,
+                  <View style={styles.videoChips}>
+                    {facts.map((fact) => (
+                      <View
+                        key={fact.key}
+                        style={[
+                          styles.videoChip,
+                          fact.key === "tagline" && styles.shrink,
+                        ]}
+                        accessible
+                        accessibilityLabel={fact.a11y ?? fact.text}
+                      >
+                        <MaterialIcons
+                          name={fact.icon}
+                          size={moderateWidthScale(14)}
+                          color={theme.orangeBrown}
+                        />
+                        <Text style={styles.videoChipText} numberOfLines={1}>
+                          {fact.text}
+                        </Text>
+                      </View>
+                    ))}
+                    {item.musicTitle ? (
+                      <View
+                        style={[styles.videoChip, styles.shrink]}
+                        accessible
+                        accessibilityLabel={t("includesMusicNamed", {
+                          name: item.musicTitle,
+                        })}
+                      >
+                        <MaterialIcons
+                          name="music-note"
+                          size={moderateWidthScale(14)}
+                          color={theme.orangeBrown}
+                        />
+                        <Text style={styles.videoChipText} numberOfLines={1}>
+                          {item.musicTitle}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>,
+                )
+              : null}
+          </View>
+        </View>
+      </TouchableOpacity>
+    </Animated.View>
+  );
+}
+
+/**
  * Loading placeholder in the shape of the covers, info row and info card.
  * Leaf shapes take one style object — SkeletonPlaceholder reads width /
  * height / borderRadius straight off it (a style array loses them).
@@ -786,13 +1138,62 @@ function GallerySkeleton({
   cardWidth,
   cardHeight,
   sideInset,
+  withInfo,
+  bottomInset = 0,
   styles,
 }: {
   cardWidth: number;
   cardHeight: number;
   sideInset: number;
+  /** Photo tab: the info row and name card under the covers */
+  withInfo: boolean;
+  /** Video tab: height of the footer laid over the bottom */
+  bottomInset?: number;
   styles: Styles;
 }) {
+  // Video tab: the dark full-screen cover with its title and chips where
+  // they'll show (tabs and footer are laid over it as usual)
+  if (!withInfo) {
+    return (
+      <View
+        style={[
+          styles.videoSkeleton,
+          {
+            width: cardWidth,
+            height: cardHeight,
+            paddingBottom: bottomInset + moderateHeightScale(14),
+          },
+        ]}
+      >
+        <SkeletonPlaceholder
+          backgroundColor={VIDEO_SKELETON_BG}
+          highlightColor={VIDEO_SKELETON_HIGHLIGHT}
+        >
+          <View>
+            <View
+              style={{
+                width: Math.round(cardWidth * 0.62),
+                height: moderateHeightScale(30),
+                borderRadius: moderateWidthScale(6),
+              }}
+            />
+            <View style={styles.videoSkeletonChips}>
+              {[64, 48, 108].map((w) => (
+                <View
+                  key={w}
+                  style={{
+                    width: moderateWidthScale(w),
+                    height: moderateHeightScale(28),
+                    borderRadius: moderateWidthScale(14),
+                  }}
+                />
+              ))}
+            </View>
+          </View>
+        </SkeletonPlaceholder>
+      </View>
+    );
+  }
   return (
     <View>
       <SkeletonPlaceholder
@@ -825,39 +1226,41 @@ function GallerySkeleton({
           </View>
         </View>
       </SkeletonPlaceholder>
-      <View style={styles.padded}>
-        <View style={styles.featuresCard}>
-          {/* The card is a row — without flex the skeleton collapses to nothing */}
-          <View style={styles.flex}>
+      {withInfo ? (
+        <View style={styles.padded}>
+          <View style={styles.featuresCard}>
+            {/* The card is a row — without flex the skeleton collapses to nothing */}
+            <View style={styles.flex}>
+              <SkeletonPlaceholder
+                backgroundColor={SKELETON_BG}
+                highlightColor={SKELETON_HIGHLIGHT}
+              >
+                <View style={styles.skeletonFeatures}>
+                  {[0, 1, 2, 3].map((i) => (
+                    <View key={i} style={styles.feature}>
+                      <View style={styles.skeletonFeatureIcon} />
+                      <View style={styles.skeletonFeatureLine} />
+                      <View style={styles.skeletonFeatureLineShort} />
+                    </View>
+                  ))}
+                </View>
+              </SkeletonPlaceholder>
+            </View>
+          </View>
+          <View style={styles.infoCard}>
             <SkeletonPlaceholder
               backgroundColor={SKELETON_BG}
               highlightColor={SKELETON_HIGHLIGHT}
             >
-              <View style={styles.skeletonFeatures}>
-                {[0, 1, 2, 3].map((i) => (
-                  <View key={i} style={styles.feature}>
-                    <View style={styles.skeletonFeatureIcon} />
-                    <View style={styles.skeletonFeatureLine} />
-                    <View style={styles.skeletonFeatureLineShort} />
-                  </View>
-                ))}
+              <View>
+                <View style={styles.skeletonTitle} />
+                <View style={styles.skeletonLine} />
+                <View style={styles.skeletonLineShort} />
               </View>
             </SkeletonPlaceholder>
           </View>
         </View>
-        <View style={styles.infoCard}>
-          <SkeletonPlaceholder
-            backgroundColor={SKELETON_BG}
-            highlightColor={SKELETON_HIGHLIGHT}
-          >
-            <View>
-              <View style={styles.skeletonTitle} />
-              <View style={styles.skeletonLine} />
-              <View style={styles.skeletonLineShort} />
-            </View>
-          </SkeletonPlaceholder>
-        </View>
-      </View>
+      ) : null}
     </View>
   );
 }
@@ -885,8 +1288,12 @@ export default function TemplateGalleryScreen() {
   // One cover centred, the neighbours peeking in on both sides
   const sideInset = PEEK + CARD_GAP;
   const cardWidth = width - sideInset * 2;
-  const cardHeight = Math.round(cardWidth * CARD_RATIO);
-  const snap = cardWidth + CARD_GAP;
+  // Video tab: full-width cover from under the tabs to the bottom of the
+  // screen, with the dots / credits / button laid over its bottom
+  const [stageHeight, setStageHeight] = useState(0);
+  const [footerHeight, setFooterHeight] = useState(0);
+  // Tabs laid over the top of the Video tab's cover
+  const [tabsHeight, setTabsHeight] = useState(0);
 
   const [kind, setKind] = useState<TemplateGalleryKind>(
     params.kind === "photo" ? "photo" : "video",
@@ -974,6 +1381,15 @@ export default function TemplateGalleryScreen() {
       };
     }, [kind]),
   );
+
+  const isVideoTab = kind === "video";
+  const coverWidth = isVideoTab ? width : cardWidth;
+  const cardHeight = isVideoTab
+    ? Math.round(stageHeight)
+    : Math.round(cardWidth * CARD_RATIO);
+  const gap = isVideoTab ? VIDEO_CARD_GAP : CARD_GAP;
+  const pageInset = isVideoTab ? 0 : sideInset;
+  const snap = coverWidth + gap;
 
   const tab = tabs[kind];
   const templates = tab.items;
@@ -1063,7 +1479,10 @@ export default function TemplateGalleryScreen() {
           const from = Math.round(dragStart.value);
           const flung = progress.value - (e.velocityX / width) * 0.25;
           // One template per swipe
-          const step = Math.min(from + 1, Math.max(from - 1, Math.round(flung)));
+          const step = Math.min(
+            from + 1,
+            Math.max(from - 1, Math.round(flung)),
+          );
           const target = Math.min(count - 1, Math.max(0, step));
           progress.value = reduceMotion ? target : withTiming(target, SETTLE);
         }),
@@ -1078,9 +1497,6 @@ export default function TemplateGalleryScreen() {
     () => ({ transform: [{ translateX: -progress.value * width }] }),
     [width],
   );
-
-  const showInfo = () =>
-    Alert.alert(t("templateGalleryInfoTitle"), t("templateGalleryInfoBody"));
 
   const handleUseTemplate = () => {
     if (!current || noCredits) return;
@@ -1114,9 +1530,11 @@ export default function TemplateGalleryScreen() {
     if (tab.loading) {
       return (
         <GallerySkeleton
-          cardWidth={cardWidth}
+          cardWidth={coverWidth}
           cardHeight={cardHeight}
           sideInset={sideInset}
+          withInfo={!isVideoTab}
+          bottomInset={footerHeight}
           styles={styles}
         />
       );
@@ -1163,315 +1581,463 @@ export default function TemplateGalleryScreen() {
         key={kind}
         entering={FadeIn.duration(220).reduceMotion(ReduceMotion.System)}
       >
-        <View style={[styles.carousel, styles.carouselContent]}>
+        <View
+          style={isVideoTab ? null : [styles.carousel, styles.carouselContent]}
+        >
           <Animated.View
             style={[
               styles.coverRow,
               {
-                width: sideInset * 2 + count * snap - CARD_GAP,
-                paddingHorizontal: sideInset,
+                gap,
+                width: pageInset * 2 + count * snap - gap,
+                paddingHorizontal: pageInset,
               },
               coverTrack,
             ]}
           >
             {templates.map((item, i) => (
               <View key={item.id} {...offscreen(i)}>
-                <TemplateCover
-                  item={item}
-                  index={i}
-                  width={cardWidth}
-                  height={cardHeight}
-                  progress={progress}
-                  reduceMotion={reduceMotion}
-                  chip={chip}
-                  videoOn={videoId === item.id}
-                  // Held while the full screen preview plays it with sound
-                  playing={
-                    videoId === item.id &&
-                    pausedId !== item.id &&
-                    fullItem == null
-                  }
-                  muted={muted}
-                  onTogglePlay={() => {
-                    // A side cover's button brings it to the centre (it plays there)
-                    if (i !== index) {
-                      goTo(i);
-                      return;
+                {isVideoTab ? (
+                  <VideoTemplateCover
+                    item={item}
+                    index={i}
+                    width={coverWidth}
+                    height={cardHeight}
+                    progress={progress}
+                    reduceMotion={reduceMotion}
+                    videoOn={videoId === item.id}
+                    centred={i === index}
+                    onSelect={() => goTo(i)}
+                    bottomInset={footerHeight}
+                    styles={styles}
+                    theme={theme}
+                  />
+                ) : (
+                  <TemplateCover
+                    item={item}
+                    index={i}
+                    width={cardWidth}
+                    height={cardHeight}
+                    progress={progress}
+                    reduceMotion={reduceMotion}
+                    chip={chip}
+                    videoOn={videoId === item.id}
+                    // Held while the full screen preview plays it with sound
+                    playing={
+                      videoId === item.id &&
+                      pausedId !== item.id &&
+                      fullItem == null
                     }
-                    setPausedId(pausedId === item.id ? null : item.id);
-                  }}
-                  onToggleSound={() => setMuted((m) => !m)}
-                  onExpand={() => setFullItem(item)}
-                  styles={styles}
-                  theme={theme}
-                />
+                    muted={muted}
+                    onTogglePlay={() => {
+                      // A side cover's button brings it to the centre (it plays there)
+                      if (i !== index) {
+                        goTo(i);
+                        return;
+                      }
+                      setPausedId(pausedId === item.id ? null : item.id);
+                    }}
+                    onToggleSound={() => setMuted((m) => !m)}
+                    onExpand={() => setFullItem(item)}
+                    styles={styles}
+                    theme={theme}
+                  />
+                )}
               </View>
             ))}
           </Animated.View>
         </View>
 
-        {/* Each template's info as a page that slides with the covers */}
-        <Animated.View
-          style={[styles.infoRow, { width: count * width }, infoTrack]}
-        >
-          {templates.map((item, i) => (
-            <View
-              key={item.id}
-              style={[styles.infoPage, { width }]}
-              {...offscreen(i)}
-            >
-              <View style={styles.featuresCard}>
-                {item.features.map((f, order) => (
-                  <SwipeLayer
-                    key={f.icon}
-                    style={styles.feature}
-                    progress={progress}
-                    index={i}
-                    order={order}
-                    distance={width}
-                    reduceMotion={reduceMotion}
-                  >
-                    <MaterialIcons
-                      name={f.icon}
-                      size={moderateWidthScale(28)}
-                      color={theme.darkGreen}
-                      accessibilityElementsHidden
-                      importantForAccessibility="no"
-                    />
-                    <Text style={styles.featureLabel} numberOfLines={3}>
-                      {f.label}
-                    </Text>
-                  </SwipeLayer>
-                ))}
-              </View>
-              <SwipeLayer
-                style={styles.infoCard}
-                progress={progress}
-                index={i}
-                order={item.features.length}
-                distance={width}
-                reduceMotion={reduceMotion}
+        {/* Photo tab: each template's info as a page that slides with the covers */}
+        {isVideoTab ? null : (
+          <Animated.View
+            style={[styles.infoRow, { width: count * width }, infoTrack]}
+          >
+            {templates.map((item, i) => (
+              <View
+                key={item.id}
+                style={[styles.infoPage, { width }]}
+                {...offscreen(i)}
               >
-                <Text style={styles.infoTitle} accessibilityRole="header">
-                  {item.name}
-                </Text>
-                {item.description ? (
-                  <Text style={styles.infoDesc}>{item.description}</Text>
-                ) : null}
-                {item.slots?.length ? (
-                  <View style={styles.slotList}>
-                    <Text style={styles.slotListTitle}>
-                      {t("designWhatYouNeed")}
-                    </Text>
-                    {item.slots.map((slot, n) => (
-                      <View key={`${slot.label}-${n}`} style={styles.slotRow}>
-                        <View style={styles.slotIcon}>
-                          <MaterialIcons
-                            name={slot.icon}
-                            size={moderateWidthScale(16)}
-                            color={theme.darkGreen}
-                          />
+                <View style={styles.featuresCard}>
+                  {item.features.map((f, order) => (
+                    <SwipeLayer
+                      key={f.icon}
+                      style={styles.feature}
+                      progress={progress}
+                      index={i}
+                      order={order}
+                      distance={width}
+                      reduceMotion={reduceMotion}
+                    >
+                      <MaterialIcons
+                        name={f.icon}
+                        size={moderateWidthScale(28)}
+                        color={theme.darkGreen}
+                        accessibilityElementsHidden
+                        importantForAccessibility="no"
+                      />
+                      <Text style={styles.featureLabel} numberOfLines={3}>
+                        {f.label}
+                      </Text>
+                    </SwipeLayer>
+                  ))}
+                </View>
+                <SwipeLayer
+                  style={styles.infoCard}
+                  progress={progress}
+                  index={i}
+                  order={item.features.length}
+                  distance={width}
+                  reduceMotion={reduceMotion}
+                >
+                  <Text style={styles.infoTitle} accessibilityRole="header">
+                    {item.name}
+                  </Text>
+                  {item.description ? (
+                    <Text style={styles.infoDesc}>{item.description}</Text>
+                  ) : null}
+                  {item.slots?.length ? (
+                    <View style={styles.slotList}>
+                      <Text style={styles.slotListTitle}>
+                        {t("designWhatYouNeed")}
+                      </Text>
+                      {item.slots.map((slot, n) => (
+                        <View key={`${slot.label}-${n}`} style={styles.slotRow}>
+                          <View style={styles.slotIcon}>
+                            <MaterialIcons
+                              name={slot.icon}
+                              size={moderateWidthScale(16)}
+                              color={theme.darkGreen}
+                            />
+                          </View>
+                          <View style={styles.slotText}>
+                            <Text style={styles.slotLabel}>{slot.label}</Text>
+                            {slot.detail ? (
+                              <Text style={styles.slotDetail}>
+                                {slot.detail}
+                              </Text>
+                            ) : null}
+                          </View>
                         </View>
-                        <View style={styles.slotText}>
-                          <Text style={styles.slotLabel}>{slot.label}</Text>
-                          {slot.detail ? (
-                            <Text style={styles.slotDetail}>{slot.detail}</Text>
-                          ) : null}
-                        </View>
-                      </View>
-                    ))}
-                  </View>
-                ) : null}
-              </SwipeLayer>
-            </View>
-          ))}
-        </Animated.View>
+                      ))}
+                    </View>
+                  ) : null}
+                </SwipeLayer>
+              </View>
+            ))}
+          </Animated.View>
+        )}
       </Animated.View>
     );
   };
 
   const showCounter = !tab.loading && !tab.error && count > 0;
-  // Video tab, once the credits are known: how many are left, or that none
-  // are for this one-video design
-  const creditsLine =
-    kind !== "video" || !credits
-      ? null
-      : noCredits
-        ? t("templateGalleryNoCredits")
-        : typeof credits.monthly_limit === "number"
-          ? t("templateGalleryCreditsLeft", {
-              count: Math.max(0, credits.remaining),
-              total: credits.monthly_limit,
-            })
-          : t("autoBuildCreditsLeft", { count: Math.max(0, credits.remaining) });
+  // Video tab: only when no reel credits are left for this one-video design
+  // (the count itself shows on the next screen)
+  const creditsLine = noCredits ? t("templateGalleryNoCredits") : null;
 
-  return (
-    <View style={styles.safeArea}>
-      <StackHeader
-        title={t(activeKind.headerKey)}
-        rightIcon={
-          <MaterialIcons
-            name="info-outline"
-            size={iconScale(24)}
-            color={theme.white}
-          />
-        }
-        onRightPress={showInfo}
-        rightAccessibilityLabel={t("templateGalleryInfoTitle")}
-      />
+  // Video tab with a cover showing: footer laid over the video
+  // (also while loading, so the skeleton has the same layout)
+  const overlay = isVideoTab && !tab.error && (tab.loading || !!current);
 
-      {/* Tabs stay pinned under the header */}
-      <View style={styles.segmentBar}>
-        <View style={styles.segment} accessibilityRole="tablist">
-          {KINDS.map((k) => {
-            const selected = k.kind === kind;
-            return (
-              <TouchableOpacity
-                key={k.kind}
-                style={[styles.segmentTab, selected && styles.segmentTabActive]}
-                onPress={() => selectKind(k.kind)}
-                activeOpacity={0.85}
-                accessibilityRole="tab"
-                accessibilityState={{ selected }}
-              >
-                <Ionicons
-                  name={k.icon}
-                  size={moderateWidthScale(21)}
-                  color={selected ? theme.white : theme.lightGreen}
-                />
-                <Text
-                  style={[
-                    styles.segmentText,
-                    selected && styles.segmentTextActive,
-                  ]}
-                >
-                  {t(k.labelKey)}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-      </View>
-
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-      >
-        <GestureDetector gesture={swipe}>
-          <View style={styles.swipeArea} collapsable={false}>
-            <View style={styles.padded}>
-              <View style={styles.headingBlock}>
-                <View style={styles.headingRow}>
-                  <Text style={styles.title} accessibilityRole="header">
-                    {t("templateGalleryTitle")}
-                  </Text>
-                  {tab.loading ? (
-                    <SkeletonPlaceholder
-                      backgroundColor={SKELETON_BG}
-                      highlightColor={SKELETON_HIGHLIGHT}
-                    >
-                      <View style={styles.skeletonCounter} />
-                    </SkeletonPlaceholder>
-                  ) : showCounter ? (
-                    <View
-                      style={styles.counterPill}
-                      accessible
-                      accessibilityLabel={t("templateGalleryCounter", {
-                        current: index + 1,
-                        total: count,
-                      })}
-                    >
-                      <Text style={styles.counterNow}>
-                        {index + 1}
-                        <Text style={styles.counterTotal}>/{count}</Text>
-                      </Text>
-                    </View>
-                  ) : null}
-                </View>
-                <Text style={styles.subtitle}>
-                  {t("templateGallerySubtitle")}
-                </Text>
-              </View>
-            </View>
-
-            {renderBody()}
-          </View>
-        </GestureDetector>
-      </ScrollView>
-
-      <View
-        style={[
-          styles.footer,
-          { paddingBottom: Math.max(insets.bottom, moderateWidthScale(12)) },
-        ]}
-      >
-        {/* Content fades out under the footer instead of a hard cut */}
+  const renderFooter = () => (
+    <View
+      style={[
+        styles.footer,
+        isVideoTab && styles.videoFooter,
+        overlay && styles.videoFooterOverlay,
+        {
+          paddingBottom: overlay
+            ? // Over the video: lifted clear of the bottom edge
+              insets.bottom + moderateHeightScale(24)
+            : Math.max(insets.bottom, moderateWidthScale(12)),
+        },
+      ]}
+      onLayout={
+        isVideoTab
+          ? (e) => setFooterHeight(e.nativeEvent.layout.height)
+          : undefined
+      }
+    >
+      {/* Content fades out under the footer instead of a hard cut (the
+              Video tab's footer sits over the cover's own dark fade) */}
+      {isVideoTab ? null : (
         <LinearGradient
           colors={[`${theme.background}00`, theme.background]}
           style={styles.footerFade}
           pointerEvents="none"
         />
-        {tab.loading ? (
-          <SkeletonPlaceholder
-            backgroundColor={SKELETON_BG}
-            highlightColor={SKELETON_HIGHLIGHT}
-          >
-            <View style={styles.dots}>
-              {[0, 1, 2, 3].map((i) => (
-                <View key={i} style={styles.dotHit}>
-                  <View
-                    style={i === 0 ? styles.skeletonDotActive : styles.skeletonDot}
-                  />
-                </View>
-              ))}
-            </View>
-          </SkeletonPlaceholder>
-        ) : !tab.error && count > 1 ? (
+      )}
+      {tab.loading ? (
+        <SkeletonPlaceholder
+          backgroundColor={overlay ? VIDEO_SKELETON_BG : SKELETON_BG}
+          highlightColor={
+            overlay ? VIDEO_SKELETON_HIGHLIGHT : SKELETON_HIGHLIGHT
+          }
+        >
           <View style={styles.dots}>
-            {templates.map((tpl, i) => (
-              <TouchableOpacity
-                key={tpl.id}
-                style={styles.dotHit}
-                onPress={() => goTo(i)}
-                accessibilityRole="button"
-                accessibilityLabel={t("templateGalleryCounter", {
-                  current: i + 1,
-                  total: count,
-                })}
-                accessibilityState={{ selected: i === index }}
-              >
-                <View style={[styles.dot, i === index && styles.dotActive]} />
-              </TouchableOpacity>
+            {(overlay ? [0, 1, 2] : [0, 1, 2, 3]).map((i) => (
+              <View key={i} style={styles.dotHit}>
+                <View
+                  style={
+                    i === 0 ? styles.skeletonDotActive : styles.skeletonDot
+                  }
+                />
+              </View>
             ))}
           </View>
-        ) : null}
-        {creditsLine ? (
-          <View
-            style={[styles.credits, noCredits && styles.creditsEmpty]}
-            accessible
-            accessibilityLabel={creditsLine}
-            accessibilityRole={noCredits ? "alert" : undefined}
-          >
-            <MaterialIcons
-              name={noCredits ? "block" : "toll"}
-              size={moderateWidthScale(16)}
-              color={noCredits ? theme.red : theme.darkGreenLight}
-            />
-            <Text
-              style={[styles.creditsText, noCredits && styles.creditsTextEmpty]}
+        </SkeletonPlaceholder>
+      ) : !tab.error && count > 1 ? (
+        <View style={styles.dots}>
+          {templates.map((tpl, i) => (
+            <TouchableOpacity
+              key={tpl.id}
+              style={styles.dotHit}
+              onPress={() => goTo(i)}
+              accessibilityRole="button"
+              accessibilityLabel={t("templateGalleryCounter", {
+                current: i + 1,
+                total: count,
+              })}
+              accessibilityState={{ selected: i === index }}
             >
-              {creditsLine}
-            </Text>
-          </View>
-        ) : null}
-        <Button
-          title={t("templateGalleryUse")}
-          onPress={handleUseTemplate}
-          disabled={!current || tab.loading || noCredits}
-          containerStyle={styles.ctaButton}
-          textStyle={styles.ctaText}
+              <View
+                style={[
+                  styles.dot,
+                  overlay && styles.videoDot,
+                  i === index && styles.dotActive,
+                  overlay && i === index && styles.videoDotActive,
+                ]}
+              />
+            </TouchableOpacity>
+          ))}
+        </View>
+      ) : null}
+      {creditsLine ? (
+        <View
+          style={[
+            styles.credits,
+            overlay && styles.videoCredits,
+            noCredits && styles.creditsEmpty,
+          ]}
+          accessible
+          accessibilityLabel={creditsLine}
+          accessibilityRole={noCredits ? "alert" : undefined}
+        >
+          <MaterialIcons
+            name={noCredits ? "block" : "toll"}
+            size={moderateWidthScale(16)}
+            color={
+              noCredits
+                ? theme.red
+                : overlay
+                  ? theme.white85
+                  : theme.darkGreenLight
+            }
+          />
+          <Text
+            style={[
+              styles.creditsText,
+              overlay && styles.videoCreditsText,
+              noCredits && styles.creditsTextEmpty,
+            ]}
+          >
+            {creditsLine}
+          </Text>
+        </View>
+      ) : null}
+      <Button
+        title={t("templateGalleryUse")}
+        onPress={handleUseTemplate}
+        disabled={!current || tab.loading || noCredits}
+        containerStyle={
+          overlay
+            ? { ...styles.ctaButton, ...styles.videoCta }
+            : styles.ctaButton
+        }
+        textStyle={styles.ctaText}
+        // Over the video: brand orange pill (5.6:1 with the green label),
+        // matching the orange title
+        {...(overlay
+          ? {
+              textColor: theme.darkGreen,
+              leftIcon: (
+                <MaterialIcons
+                  name="auto-awesome"
+                  size={moderateWidthScale(20)}
+                  color={theme.darkGreen}
+                />
+              ),
+            }
+          : null)}
+      />
+    </View>
+  );
+
+  /**
+   * The screen's only header: back button + Video / Photo tabs. On a
+   * playing Video tab cover it floats over the video's top (status bar
+   * included); otherwise it sits on the app's green
+   */
+  const renderTabs = () => (
+    <View
+      style={[
+        styles.segmentBar,
+        { paddingTop: insets.top + moderateHeightScale(4) },
+        isVideoTab && styles.videoTabs,
+        overlay && styles.videoTabsOverlay,
+      ]}
+      onLayout={
+        isVideoTab
+          ? (e) => setTabsHeight(e.nativeEvent.layout.height)
+          : undefined
+      }
+    >
+      <TouchableOpacity
+        style={[styles.backButton, overlay && styles.videoGlass]}
+        onPress={() => router.back()}
+        activeOpacity={0.7}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel={t("back")}
+      >
+        <MaterialIcons
+          name="keyboard-backspace"
+          size={iconScale(24)}
+          color={theme.white}
         />
+      </TouchableOpacity>
+      <View
+        style={[styles.segment, overlay && styles.videoGlass]}
+        accessibilityRole="tablist"
+      >
+        {KINDS.map((k) => {
+          const selected = k.kind === kind;
+          return (
+            <TouchableOpacity
+              key={k.kind}
+              style={[styles.segmentTab, selected && styles.segmentTabActive]}
+              onPress={() => selectKind(k.kind)}
+              activeOpacity={0.85}
+              accessibilityRole="tab"
+              accessibilityState={{ selected }}
+            >
+              <Ionicons
+                name={k.icon}
+                size={moderateWidthScale(18)}
+                color={selected ? theme.darkGreen : theme.white85}
+              />
+              <Text
+                style={[
+                  styles.segmentText,
+                  selected && styles.segmentTextActive,
+                  overlay && !selected && styles.videoSegmentText,
+                ]}
+              >
+                {t(k.labelKey)}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
       </View>
+    </View>
+  );
+
+  return (
+    <View style={styles.safeArea}>
+      {isVideoTab ? (
+        // Video tab: the covers fill the whole screen; back button and tabs
+        // float over their top, dots / credits / button over their bottom
+        <View
+          style={[styles.videoStage, overlay && styles.videoStageDark]}
+          onLayout={(e) => setStageHeight(e.nativeEvent.layout.height)}
+        >
+          <GestureDetector gesture={swipe}>
+            <View
+              style={[
+                styles.videoSwipeArea,
+                !overlay && { paddingTop: tabsHeight },
+              ]}
+              collapsable={false}
+            >
+              {renderBody()}
+            </View>
+          </GestureDetector>
+          {overlay ? (
+            // The header's green running down into the video behind the tabs
+            <LinearGradient
+              // Dark at the very top (status bar, back button), easing off
+              // behind the tabs so the video shows through: no hard edge
+              colors={[
+                `${theme.darkGreenDeep}B3`,
+                `${theme.darkGreenDeep}59`,
+                `${theme.darkGreenDeep}00`,
+              ]}
+              locations={[0, 0.5, 1]}
+              style={[
+                styles.videoTopFade,
+                { height: tabsHeight + moderateHeightScale(64) },
+              ]}
+              pointerEvents="none"
+            />
+          ) : null}
+          {renderTabs()}
+          {renderFooter()}
+        </View>
+      ) : (
+        <>
+          {/* Tabs stay pinned under the header */}
+          {renderTabs()}
+          <ScrollView
+            contentContainerStyle={styles.scrollContent}
+            showsVerticalScrollIndicator={false}
+          >
+            <GestureDetector gesture={swipe}>
+              <View style={styles.swipeArea} collapsable={false}>
+                <View style={styles.padded}>
+                  <View style={styles.headingBlock}>
+                    <View style={styles.headingRow}>
+                      <Text style={styles.title} accessibilityRole="header">
+                        {t("templateGalleryTitle")}
+                      </Text>
+                      {tab.loading ? (
+                        <SkeletonPlaceholder
+                          backgroundColor={SKELETON_BG}
+                          highlightColor={SKELETON_HIGHLIGHT}
+                        >
+                          <View style={styles.skeletonCounter} />
+                        </SkeletonPlaceholder>
+                      ) : showCounter ? (
+                        <View
+                          style={styles.counterPill}
+                          accessible
+                          accessibilityLabel={t("templateGalleryCounter", {
+                            current: index + 1,
+                            total: count,
+                          })}
+                        >
+                          <Text style={styles.counterNow}>
+                            {index + 1}
+                            <Text style={styles.counterTotal}>/{count}</Text>
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+                    <Text style={styles.subtitle}>
+                      {t("templateGallerySubtitle")}
+                    </Text>
+                  </View>
+                </View>
+
+                {renderBody()}
+              </View>
+            </GestureDetector>
+          </ScrollView>
+
+          {renderFooter()}
+        </>
+      )}
 
       <FullPreview item={fullItem} onClose={() => setFullItem(null)} />
     </View>

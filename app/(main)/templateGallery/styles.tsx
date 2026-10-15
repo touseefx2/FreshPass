@@ -23,6 +23,26 @@ export const SIDE_OPACITY = 0.55;
 export const ART_CENTER = 0.81;
 export const MEDALLION_RATIO = 0.38;
 
+/**
+ * Video Reel tab, CapCut style: full-screen covers from under the header to
+ * the bottom of the screen, VIDEO_CARD_GAP apart
+ */
+export const VIDEO_CARD_GAP = moderateWidthScale(8);
+export const VIDEO_HEADLINE_WIDTH = 0.86;
+/** Brand art medallion centre (share of the cover height) and size (of its width) */
+export const VIDEO_ART_CENTER = 0.4;
+export const VIDEO_MEDALLION_RATIO = 0.34;
+
+/** Space around the covers (Photo tab) */
+const CAROUSEL_MARGIN = moderateHeightScale(6);
+const CAROUSEL_PAD_TOP = moderateHeightScale(12);
+const CAROUSEL_PAD_BOTTOM = moderateHeightScale(24);
+const PAGE_PAD_BOTTOM = moderateHeightScale(24);
+
+/** Video tab skeleton: lighter greens on the dark cover */
+export const VIDEO_SKELETON_BG = "#34452A";
+export const VIDEO_SKELETON_HIGHLIGHT = "#4A5E37";
+
 /** Same colors as the app's other skeletons */
 export const SKELETON_BG = "#E8DFB8";
 export const SKELETON_HIGHLIGHT = "#DCCF9E";
@@ -40,51 +60,64 @@ export const createStyles = (theme: Theme) =>
     },
     scrollContent: {
       flexGrow: 1,
-      paddingBottom: moderateHeightScale(24),
+      paddingBottom: PAGE_PAD_BOTTOM,
     },
     // Swipe target: fills the space under the tabs even when content is short
     swipeArea: {
       flex: 1,
     },
+    // Header row: round back button + one capsule holding both tabs, the
+    // selected one a white pill; on the app's green (or over the video)
     segmentBar: {
-      paddingHorizontal: moderateWidthScale(8),
-      paddingTop: moderateHeightScale(8),
-      paddingBottom: moderateHeightScale(4),
-      backgroundColor: theme.background,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(10),
+      paddingHorizontal: moderateWidthScale(12),
+      paddingBottom: moderateHeightScale(10),
+      backgroundColor: theme.darkGreen,
+    },
+    backButton: {
+      width: moderateWidthScale(42),
+      height: moderateWidthScale(42),
+      borderRadius: moderateWidthScale(21),
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: GLASS,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: GLASS_BORDER,
     },
     padded: {
       paddingHorizontal: GUTTER,
     },
-
-    // ── Video / Photo segmented control ─────────────────────────────
     segment: {
+      flex: 1,
       flexDirection: "row",
-      borderRadius: moderateWidthScale(13),
-      backgroundColor: theme.white,
-      borderWidth: 1,
-      borderColor: theme.borderNormal,
-      overflow: "hidden",
+      height: moderateWidthScale(42),
+      padding: 3,
+      borderRadius: moderateWidthScale(21),
+      backgroundColor: GLASS,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: GLASS_BORDER,
     },
     segmentTab: {
       flex: 1,
-      minHeight: moderateHeightScale(42),
-      borderRadius: moderateWidthScale(12),
       flexDirection: "row",
       alignItems: "center",
       justifyContent: "center",
-      gap: moderateWidthScale(10),
+      gap: moderateWidthScale(6),
+      borderRadius: moderateWidthScale(18),
     },
     segmentTabActive: {
-      backgroundColor: theme.darkGreen,
+      backgroundColor: theme.white,
     },
     segmentText: {
-      fontSize: fontSize.size15,
+      fontSize: fontSize.size14,
       fontFamily: fonts.fontMedium,
-      color: theme.lightGreen,
+      color: theme.white85,
     },
     segmentTextActive: {
       fontFamily: fonts.fontBold,
-      color: theme.white,
+      color: theme.darkGreen,
     },
 
     // ── Heading ─────────────────────────────────────────────────────
@@ -129,12 +162,12 @@ export const createStyles = (theme: Theme) =>
 
     // ── Cover carousel ──────────────────────────────────────────────
     carousel: {
-      marginTop: moderateHeightScale(6),
+      marginTop: CAROUSEL_MARGIN,
     },
     // Room above / below so the list doesn't clip the cover shadow
     carouselContent: {
-      paddingTop: moderateHeightScale(12),
-      paddingBottom: moderateHeightScale(24),
+      paddingTop: CAROUSEL_PAD_TOP,
+      paddingBottom: CAROUSEL_PAD_BOTTOM,
     },
     // Rows that slide as one: covers (peek spacing) and info pages (full width)
     coverRow: {
@@ -216,13 +249,6 @@ export const createStyles = (theme: Theme) =>
     coverTitleAccent: {
       color: theme.orangeBrown,
     },
-    accentBar: {
-      marginTop: moderateHeightScale(10),
-      width: moderateWidthScale(32),
-      height: 3,
-      borderRadius: 2,
-      backgroundColor: theme.orangeBrown,
-    },
     // Under the title: "⏱ 0:30  ▦ 6", then the template's song. Ends 64 from
     // the cover's right edge (48 + the 16 padding), clear of the expand button
     coverFacts: {
@@ -293,6 +319,177 @@ export const createStyles = (theme: Theme) =>
       alignItems: "center",
       justifyContent: "center",
       backgroundColor: DEEP_SCRIM,
+    },
+
+    // ── Video Reel cover (CapCut style) ─────────────────────────────
+    // No drop shadow: it was cut off in a grey band just above the dots
+    videoCardFlat: {
+      shadowOpacity: 0,
+      elevation: 0,
+      borderRadius: 0,
+    },
+    // Everything under the tabs; the footer is laid over its bottom
+    videoStage: {
+      flex: 1,
+      overflow: "hidden",
+    },
+    // Dark between covers mid-swipe instead of cream
+    videoStageDark: {
+      backgroundColor: theme.darkGreenDeep,
+    },
+    videoSwipeArea: {
+      flex: 1,
+    },
+    // Full screen: no rounded corners
+    videoCardShape: {
+      borderRadius: 0,
+    },
+    // Tabs over the top of the cover (cream bar while nothing is playing)
+    videoTabs: {
+      position: "absolute",
+      top: 0,
+      left: 0,
+      right: 0,
+    },
+    // Over the video: no bar of its own, the header's green fades down
+    // behind the tabs instead
+    videoTabsOverlay: {
+      backgroundColor: "transparent",
+    },
+    videoTopFade: {
+      position: "absolute",
+      top: 0,
+      left: 0,
+      right: 0,
+    },
+    // Over the video: darker glass so the controls hold on bright frames
+    videoGlass: {
+      backgroundColor: "rgba(24, 33, 14, 0.4)",
+    },
+    // A soft shadow keeps the white labels readable on any video frame
+    videoSegmentText: {
+      textShadowColor: "rgba(0, 0, 0, 0.45)",
+      textShadowOffset: { width: 0, height: 1 },
+      textShadowRadius: 4,
+    },
+    videoFooter: {
+      position: "absolute",
+      left: 0,
+      right: 0,
+      bottom: 0,
+    },
+    // Over a playing cover: no cream band, the cover's dark fade shows through
+    videoFooterOverlay: {
+      backgroundColor: "transparent",
+    },
+    videoDot: {
+      backgroundColor: "rgba(255, 255, 255, 0.45)",
+    },
+    videoDotActive: {
+      backgroundColor: theme.white,
+    },
+    videoCredits: {
+      backgroundColor: GLASS,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: GLASS_BORDER,
+    },
+    videoCreditsText: {
+      color: theme.white,
+    },
+    // Brand orange pill over the video
+    videoCta: {
+      backgroundColor: theme.orangeBrown,
+      height: moderateHeightScale(54),
+      borderRadius: moderateHeightScale(27),
+      shadowColor: theme.black,
+      shadowOffset: { width: 0, height: moderateHeightScale(6) },
+      shadowOpacity: 0.3,
+      shadowRadius: moderateWidthScale(12),
+      elevation: 6,
+    },
+    // Title over the video: a soft shadow keeps it crisp on bright frames
+    videoTitle: {
+      textShadowColor: "rgba(0, 0, 0, 0.35)",
+      textShadowOffset: { width: 0, height: 1 },
+      textShadowRadius: 6,
+    },
+    // Length, clips and song as glass chips under the title
+    videoChips: {
+      marginTop: moderateHeightScale(12),
+      flexDirection: "row",
+      flexWrap: "wrap",
+      alignItems: "center",
+      gap: moderateWidthScale(8),
+    },
+    videoChip: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(6),
+      paddingHorizontal: moderateWidthScale(11),
+      paddingVertical: moderateHeightScale(6),
+      borderRadius: moderateWidthScale(999),
+      backgroundColor: GLASS,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: GLASS_BORDER,
+    },
+    videoChipText: {
+      flexShrink: 1,
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontBold,
+      color: theme.white,
+    },
+    // Loading: the dark cover with title / chip shapes at the bottom
+    videoSkeleton: {
+      justifyContent: "flex-end",
+      paddingHorizontal: moderateWidthScale(16),
+    },
+    videoSkeletonChips: {
+      marginTop: moderateHeightScale(12),
+      flexDirection: "row",
+      gap: moderateWidthScale(8),
+    },
+    // Title, facts and song sit at the bottom; nothing at the top
+    videoCardInner: {
+      paddingBottom: moderateWidthScale(20),
+      justifyContent: "flex-end",
+    },
+    // Paused by a tap: play sign in the middle of the cover
+    videoPausedCentre: {
+      ...StyleSheet.absoluteFillObject,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    videoPlayBadge: {
+      width: moderateWidthScale(72),
+      height: moderateWidthScale(72),
+      borderRadius: moderateWidthScale(36),
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: DEEP_SCRIM,
+      borderWidth: 1,
+      borderColor: GLASS_BORDER,
+    },
+    // Dark fade under the title, facts and song at the bottom
+    // Covers the title, facts and song and the footer laid over them
+    videoBottomFade: {
+      position: "absolute",
+      left: 0,
+      right: 0,
+      bottom: 0,
+      height: "62%",
+    },
+    videoTitleBlock: {
+      maxWidth: `${VIDEO_HEADLINE_WIDTH * 100}%`,
+    },
+    // Brand art medallion, centred on the rings (VIDEO_ART_CENTER of the height)
+    videoArtCentre: {
+      position: "absolute",
+      top: 0,
+      left: 0,
+      right: 0,
+      height: `${VIDEO_ART_CENTER * 200}%`,
+      alignItems: "center",
+      justifyContent: "center",
     },
 
     // ── Info row + name card (cross-fade per template) ──────────────

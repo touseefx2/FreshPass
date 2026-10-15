@@ -1,4 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -56,6 +62,7 @@ import {
 import { fetchUserStatus } from "@/src/state/thunks/businessThunks";
 import {
   createEditRequestId,
+  setEditorAutoReelOptions,
   setEditorSeed,
   takeEditedVideo,
   type EditedVideoResult,
@@ -87,6 +94,7 @@ import RequirementsCard, {
 } from "@/src/components/reelFlow/requirementsCard";
 import DesignSlotCard from "@/src/components/reelFlow/designSlotCard";
 import DesignMusicField from "@/src/components/reelFlow/designMusicField";
+import { rememberCreateMusic } from "@/src/utils/autoReelCreateMusic";
 import QuotaBanner from "@/src/components/reelFlow/quotaBanner";
 import ProgressTracker from "@/src/components/reelFlow/progressTracker";
 import {
@@ -110,6 +118,7 @@ import {
   musicFieldError,
   templateSourceMaxMinutes,
   templateSourceMaxSeconds,
+  templateSourceMinSeconds,
   textSlots,
   type AutoReelMusic,
   type AutoReelSlot,
@@ -334,9 +343,7 @@ export default function ReelTemplatesScreen() {
 
   // Picked on the template gallery → that was the choice; start at the video
   const fromGallery = !!params.templateId;
-  const [step, setStep] = useState<WizardStep>(
-    fromGallery ? "video" : "style",
-  );
+  const [step, setStep] = useState<WizardStep>(fromGallery ? "video" : "style");
   const [templates, setTemplates] = useState<AutoReelTemplate[]>([]);
   const [loadingTemplates, setLoadingTemplates] = useState(true);
   const [templatesError, setTemplatesError] = useState<string | null>(null);
@@ -404,9 +411,13 @@ export default function ReelTemplatesScreen() {
   const isAutoBuild = isAutoBuildTemplate(selected);
   /** Longest video the one-video design takes (its own max, else 5 min) */
   const sourceMaxSeconds = templateSourceMaxSeconds(selected);
-  /** Video designs: shorter videos are refused before upload */
-  const minVideoSeconds =
-    isDesign && selected?.needs === "video"
+  /**
+   * Video designs: shorter videos are refused before upload. One-video
+   * designs need at least the reel's length (every part a new moment).
+   */
+  const minVideoSeconds = isAutoBuild
+    ? templateSourceMinSeconds(selected)
+    : isDesign && selected?.needs === "video"
       ? (selected?.min_video_seconds ?? null)
       : null;
   const designMediaSlots = useMemo(
@@ -419,6 +430,14 @@ export default function ReelTemplatesScreen() {
   );
   /** Silent photo design: music (or "No music") is sent with the start */
   const needsMusicChoice = needsPhotos && selected?.has_sound === false;
+  /**
+   * Silent one-video design: its own song (`template.music`) is used unless
+   * the user changes it; without one they pick a track or "No music".
+   */
+  const autoBuildSilent = isAutoBuild && selected?.has_sound === false;
+  const autoBuildDefaultMusic = autoBuildSilent
+    ? (selected?.music ?? null)
+    : null;
   const businessName = useAppSelector(
     (s) => s.user.businessStatus?.business_name ?? s.user.business_name ?? "",
   );
@@ -430,7 +449,11 @@ export default function ReelTemplatesScreen() {
   const [textErrors, setTextErrors] = useState<Record<string, string>>({});
   const [pickingSlot, setPickingSlot] = useState<string | null>(null);
   /** undefined = not chosen yet, null = "No music" */
-  const [music, setMusic] = useState<AutoReelMusic | null | undefined>(undefined);
+  const [music, setMusic] = useState<AutoReelMusic | null | undefined>(
+    undefined,
+  );
+  /** One-video design: set when the editor hands the video back — starts the reel */
+  const [autoStartAt, setAutoStartAt] = useState(0);
   const [musicError, setMusicError] = useState<string | null>(null);
 
   // Another template → its own slots; texts start from `prefill`
@@ -439,7 +462,14 @@ export default function ReelTemplatesScreen() {
     setSlotFiles({});
     setSlotErrors({});
     setTextErrors({});
-    setMusic(undefined);
+    // A silent one-video design starts at its own song, if it has one
+    setMusic(
+      isAutoBuildTemplate(selected) &&
+        selected?.has_sound === false &&
+        selected?.music
+        ? selected.music
+        : undefined,
+    );
     setMusicError(null);
     const prefilled: Record<string, string> = {};
     for (const slot of textSlots(selected?.slots)) {
@@ -578,7 +608,10 @@ export default function ReelTemplatesScreen() {
     (async () => {
       try {
         setServices(
-          await fetchReelServiceOptions({ userRole, businessId: userBusinessId }),
+          await fetchReelServiceOptions({
+            userRole,
+            businessId: userBusinessId,
+          }),
         );
       } catch (error) {
         Logger.error("Failed to load auto reel services:", error);
@@ -709,11 +742,32 @@ export default function ReelTemplatesScreen() {
           sourceType: item.sourceType,
         })),
       );
+      // One-video design: Trim is the last step — music there, then "Make my reel"
+      setEditorAutoReelOptions(
+        requestId,
+        isAutoBuild
+          ? {
+              doneLabel: t("autoReelMakeReel"),
+              doneHint: credits
+                ? t("autoBuildCreditCost", { count: credits.remaining })
+                : t("autoBuildCreditCostUnknown"),
+              music: autoBuildSilent
+                ? {
+                    defaultMusic: autoBuildDefaultMusic,
+                    value: music,
+                    lengthSeconds: selected?.length_seconds ?? null,
+                  }
+                : null,
+            }
+          : null,
+      );
       router.push({
         pathname: "/(main)/reelStudio" as any,
         params: {
           sourceType,
-          maxSeconds: String(MAX_AUTO_REEL_SOURCE_SECONDS),
+          maxSeconds: String(
+            isAutoBuild ? sourceMaxSeconds : MAX_AUTO_REEL_SOURCE_SECONDS,
+          ),
           // Video design: the trim step won't let it go below this
           ...(minVideoSeconds != null
             ? { minSeconds: String(minVideoSeconds) }
@@ -721,12 +775,25 @@ export default function ReelTemplatesScreen() {
           mode: "save",
           requestId,
           flowTitle: t("autoReelIntroTitle"),
-          stepStart: "3",
-          stepTotal: "5",
+          // One-video design: only cut / join, then back to "Upload your video"
+          ...(isAutoBuild
+            ? { trimOnly: "1", stepStart: "2", stepTotal: "2", stepFixed: "1" }
+            : { stepStart: "3", stepTotal: "5" }),
         },
       });
     },
-    [minVideoSeconds, router, t],
+    [
+      autoBuildDefaultMusic,
+      autoBuildSilent,
+      credits,
+      isAutoBuild,
+      minVideoSeconds,
+      music,
+      router,
+      selected?.length_seconds,
+      sourceMaxSeconds,
+      t,
+    ],
   );
 
   /** Picker asset → tile. Any length — the editor trims on Next. */
@@ -766,7 +833,8 @@ export default function ReelTemplatesScreen() {
       if (durationSeconds == null) {
         // Some Android gallery items report no length — measure it
         const measured = await measureVideoDurationSeconds(item.uri);
-        durationSeconds = measured != null ? Math.max(1, Math.round(measured)) : null;
+        durationSeconds =
+          measured != null ? Math.max(1, Math.round(measured)) : null;
       }
       let thumbnailUri: string | null = null;
       try {
@@ -787,13 +855,16 @@ export default function ReelTemplatesScreen() {
   }, []);
 
   const addPicks = useCallback(
-    (assets: ImagePicker.ImagePickerAsset[], sourceType: MediaUploadSourceType) => {
+    (
+      assets: ImagePicker.ImagePickerAsset[],
+      sourceType: MediaUploadSourceType,
+    ) => {
       const room = MAX_EDITOR_CLIPS - picksRef.current.length;
       const items = assets
         .slice(0, Math.max(0, room))
         .map((asset) => toPickedMedia(asset, sourceType))
         .filter((item): item is PickedMedia => item != null);
-      if (items.length === 0) return;
+      if (items.length === 0) return null;
       const next = [...picksRef.current, ...items];
       picksRef.current = next;
       setPicks(next);
@@ -801,8 +872,21 @@ export default function ReelTemplatesScreen() {
       // replaces an earlier upload — that id is no longer used)
       setSourceVideo(null);
       void fillVideoDetails(items);
+      return next;
     },
     [fillVideoDetails, toPickedMedia],
+  );
+
+  /**
+   * One-video design: straight on to "Cut & music" with any length — clips
+   * are added / cut there to fit the reel's length and the 5:00 limit.
+   */
+  const openAutoBuildEditor = useCallback(
+    (items: PickedMedia[] | null) => {
+      if (!isAutoBuild || !items?.length) return;
+      openTrimEditor(items);
+    },
+    [isAutoBuild, openTrimEditor],
   );
 
   const removePick = useCallback((id: string) => {
@@ -843,6 +927,7 @@ export default function ReelTemplatesScreen() {
         },
         name: fileName,
         durationSeconds,
+        exactSeconds: result.durationMs / 1000,
         thumbnailUri,
       });
       const tile: PickedMedia = {
@@ -894,6 +979,17 @@ export default function ReelTemplatesScreen() {
           5000,
         );
       }
+      // One-video design: the music chosen under Trim, then the reel starts
+      if (isAutoBuild) {
+        if (result.reelMusic !== undefined) setMusic(result.reelMusic);
+        const start = () => {
+          setStep("video");
+          if (!tooShort) setAutoStartAt(Date.now());
+        };
+        if (request.fromSelected && !result.edited) start();
+        else void applyEditorResult(result, request.sourceType).then(start);
+        return;
+      }
       const nextStep: WizardStep = tooShort ? "video" : "details";
       // Nothing changed — keep the current selection (and any upload id)
       if (request.fromSelected && !result.edited) {
@@ -901,7 +997,9 @@ export default function ReelTemplatesScreen() {
         return;
       }
       setEditorMusicCredit(
-        result.musicCredit ? { uri: result.uri, credit: result.musicCredit } : null,
+        result.musicCredit
+          ? { uri: result.uri, credit: result.musicCredit }
+          : null,
       );
       void applyEditorResult(result, request.sourceType).then(() =>
         setStep(nextStep),
@@ -909,9 +1007,14 @@ export default function ReelTemplatesScreen() {
       if (result.savedToGallery) {
         showBanner(t("success"), t("editedVideoSaved"), "success", 3000);
       } else if (result.edited) {
-        showBanner(t("autoReelTrimTitle"), t("editedVideoNotSaved"), "warning", 4000);
+        showBanner(
+          t("autoReelTrimTitle"),
+          t("editedVideoNotSaved"),
+          "warning",
+          4000,
+        );
       }
-    }, [applyEditorResult, minVideoSeconds, showBanner, t]),
+    }, [applyEditorResult, isAutoBuild, minVideoSeconds, showBanner, t]),
   );
 
   /** Gallery: several videos and photos at once, in the order tapped. */
@@ -933,7 +1036,8 @@ export default function ReelTemplatesScreen() {
       const hasPermission = await handleMediaLibraryPermission();
       if (!hasPermission) return;
       const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ["videos", "images"],
+        // One-video design: clips of the haircut only (no photos)
+        mediaTypes: isAutoBuild ? ["videos"] : ["videos", "images"],
         allowsMultipleSelection: true,
         orderedSelection: true,
         selectionLimit: Math.max(1, MAX_EDITOR_CLIPS - picksRef.current.length),
@@ -942,7 +1046,7 @@ export default function ReelTemplatesScreen() {
         ...iosCompatiblePickerOptions,
       });
       if (!result.canceled && result.assets?.length) {
-        addPicks(result.assets, "device");
+        openAutoBuildEditor(addPicks(result.assets, "device"));
       }
     } catch (error) {
       Logger.error("Error selecting auto reel media from gallery:", error);
@@ -951,7 +1055,7 @@ export default function ReelTemplatesScreen() {
       setAddingMedia(false);
       setPickingFrom(null);
     }
-  }, [addPicks, showBanner, t]);
+  }, [addPicks, isAutoBuild, openAutoBuildEditor, showBanner, t]);
 
   const handleRecordVideo = useCallback(async () => {
     if (picksRef.current.length >= MAX_EDITOR_CLIPS) {
@@ -975,7 +1079,7 @@ export default function ReelTemplatesScreen() {
         ...iosCompatiblePickerOptions,
       });
       if (!result.canceled && result.assets?.[0]) {
-        addPicks([result.assets[0]], "camera");
+        openAutoBuildEditor(addPicks([result.assets[0]], "camera"));
       }
     } catch (error) {
       Logger.error("Error recording auto reel video:", error);
@@ -984,108 +1088,7 @@ export default function ReelTemplatesScreen() {
       setAddingMedia(false);
       setPickingFrom(null);
     }
-  }, [addPicks, showBanner, t]);
-
-  /**
-   * One-video design: the one video the AI cuts. Any length up to the
-   * template's max — no editor; picking again replaces it.
-   */
-  const pickAutoBuildVideo = useCallback(
-    async (from: "gallery" | "camera") => {
-      setAddingMedia(true);
-      setPickingFrom(from);
-      try {
-        const hasPermission =
-          from === "camera"
-            ? await handleCameraPermission()
-            : await handleMediaLibraryPermission();
-        if (!hasPermission) return;
-        const result =
-          from === "camera"
-            ? await ImagePicker.launchCameraAsync({
-                mediaTypes: ["videos"],
-                quality: 1,
-                allowsEditing: false,
-                // A second under the max: a clip stopped at the cap can run a little over
-                videoMaxDuration: Math.max(1, Math.floor(sourceMaxSeconds) - 1),
-                ...iosCompatiblePickerOptions,
-              })
-            : await ImagePicker.launchImageLibraryAsync({
-                mediaTypes: ["videos"],
-                allowsMultipleSelection: false,
-                quality: 1,
-                allowsEditing: false,
-                ...iosCompatiblePickerOptions,
-              });
-        const asset = result.canceled ? null : result.assets?.[0];
-        if (!asset?.uri) return;
-        const sourceType: MediaUploadSourceType =
-          from === "camera" ? "camera" : "device";
-        // expo-image-picker reports video length in milliseconds; some
-        // Android gallery items report none — measure it then
-        const seconds =
-          typeof asset.duration === "number" && asset.duration > 0
-            ? asset.duration / 1000
-            : await measureVideoDurationSeconds(asset.uri);
-        // Whole seconds, as shown ("5:00") — unknown stays null (the server checks)
-        const durationSeconds =
-          seconds != null ? Math.max(1, Math.round(seconds)) : null;
-        let thumbnailUri: string | null = null;
-        try {
-          const thumb = await VideoThumbnails.getThumbnailAsync(asset.uri, {
-            time: 0,
-            quality: 0.6,
-          });
-          thumbnailUri = thumb.uri;
-        } catch {
-          // Thumbnail is cosmetic only
-        }
-        const mimeType = asset.mimeType || "video/mp4";
-        const fileName = asset.fileName || "video.mp4";
-        const width = asset.width || undefined;
-        const height = asset.height || undefined;
-        setSourceVideo({
-          id: null,
-          local: {
-            uri: asset.uri,
-            mimeType,
-            fileName,
-            sourceType,
-            // Required by the upload; the server measures the real length
-            durationSeconds: durationSeconds ?? 1,
-            width,
-            height,
-          },
-          name: asset.fileName || null,
-          durationSeconds,
-          exactSeconds: seconds ?? null,
-          thumbnailUri,
-        });
-        // Same video as the only pick, so another template's editor opens with it
-        const tile: PickedMedia = {
-          id: nextPickId(),
-          kind: "video",
-          uri: asset.uri,
-          mimeType,
-          fileName,
-          sourceType,
-          durationSeconds,
-          width,
-          height,
-          thumbnailUri,
-        };
-        picksRef.current = [tile];
-        setPicks([tile]);
-      } catch (error) {
-        Logger.error("Error selecting auto build video:", error);
-        showBanner(t("error"), t("failedToSelectMedia"), "error", 3000);
-      } finally {
-        setAddingMedia(false);
-        setPickingFrom(null);
-      }
-    },
-    [showBanner, sourceMaxSeconds, t],
-  );
+  }, [addPicks, openAutoBuildEditor, showBanner, t]);
 
   /** One-video design: drop the video (an uploaded one too) to pick another. */
   const clearAutoBuildVideo = useCallback(() => {
@@ -1129,7 +1132,8 @@ export default function ReelTemplatesScreen() {
     (sourceVideo.id != null || sourceVideo.local != null) &&
     !sourceTooLong &&
     !sourceTooShort &&
-    !noCreditsLeft;
+    !noCreditsLeft &&
+    (!autoBuildSilent || music !== undefined);
 
   /** Upload the picked file (compress → POST /api/media) and keep its id. */
   const uploadSelectedVideo = useCallback(
@@ -1359,7 +1363,9 @@ export default function ReelTemplatesScreen() {
         fieldError(error, "category_id") ||
         fieldError(error, "service_id") ||
         fieldError(error, "caption") ||
-        (error instanceof VideoTooLargeError ? t("autoReelVideoTooLarge") : null) ||
+        (error instanceof VideoTooLargeError
+          ? t("autoReelVideoTooLarge")
+          : null) ||
         error?.message ||
         t("failedToStartGeneration");
       showBanner(t("error"), message, "error", 4000);
@@ -1466,9 +1472,7 @@ export default function ReelTemplatesScreen() {
       if (mediaError) {
         // Server can't use that upload — drop the id so the next tap uploads
         // the picked file again (or asks for a video if there's no local file)
-        setSourceVideo((prev) =>
-          prev?.local ? { ...prev, id: null } : null,
-        );
+        setSourceVideo((prev) => (prev?.local ? { ...prev, id: null } : null));
       }
       if (templateError) {
         // Admin may have turned it off — refresh the list
@@ -1515,6 +1519,10 @@ export default function ReelTemplatesScreen() {
   const handleAutoBuild = useCallback(async () => {
     if (!selected || !sourceVideo || submitting) return;
     if (sourceTooLong || sourceTooShort) return;
+    if (autoBuildSilent && music === undefined) {
+      setMusicError(t("designMusicRequired"));
+      return;
+    }
     if (noCreditsLeft) {
       showBanner(t("credits"), t("autoBuildNoCredits"), "error", 5000);
       return;
@@ -1537,11 +1545,24 @@ export default function ReelTemplatesScreen() {
         return;
       }
 
+      // Silent design: the template's own song goes unsaid (the server uses
+      // it); another track or "No music" is sent
+      const keepsDefaultMusic =
+        autoBuildDefaultMusic != null &&
+        music != null &&
+        music.url === autoBuildDefaultMusic.url;
       const autoReel = await createAutoReel({
         media_asset_id: mediaId,
         template_id: selected.id,
         auto_build: true,
+        ...(autoBuildSilent && !keepsDefaultMusic
+          ? { music: music ?? null }
+          : {}),
       });
+      // Review can't tell "kept the template's song" from "No music" — remember it
+      if (autoBuildSilent && music !== undefined) {
+        rememberCreateMusic(autoReel.id, music);
+      }
       // Left while it was starting — it's in AI Requests; don't pull them back
       if (controller.signal.aborted) return;
       // Server picks the moments and builds it — follow it on the AI Auto Reel
@@ -1569,21 +1590,22 @@ export default function ReelTemplatesScreen() {
       if (mediaError) {
         // Server can't use that upload — drop the id so the next tap uploads
         // the picked file again (or asks for a video if there's no local file)
-        setSourceVideo((prev) =>
-          prev?.local ? { ...prev, id: null } : null,
-        );
+        setSourceVideo((prev) => (prev?.local ? { ...prev, id: null } : null));
       }
       if (templateError) {
         // Admin may have turned it off — refresh the list and let them choose
         void loadTemplates();
       }
       setStep(templateError ? "style" : "video");
+      const musicErr = musicFieldError(error);
+      setMusicError(musicErr);
       // Any other 422 (e.g. no credits left) keeps the uploaded id
       const message =
         fieldError(error, "reel") ||
         fieldError(error, "auto_reel") ||
         mediaError ||
         templateError ||
+        musicErr ||
         firstFieldError(error) ||
         error?.message ||
         t("failedToStartGeneration");
@@ -1594,7 +1616,10 @@ export default function ReelTemplatesScreen() {
       setSubmitting(false);
     }
   }, [
+    autoBuildDefaultMusic,
+    autoBuildSilent,
     loadTemplates,
+    music,
     noCreditsLeft,
     refreshCredits,
     router,
@@ -1608,14 +1633,22 @@ export default function ReelTemplatesScreen() {
     uploadSelectedVideo,
   ]);
 
+  // Back from the studio with the cut video (and music): make the reel
+  useEffect(() => {
+    if (!autoStartAt) return;
+    setAutoStartAt(0);
+    void handleAutoBuild();
+    // Only when the studio hands a video back — handleAutoBuild reads this render
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoStartAt]);
+
   const isHaircut = selected?.kind === "haircut";
   // Server-only video (from "Try another template") can't be edited here
   const serverOnly =
     !needsPhotos && picks.length === 0 && !!sourceVideo && !sourceVideo.local;
   // Photo design: style → photos + texts → details; one-video design: style → video
   const stepTotal = isAutoBuild ? 2 : serverOnly || needsPhotos ? 3 : 5;
-  const stepNumber =
-    step === "style" ? 1 : step === "video" ? 2 : stepTotal;
+  const stepNumber = step === "style" ? 1 : step === "video" ? 2 : stepTotal;
 
   /** One step back; false on the first step (the caller leaves). */
   const stepBack = useCallback((): boolean => {
@@ -1661,26 +1694,33 @@ export default function ReelTemplatesScreen() {
       }
       if (guardRef.current.uploading) {
         event.preventDefault();
-        Alert.alert(t("autoReelLeaveUploadTitle"), t("autoReelLeaveUploadMessage"), [
-          { text: t("autoReelKeepUploading"), style: "cancel" },
-          {
-            text: t("autoReelLeave"),
-            style: "destructive",
-            // Really cancel: stop compression / upload, no reel is started
-            onPress: () => {
-              // Upload finished meanwhile: the reel is starting — stay
-              if (!guardRef.current.uploading) return;
-              uploadAbortRef.current?.abort();
-              allowLeaveRef.current = true;
-              navigation.dispatch(event.data.action);
+        Alert.alert(
+          t("autoReelLeaveUploadTitle"),
+          t("autoReelLeaveUploadMessage"),
+          [
+            { text: t("autoReelKeepUploading"), style: "cancel" },
+            {
+              text: t("autoReelLeave"),
+              style: "destructive",
+              // Really cancel: stop compression / upload, no reel is started
+              onPress: () => {
+                // Upload finished meanwhile: the reel is starting — stay
+                if (!guardRef.current.uploading) return;
+                uploadAbortRef.current?.abort();
+                allowLeaveRef.current = true;
+                navigation.dispatch(event.data.action);
+              },
             },
-          },
-        ]);
+          ],
+        );
         return;
       }
       // Only back presses step back — resets (e.g. sign-out) go through
       const type = event?.data?.action?.type;
-      if ((type === "GO_BACK" || type === "POP") && guardRef.current.stepBack()) {
+      if (
+        (type === "GO_BACK" || type === "POP") &&
+        guardRef.current.stepBack()
+      ) {
         event.preventDefault();
       }
     });
@@ -1701,8 +1741,7 @@ export default function ReelTemplatesScreen() {
         description: tpl.description,
         imageUrl: tpl.preview_image_url,
         icon: (tpl.kind === "haircut" ? "content-cut" : "auto-awesome") as
-          | "content-cut"
-          | "auto-awesome",
+          "content-cut" | "auto-awesome",
       })),
     [templates],
   );
@@ -1713,10 +1752,13 @@ export default function ReelTemplatesScreen() {
       sum +
       (p.kind === "image"
         ? IMAGE_CLIP_DEFAULT_MS / 1000
-        : p.durationSeconds ?? 0),
+        : (p.durationSeconds ?? 0)),
     0,
   );
-  const picksTooLong = picksSeconds > MAX_AUTO_REEL_SOURCE_SECONDS;
+  const picksMaxSeconds = isAutoBuild
+    ? sourceMaxSeconds
+    : MAX_AUTO_REEL_SOURCE_SECONDS;
+  const picksTooLong = picksSeconds > picksMaxSeconds;
   // Video design: clips shorter than the template needs (photos/clips can still be added)
   const picksTooShort =
     minVideoSeconds != null &&
@@ -1752,9 +1794,15 @@ export default function ReelTemplatesScreen() {
       return [
         {
           icon: "video-library",
-          text: t("autoBuildFeatureVideo", {
-            minutes: templateSourceMaxMinutes(selected),
-          }),
+          text:
+            minVideoSeconds != null
+              ? t("autoBuildFeatureVideoRange", {
+                  min: formatVideoDuration(minVideoSeconds),
+                  max: formatVideoDuration(sourceMaxSeconds),
+                })
+              : t("autoBuildFeatureVideo", {
+                  minutes: templateSourceMaxMinutes(selected),
+                }),
         },
         { icon: "auto-awesome", text: t("autoBuildFeatureAi") },
         { icon: "timer", text: reelLengthLabel },
@@ -1764,8 +1812,8 @@ export default function ReelTemplatesScreen() {
               text: t("includesMusicNamed", { name: musicTitle }),
             }
           : selected.has_sound === false
-            ? // Silent design: made without music; a song can be added with Edit
-              { icon: "library-music", text: t("autoBuildMusicAfter") }
+            ? // Silent design without its own song: picked with the video
+              { icon: "library-music", text: t("designReqMusic") }
             : { icon: "music-note", text: t("includesMusic") },
       ];
     }
@@ -1813,6 +1861,22 @@ export default function ReelTemplatesScreen() {
 
   // ── Steps ─────────────────────────────────────────────────────────
 
+  /** One-video designs: reel credits left this month (nothing while unknown) */
+  const renderCreditsNote = () =>
+    credits ? (
+      <InfoNote
+        icon={noCreditsLeft ? "block" : "toll"}
+        tone={
+          noCreditsLeft ? "error" : credits.remaining <= 2 ? "warm" : "info"
+        }
+        text={
+          noCreditsLeft
+            ? t("autoBuildNoCredits")
+            : t("autoBuildCreditsLeft", { count: credits.remaining })
+        }
+      />
+    ) : null;
+
   const renderStyleStep = () => (
     <>
       <ScrollView
@@ -1827,23 +1891,7 @@ export default function ReelTemplatesScreen() {
         />
         {isAutoBuild ? (
           // One-video designs use reel credits, not the monthly AI-reel limit
-          credits ? (
-            <InfoNote
-              icon={noCreditsLeft ? "block" : "toll"}
-              tone={
-                noCreditsLeft
-                  ? "error"
-                  : credits.remaining <= 2
-                    ? "warm"
-                    : "info"
-              }
-              text={
-                noCreditsLeft
-                  ? t("autoBuildNoCredits")
-                  : t("autoBuildCreditsLeft", { count: credits.remaining })
-              }
-            />
-          ) : null
+          renderCreditsNote()
         ) : reelsRemaining != null ? (
           <QuotaBanner
             remaining={reelsRemaining}
@@ -1948,7 +1996,9 @@ export default function ReelTemplatesScreen() {
                 tone="warm"
                 icon="content-cut"
                 text={t(
-                  picks.length > 1 ? "flowAutoTooLongMany" : "flowAutoTooLongNote",
+                  picks.length > 1
+                    ? "flowAutoTooLongMany"
+                    : "flowAutoTooLongNote",
                   { max: formatVideoDuration(MAX_AUTO_REEL_SOURCE_SECONDS) },
                 )}
               />
@@ -1982,7 +2032,9 @@ export default function ReelTemplatesScreen() {
                     seconds: Math.ceil(minVideoSeconds),
                   })
                 : null,
-              slotNames ? t("designVideoPartsNote", { parts: slotNames }) : null,
+              slotNames
+                ? t("designVideoPartsNote", { parts: slotNames })
+                : null,
             ]
               .filter(Boolean)
               .join(" ")}
@@ -2034,12 +2086,20 @@ export default function ReelTemplatesScreen() {
     </>
   );
 
-  /** One-video design: one video in, the AI does the rest — no editor, no details */
+  /**
+   * One-video design: add the haircut video (or several clips) → Next opens
+   * the trim-only studio (cut / split + music) → its "Make my reel" starts
+   * the reel. A video uploaded earlier ("Try a different template") can't be
+   * edited — it goes straight to "Make my reel" from here.
+   */
   const renderAutoBuildVideoStep = () => {
     const maxLabel = formatVideoDuration(sourceMaxSeconds);
-    // One length everywhere: rounded up when too long, down when too short,
-    // so the row and the note never disagree ("5:00 … up to 5:00")
-    const lengthLabel = formatVideoDuration(
+    const minLabel =
+      minVideoSeconds != null ? formatVideoDuration(minVideoSeconds) : null;
+    const serverVideo =
+      !!sourceVideo && !sourceVideo.local && picks.length === 0;
+    // Same rounding as the warnings ("0:25 … at least 0:30")
+    const serverLength = formatVideoDuration(
       sourceExactSeconds == null
         ? null
         : sourceTooLong
@@ -2048,15 +2108,6 @@ export default function ReelTemplatesScreen() {
             ? Math.floor(sourceExactSeconds)
             : sourceSeconds,
     );
-    // Uploaded earlier (e.g. "Try a different template") — nothing to upload
-    const uploaded = !!sourceVideo && !sourceVideo.local;
-    const videoSub = !sourceVideo
-      ? null
-      : uploaded
-        ? [lengthLabel, t("flowAlreadyUploaded")].filter(Boolean).join(" · ")
-        : lengthLabel && !sourceTooLong && !sourceTooShort
-          ? t("autoBuildVideoReady", { length: lengthLabel })
-          : lengthLabel || null;
     return (
       <>
         <ScrollView
@@ -2065,100 +2116,178 @@ export default function ReelTemplatesScreen() {
           showsVerticalScrollIndicator={false}
         >
           <FlowTitle
-            title={t("autoBuildUploadTitle")}
-            subtitle={t("autoBuildUploadSubtitle", { max: maxLabel })}
+            title={t("autoBuildAddTitle")}
+            subtitle={t("autoBuildAddSubtitle")}
           />
+          {/* The gallery no longer shows the count; it shows here instead */}
+          {renderCreditsNote()}
           <SourceCardRow>
             <SourceCard
               icon="video-library"
               label={t("flowChooseFromGallery")}
-              sublabel={t("designReqOneVideo")}
+              sublabel={t("autoBuildGallerySub")}
               sublabelIcon="movie"
-              // One video only — a new pick replaces it
-              badgeIcon={sourceVideo ? "swap-horiz" : "add"}
-              onPress={() => void pickAutoBuildVideo("gallery")}
-              disabled={addingMedia}
+              badgeIcon="add"
+              onPress={() => void handleSelectFromGallery()}
+              disabled={addingMedia || submitting}
               loading={addingMedia && pickingFrom === "gallery"}
             />
             <SourceCard
               icon="videocam"
               label={t("flowRecordVideo")}
               tone="warm"
-              sublabel={t("flowRecordUpTo", { time: maxLabel })}
-              sublabelIcon="timer"
+              sublabel={t("autoBuildRecordSub")}
+              sublabelIcon="add"
               badgeIcon="fiber-manual-record"
-              onPress={() => void pickAutoBuildVideo("camera")}
-              disabled={addingMedia}
+              onPress={() => void handleRecordVideo()}
+              disabled={addingMedia || submitting}
               loading={addingMedia && pickingFrom === "camera"}
             />
           </SourceCardRow>
-          {sourceVideo ? (
+          {picks.length > 0 ? (
+            <>
+              <View style={styles.divider} />
+              <SectionLabel
+                label={picksLabel}
+                meta={
+                  picksSeconds > 0
+                    ? t("autoBuildTotalLength", {
+                        length: formatVideoDuration(picksSeconds),
+                      })
+                    : null
+                }
+              />
+              <MediaTileGrid
+                items={picks.map((p) => ({
+                  id: p.id,
+                  thumbUri: p.thumbnailUri,
+                  isPhoto: p.kind === "image",
+                  badge: formatVideoDuration(p.durationSeconds),
+                }))}
+                onRemove={removePick}
+                disabled={addingMedia}
+              />
+              {picksTooShort ? (
+                <InfoNote
+                  tone="warm"
+                  icon="timer"
+                  text={t("designPicksTooShort", {
+                    length: formatVideoDuration(picksSeconds),
+                    min: minLabel ?? "",
+                  })}
+                />
+              ) : picksTooLong ? (
+                <InfoNote
+                  icon="content-cut"
+                  text={t(
+                    picks.length > 1
+                      ? "flowAutoTooLongMany"
+                      : "flowAutoTooLongNote",
+                    { max: maxLabel },
+                  )}
+                />
+              ) : null}
+            </>
+          ) : serverVideo && sourceVideo ? (
             <>
               <View style={styles.divider} />
               <SectionLabel label={t("flowSelectedVideo")} />
               <SelectedMediaRow
                 thumbUri={sourceVideo.thumbnailUri}
                 title={sourceVideo.name || t("autoReelVideoAdded")}
-                subtitle={videoSub}
+                subtitle={[serverLength, t("flowAlreadyUploaded")]
+                  .filter(Boolean)
+                  .join(" · ")}
                 // The uploaded video's details load after the screen opens
-                loading={uploaded && !sourceVideo.thumbnailUri}
+                loading={!sourceVideo.thumbnailUri}
                 onAction={clearAutoBuildVideo}
-                actionIcon={uploaded ? "swap-horiz" : "close"}
-                actionLabel={uploaded ? t("autoBuildChangeVideo") : t("remove")}
+                actionIcon="close"
+                actionLabel={t("remove")}
               />
               {sourceTooLong ? (
                 <InfoNote
                   tone="error"
                   icon="timer"
                   text={t("autoBuildVideoTooLong", {
-                    length: lengthLabel,
+                    length: serverLength,
                     max: maxLabel,
                   })}
                 />
-              ) : null}
-              {sourceTooShort ? (
+              ) : sourceTooShort ? (
                 <InfoNote
                   tone="warm"
                   icon="timer"
                   text={t("autoBuildVideoTooShort", {
-                    length: lengthLabel,
-                    min: formatVideoDuration(Math.ceil(minVideoSeconds ?? 0)),
+                    length: serverLength,
+                    min: minLabel ?? "",
                   })}
                 />
+              ) : null}
+              {/* No studio for it — the music is chosen here */}
+              {autoBuildSilent ? (
+                <>
+                  <View style={styles.divider} />
+                  <DesignMusicField
+                    value={music}
+                    onChange={(next) => {
+                      setMusic(next);
+                      setMusicError(null);
+                    }}
+                    lengthSeconds={selected?.length_seconds}
+                    error={musicError}
+                    disabled={submitting}
+                    defaultMusic={autoBuildDefaultMusic}
+                  />
+                </>
               ) : null}
             </>
           ) : null}
           <InfoNote
             icon="auto-awesome"
-            text={[
-              t("autoBuildNoTrimNote"),
-              minVideoSeconds
-                ? t("designVideoMinNote", {
-                    seconds: Math.ceil(minVideoSeconds),
-                  })
-                : null,
-            ]
-              .filter(Boolean)
-              .join(" ")}
+            text={`${t("autoBuildAddNote")} ${
+              minLabel
+                ? t("autoBuildLengthNote", { min: minLabel, max: maxLabel })
+                : t("autoBuildLengthNoteMax", { max: maxLabel })
+            }`}
           />
         </ScrollView>
         <FlowFooter
-          primary={{
-            label: t("autoReelMakeReel"),
-            onPress: () => void handleAutoBuild(),
-            disabled: !canAutoBuild || submitting || addingMedia,
-            icon: "auto-awesome",
-          }}
+          primary={
+            serverVideo
+              ? {
+                  label: t("autoReelMakeReel"),
+                  onPress: () => void handleAutoBuild(),
+                  disabled: !canAutoBuild || submitting || addingMedia,
+                  icon: "auto-awesome",
+                }
+              : {
+                  label: t("autoBuildNextCut"),
+                  onPress: handleEditPicks,
+                  // Too short is fine — clips are added in the studio
+                  disabled:
+                    picks.length === 0 ||
+                    addingMedia ||
+                    submitting ||
+                    noCreditsLeft,
+                  trailingIcon: "chevron-right",
+                }
+          }
           hint={
             noCreditsLeft
               ? t("autoBuildNoCredits")
-              : !sourceVideo
-                ? addingMedia
-                  ? null
-                  : t("flowPickVideoHint")
-                : credits
-                  ? t("autoBuildCreditCost", { count: credits.remaining })
-                  : t("autoBuildCreditCostUnknown")
+              : serverVideo
+                ? autoBuildSilent && music === undefined
+                  ? t("designMusicRequired")
+                  : credits
+                    ? t("autoBuildCreditCost", { count: credits.remaining })
+                    : t("autoBuildCreditCostUnknown")
+                : picks.length === 0
+                  ? addingMedia
+                    ? null
+                    : t("autoBuildPickHint")
+                  : picksTooShort
+                    ? t("autoBuildAddMoreHint", { min: minLabel ?? "" })
+                    : t("autoBuildNextCutHint")
           }
         />
       </>
@@ -2249,7 +2378,9 @@ export default function ReelTemplatesScreen() {
                 onChangeText={(v) => {
                   setSlotTexts((prev) => ({
                     ...prev,
-                    [slot.key]: slot.max_length ? v.slice(0, slot.max_length) : v,
+                    [slot.key]: slot.max_length
+                      ? v.slice(0, slot.max_length)
+                      : v,
                   }));
                   if (textErrors[slot.key]) {
                     setTextErrors((prev) => {
@@ -2321,7 +2452,9 @@ export default function ReelTemplatesScreen() {
                       ? t("designPhotosAdded", {
                           count: designMediaSlots.length,
                         })
-                      : formatVideoDuration(sourceVideo?.durationSeconds ?? null),
+                      : formatVideoDuration(
+                          sourceVideo?.durationSeconds ?? null,
+                        ),
                     reelLengthLabel,
                   ]
                     .filter(Boolean)
@@ -2467,8 +2600,7 @@ export default function ReelTemplatesScreen() {
                           : t("flowSelectingHighlightsSub")
                         : t("flowStartingReel"),
                       state: (uploading ? "pending" : "active") as
-                        | "pending"
-                        | "active",
+                        "pending" | "active",
                     },
                   ]),
               {
@@ -2476,11 +2608,12 @@ export default function ReelTemplatesScreen() {
                 title: isAutoBuild
                   ? t("autoBuildStepBuild")
                   : t("flowBuildingReel"),
-                subtitle: needsPhotos && !uploading
-                  ? t("flowStartingReel")
-                  : isAutoBuild
-                    ? t("autoBuildStepBuildSub")
-                    : t("flowBuildingReelSub"),
+                subtitle:
+                  needsPhotos && !uploading
+                    ? t("flowStartingReel")
+                    : isAutoBuild
+                      ? t("autoBuildStepBuildSub")
+                      : t("flowBuildingReelSub"),
                 state: needsPhotos && !uploading ? "active" : "pending",
               },
             ]}
@@ -2549,19 +2682,19 @@ export default function ReelTemplatesScreen() {
         backIcon={step === "style" ? "close" : "back"}
       />
       {step === "style" ? renderStyleStep() : null}
-      {step === "video"
-        ? !selected && loadingTemplates
-          ? (
-            <View style={styles.loading}>
-              <ActivityIndicator size="large" color={theme.buttonBack} />
-            </View>
-          )
-          : needsPhotos
-            ? renderPhotosStep()
-            : isAutoBuild
-              ? renderAutoBuildVideoStep()
-              : renderVideoStep()
-        : null}
+      {step === "video" ? (
+        !selected && loadingTemplates ? (
+          <View style={styles.loading}>
+            <ActivityIndicator size="large" color={theme.buttonBack} />
+          </View>
+        ) : needsPhotos ? (
+          renderPhotosStep()
+        ) : isAutoBuild ? (
+          renderAutoBuildVideoStep()
+        ) : (
+          renderVideoStep()
+        )
+      ) : null}
       {step === "details" ? renderDetailsStep() : null}
       {step === "creating" ? renderCreatingStep() : null}
     </View>

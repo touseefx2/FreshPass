@@ -1,6 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, StyleSheet, Text, View } from "react-native";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { Alert, Platform, StyleSheet, Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
+import { useIsFocused } from "@react-navigation/native";
 import * as VideoThumbnails from "expo-video-thumbnails";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useNotificationContext } from "@/src/contexts/NotificationContext";
@@ -12,7 +19,10 @@ import {
 } from "@/src/services/reelsService";
 import { VideoTooLargeError } from "@/src/services/mediaLibraryService";
 import { Theme } from "@/src/theme/colors";
-import { moderateHeightScale, moderateWidthScale } from "@/src/theme/dimensions";
+import {
+  moderateHeightScale,
+  moderateWidthScale,
+} from "@/src/theme/dimensions";
 import { fontSize, fonts } from "@/src/theme/fonts";
 import {
   autoReelEditsLeft,
@@ -28,8 +38,12 @@ import {
   type BuildAutoReelPayload,
 } from "@/src/types/reels";
 import { isUploadCancelled } from "@/src/utils/uploadCancel";
+import { createMusicFor } from "@/src/utils/autoReelCreateMusic";
 import {
+  cutSlotVideo,
+  localSlotVideoUri,
   pickSlotFile,
+  slotNeedsCut,
   uploadSlotFile,
   type SlotFile,
 } from "@/src/utils/designSlots";
@@ -42,13 +56,16 @@ import {
 } from "@/src/components/reelFlow/flowParts";
 import { FlowTextField } from "@/src/components/reelFlow/detailsFields";
 import DesignSlotCard from "@/src/components/reelFlow/designSlotCard";
-import FlowButton from "@/src/components/reelFlow/flowButton";
 import {
   ClipPreview,
   ClipStrip,
   type ClipItem,
 } from "@/src/components/autoReel/clipStrip";
 import DesignMusicField from "@/src/components/reelFlow/designMusicField";
+import { useLoopingMusic } from "@/src/hooks/useLoopingMusic";
+import ClipActionSheet, {
+  type ClipAction,
+} from "@/src/components/autoReel/clipActionSheet";
 import MomentPickerModal, {
   formatMoment,
 } from "@/src/components/autoReel/momentPickerModal";
@@ -61,8 +78,9 @@ import MomentPickerModal, {
  * parent polls to `ready` as usual. Changing picks never calls the AI again.
  *
  * `mode="edit"` (a `ready` / `failed` reel): one part — clips, text or music —
- * starts from the last build and only what changed is sent (the server keeps
- * the rest). Saving remakes the reel and costs 1 reel credit.
+ * starts from the last build and only what changed is sent: slots, texts and
+ * music the user didn't touch are left out and the server keeps them. Saving
+ * remakes the reel and costs 1 reel credit.
  */
 
 type SlotChoice =
@@ -113,38 +131,17 @@ const createStyles = (theme: Theme) =>
       height: StyleSheet.hairlineWidth,
       backgroundColor: theme.borderNormal,
     },
-    clipHead: {
-      flexDirection: "row",
-      alignItems: "baseline",
-      flexWrap: "wrap",
-      columnGap: moderateWidthScale(10),
-    },
-    clipLabel: {
-      fontSize: fontSize.size18,
-      fontFamily: fonts.fontBold,
-      color: theme.darkGreen,
-    },
-    clipStatus: {
-      fontSize: fontSize.size14,
-      fontFamily: fonts.fontMedium,
-      color: theme.lightGreen,
-      fontVariant: ["tabular-nums"],
-    },
-    clipStatusMissing: {
-      color: theme.red,
+    /** Clip row pinned above the footer — always in reach while scrolling */
+    clipBar: {
+      paddingTop: moderateHeightScale(10),
+      backgroundColor: theme.background,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.borderNormal,
     },
     clipError: {
       fontSize: fontSize.size14,
       fontFamily: fonts.fontMedium,
       color: theme.red,
-    },
-    clipActions: {
-      flexDirection: "row",
-      flexWrap: "wrap",
-      gap: moderateWidthScale(10),
-    },
-    clipAction: {
-      flexGrow: 1,
     },
   });
 
@@ -249,7 +246,11 @@ function builtToChoice(
     return { mode: "asset", mediaId: built.mediaId, kind: built.kind };
   }
   if (built?.mode === "pick") {
-    return { mode: "pick", at: built.at, moved: movedFromAi(pick, built.at, true) };
+    return {
+      mode: "pick",
+      at: built.at,
+      moved: movedFromAi(pick, built.at, true),
+    };
   }
   return { mode: "pick", at: null, moved: false };
 }
@@ -288,7 +289,7 @@ function initialChoices(
 
 /**
  * Review: `design.texts`. Edit: the last build's texts, else `design.texts`,
- * else the business name for a `prefill` slot (every text is sent again).
+ * else the business name for a `prefill` slot (only changed texts are sent).
  */
 function initialTexts(
   autoReel: AutoReel,
@@ -312,7 +313,9 @@ function initialTexts(
       slot.prefill === "business_name" &&
       businessName
     ) {
-      value = slot.max_length ? businessName.slice(0, slot.max_length) : businessName;
+      value = slot.max_length
+        ? businessName.slice(0, slot.max_length)
+        : businessName;
     }
     out[slot.key] = value;
   }
@@ -363,10 +366,14 @@ export default function DesignReview({
   const [templateSound, setTemplateSound] = useState<{
     hasSound: boolean | null;
     lengthSeconds: number | null;
+    music: AutoReelMusic | null;
   } | null>(null);
   const templateId = autoReel.template?.id ?? null;
   const needsTemplateInfo =
-    (design?.has_sound == null || design?.length_seconds == null) &&
+    (design?.has_sound == null ||
+      design?.length_seconds == null ||
+      // No track on the reel: the template's own song may be the music
+      design?.music == null) &&
     // Only the music field uses it
     (!edit || !section || section === "music");
   useEffect(() => {
@@ -379,6 +386,7 @@ export default function DesignReview({
           setTemplateSound({
             hasSound: tpl.has_sound ?? null,
             lengthSeconds: tpl.length_seconds ?? null,
+            music: tpl.music ?? null,
           });
         }
       })
@@ -397,19 +405,28 @@ export default function DesignReview({
     templateSound?.lengthSeconds ??
     autoReel.total_seconds ??
     null;
-  // The reel's music now (null = none; undefined when the server doesn't say).
-  // Edits and auto-built reels start from it — nothing to choose unless changed.
-  const currentMusic =
-    (edit || isAutoBuiltReel(autoReel)) && design && "music" in design
-      ? (design.music ?? null)
-      : undefined;
-  // Silent designs need music on every build (the server doesn't keep it):
-  // an edit sends the current one unless changed, and asks when it's unknown
-  const showMusic = edit
-    ? section === "music" ||
-      (!section && silent) ||
-      (silent && currentMusic === undefined)
-    : silent;
+  // Where the music starts (null = none; undefined = not known → chosen).
+  // The server answers `music: null` also when the template's own song was
+  // used, so: the reel's track, else the create step's choice (this session),
+  // else — once the template loads — its own song, else the server's "none".
+  const hasMusicKey = !!design && "music" in design;
+  const templateMusic = templateSound?.music ?? null;
+  const templateLoaded = templateSound != null;
+  const [knownStartMusic] = useState<AutoReelMusic | null | undefined>(() =>
+    design?.music ? design.music : createMusicFor(autoReel.id),
+  );
+  const startMusic: AutoReelMusic | null | undefined =
+    knownStartMusic !== undefined
+      ? knownStartMusic
+      : (templateMusic ??
+        ((edit || isAutoBuiltReel(autoReel)) &&
+        hasMusicKey &&
+        (templateLoaded || !needsTemplateInfo)
+          ? null
+          : undefined));
+  // Review: silent designs choose music (or "No music"). Edit: only the
+  // music part — the server keeps the reel's music when none is sent
+  const showMusic = edit ? section === "music" || (!section && silent) : silent;
 
   // Edit: the last build, read once — changes are measured against it
   const [lastBuild] = useState(() => (edit ? readLastBuild(autoReel) : null));
@@ -431,25 +448,54 @@ export default function DesignReview({
   );
   const [textValues, setTextValues] =
     useState<Record<string, string>>(startTexts);
-  // Every text is sent, so one the last build didn't give is asked for in any part
-  const showTexts =
-    !edit ||
-    !section ||
-    section === "text" ||
-    texts.some((slot) => !startTexts[slot.key]?.trim());
+  const showTexts = !edit || !section || section === "text";
   // Review: undefined = not chosen yet. Edit: starts at the current music
   // (undefined only when the server doesn't say)
   const [music, setMusic] = useState<AutoReelMusic | null | undefined>(
-    currentMusic,
+    startMusic,
   );
-  const musicChanged = music !== undefined && !sameMusic(music, currentMusic);
+  const musicChanged = music !== undefined && !sameMusic(music, startMusic);
+  // The music field's own previews / library sheet have the sound
+  const [musicFieldBusy, setMusicFieldBusy] = useState(false);
+  // Known once the template loads — fill it in unless the user already chose
+  useEffect(() => {
+    if (startMusic === undefined) return;
+    setMusic((prev) => (prev === undefined ? startMusic : prev));
+  }, [startMusic]);
+  const textChanged = useCallback(
+    (key: string) =>
+      (textValues[key] ?? "").trim() !== (startTexts[key] ?? "").trim(),
+    [startTexts, textValues],
+  );
   const [slotErrors, setSlotErrors] = useState<Record<string, string>>({});
   const [textErrors, setTextErrors] = useState<Record<string, string>>({});
   const [musicError, setMusicError] = useState<string | null>(null);
   const [pickingSlot, setPickingSlot] = useState<string | null>(null);
   const [movingSlot, setMovingSlot] = useState<AutoReelSlot | null>(null);
+  // Clip whose options sheet is open (compact clips)
+  const [sheetSlotKey, setSheetSlotKey] = useState<string | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const openClipSheet = (key: string) => {
+    setSheetSlotKey(key);
+    setSheetOpen(true);
+  };
+  // Phone video longer than its slot — picking which part to cut
+  const [cutting, setCutting] = useState<{
+    slot: AutoReelSlot;
+    file: SlotFile;
+    source: { uri: string; durationSeconds: number };
+    at: number;
+  } | null>(null);
   const [building, setBuilding] = useState(false);
   const buildingRef = useRef(false);
+  // The chosen song plays under the clip preview, like in the reel. Not
+  // while a song is previewed / the library is open, a moment is being
+  // picked, the reel is being built or another screen is in front
+  const focused = useIsFocused();
+  useLoopingMusic(
+    showMusic && music ? music.url : null,
+    focused && !musicFieldBusy && !cutting && !movingSlot && !building,
+  );
   const [uploadPercent, setUploadPercent] = useState<number | null>(null);
 
   // Frames for the picks — taken from the uploaded video at each moment
@@ -509,6 +555,21 @@ export default function DesignReview({
         if (!picked) return;
         if ("error" in picked) {
           setSlotErrors((prev) => ({ ...prev, [slot.key]: picked.error }));
+          showBanner(slot.label, picked.error, "error", 4000);
+          return;
+        }
+        if (slotNeedsCut(slot, picked.file)) {
+          const uri = await localSlotVideoUri(picked.file);
+          // iOS can't present the trimmer while the gallery is still closing
+          if (Platform.OS === "ios") {
+            await new Promise<void>((resolve) => setTimeout(resolve, 450));
+          }
+          setCutting({
+            slot,
+            file: picked.file,
+            source: { uri, durationSeconds: picked.file.durationSeconds ?? 0 },
+            at: 0,
+          });
           return;
         }
         setChoices((prev) => ({
@@ -525,6 +586,42 @@ export default function DesignReview({
     },
     [pickingSlot, showBanner, t],
   );
+
+  /** Move on a cut file: the trimmer again, on the same phone video. */
+  const moveInFile = (slot: AutoReelSlot) => {
+    const choice = choices[slot.key];
+    if (choice?.mode !== "file" || !choice.file.source) return;
+    const { uri, durationSeconds, at } = choice.file.source;
+    setCutting({
+      slot,
+      file: choice.file,
+      source: { uri, durationSeconds },
+      at,
+    });
+  };
+
+  const cutPart = async (at: number) => {
+    if (!cutting) return;
+    const { slot, file, source } = cutting;
+    const seconds = slot.min_seconds ?? 0;
+    setCutting(null);
+    setPickingSlot(slot.key);
+    try {
+      // Let the trimmer's player let go of the file before exporting from it
+      await new Promise<void>((resolve) => setTimeout(resolve, 500));
+      const cut = await cutSlotVideo(file, source, at, seconds);
+      setChoices((prev) => ({
+        ...prev,
+        [slot.key]: { mode: "file", file: cut },
+      }));
+      clearSlotError(slot.key);
+    } catch (error) {
+      Logger.error("Error cutting own video for design slot:", error);
+      setSlotErrors((prev) => ({ ...prev, [slot.key]: t("designCutFailed") }));
+    } finally {
+      setPickingSlot(null);
+    }
+  };
 
   // Review: back to the AI's pick. Edit: back to the last build.
   const undoSlot = (slot: AutoReelSlot) => {
@@ -553,9 +650,13 @@ export default function DesignReview({
   const complete =
     // Edit: a slot the last build didn't tell us about stays as it is
     (edit || slotsFilled) &&
-    texts.every((slot) => !!textValues[slot.key]?.trim()) &&
-    // Silent designs always send music (an edit starts at the current one)
-    (!silent || music !== undefined);
+    // Edit: a text left as it was isn't sent (the server keeps it)
+    texts.every(
+      (slot) =>
+        (edit && !textChanged(slot.key)) || !!textValues[slot.key]?.trim(),
+    ) &&
+    // Review of a silent design: music or "No music" is chosen
+    (edit || !silent || music !== undefined);
 
   // Edit: something to save
   const dirty =
@@ -563,11 +664,7 @@ export default function DesignReview({
     (slots.some((slot) =>
       choiceChanged(choices[slot.key], lastBuild?.slots[slot.key]),
     ) ||
-      texts.some(
-        (slot) =>
-          (textValues[slot.key] ?? "").trim() !==
-          (startTexts[slot.key] ?? "").trim(),
-      ) ||
+      texts.some((slot) => textChanged(slot.key)) ||
       (showMusic && musicChanged));
 
   // Review only — an edit starts from a finished build
@@ -602,7 +699,8 @@ export default function DesignReview({
       for (const slot of slots) {
         const choice = choicesRef.current[slot.key];
         // Edit: only what changed — the server keeps the rest of the last build
-        if (edit && !choiceChanged(choice, lastBuild?.slots[slot.key])) continue;
+        if (edit && !choiceChanged(choice, lastBuild?.slots[slot.key]))
+          continue;
         if (choice?.mode === "pick" && choice.at != null) {
           payloadSlots[slot.key] = { at: choice.at };
           continue;
@@ -639,24 +737,33 @@ export default function DesignReview({
       }
       setUploadPercent(null);
 
+      // Review: every text. Edit: only the changed ones (the server keeps the rest)
       const payloadTexts: Record<string, string> = {};
       for (const slot of texts) {
+        if (edit && !textChanged(slot.key)) continue;
         payloadTexts[slot.key] = (textValues[slot.key] ?? "").trim();
       }
-      // Silent designs always say (null = No music) — the server refuses a build
-      // without it, an edit too (it sends the current music unless changed).
-      // Designs with their own sound: only a new choice.
-      const musicPayload: Pick<BuildAutoReelPayload, "music"> = silent
-        ? { music: music ?? null }
-        : edit && showMusic && musicChanged
+      // Review of a silent design: the choice (null = No music) — the
+      // template's own song goes unsaid (the server uses it; it refuses that
+      // track in `music`). Edit: only a new choice — left out, the server
+      // keeps the reel's music.
+      const keepsTemplateSong =
+        !!templateMusic && !!music && music.url === templateMusic.url;
+      const musicPayload: Pick<BuildAutoReelPayload, "music"> = edit
+        ? showMusic && musicChanged
+          ? { music: music ?? null }
+          : {}
+        : silent && !keepsTemplateSong
           ? { music: music ?? null }
           : {};
       const data = await buildAutoReel(autoReel.id, {
-        // Edit: no `slots` at all when no clip changed
+        // Edit: no `slots` / `texts` at all when none changed
         ...(edit && !Object.keys(payloadSlots).length
           ? {}
           : { slots: payloadSlots }),
-        texts: payloadTexts,
+        ...(edit && !Object.keys(payloadTexts).length
+          ? {}
+          : { texts: payloadTexts }),
         ...musicPayload,
       });
       accepted = true;
@@ -673,7 +780,10 @@ export default function DesignReview({
         for (const key of Object.keys(slotErrs)) {
           const choice = next[key];
           if (choice?.mode === "file") {
-            next[key] = { mode: "file", file: { ...choice.file, mediaId: null } };
+            next[key] = {
+              mode: "file",
+              file: { ...choice.file, mediaId: null },
+            };
           }
         }
         return next;
@@ -688,7 +798,9 @@ export default function DesignReview({
         error?.data?.errors?.auto_reel?.[0] ||
         // No credits left / edit limit reached
         otherFieldError(error) ||
-        (error instanceof VideoTooLargeError ? t("autoReelVideoTooLarge") : null) ||
+        (error instanceof VideoTooLargeError
+          ? t("autoReelVideoTooLarge")
+          : null) ||
         error?.message ||
         t("failedToStartGeneration");
       showBanner(t("error"), message, "error", 4500);
@@ -712,6 +824,8 @@ export default function DesignReview({
     silent,
     slots,
     t,
+    templateMusic,
+    textChanged,
     textValues,
     texts,
   ]);
@@ -760,7 +874,9 @@ export default function DesignReview({
   const titles = !edit
     ? {
         title: t("designReviewTitle"),
-        subtitle: plainCards ? t("autoBuildTapClip") : t("designReviewSubtitle"),
+        subtitle: plainCards
+          ? t("autoBuildTapClip")
+          : t("designReviewSubtitle"),
       }
     : section === "clips"
       ? { title: t("autoBuildEditClipsTitle"), subtitle: t("autoBuildTapClip") }
@@ -814,8 +930,130 @@ export default function DesignReview({
     return { choice, pickAt, ownFile, changed, canUndo, missing, thumbUri };
   };
 
-  /** CapCut-style: the selected clip plays, all clips in one row, its actions below. */
-  const renderCompactClips = () => {
+  /** Options for the tapped clip — replaces the buttons under the strip. */
+  const renderClipSheet = () => {
+    const slot = sheetSlotKey
+      ? slots.find((item) => item.key === sheetSlotKey)
+      : null;
+    if (!slot || !canChange) return null;
+    const info = clipInfo(slot);
+    const index = slots.indexOf(slot);
+    const seconds =
+      slot.kind === "video" && slot.min_seconds ? slot.min_seconds : null;
+    const badge = badgeFor(slot, info.choice);
+    const close = () => setSheetOpen(false);
+    const cutFrom =
+      info.choice?.mode === "file" ? info.choice.file.source : null;
+    const actions: ClipAction[] = [
+      ...(cutFrom && seconds
+        ? [
+            {
+              key: "cut",
+              icon: "content-cut" as const,
+              label: t("designMoveInFile"),
+              subtitle: t("designSheetMoveInFileSub", {
+                seconds: Math.round(seconds),
+              }),
+              disabled: disabled || !!pickingSlot,
+              onPress: () => {
+                close();
+                moveInFile(slot);
+              },
+            },
+          ]
+        : []),
+      ...(videoUrl
+        ? [
+            {
+              key: "moment",
+              icon: "tune" as const,
+              label: info.ownFile
+                ? t("designUseMainVideo")
+                : info.pickAt != null
+                  ? t("designMoveMoment")
+                  : t("designChooseMoment"),
+              subtitle: info.ownFile
+                ? seconds
+                  ? t("designSheetMainVideoClipSub", {
+                      seconds: Math.round(seconds),
+                    })
+                  : t("designSheetMainVideoPhotoSub")
+                : seconds
+                  ? t("designSheetMomentClipSub", {
+                      seconds: Math.round(seconds),
+                    })
+                  : t("designSheetMomentPhotoSub"),
+              primary: info.missing,
+              disabled,
+              onPress: () => {
+                close();
+                setMovingSlot(slot);
+              },
+            },
+          ]
+        : []),
+      {
+        key: "file",
+        icon: "swap-horiz",
+        label: info.ownFile ? t("designReplace") : t("designUseOwnFile"),
+        subtitle:
+          slot.kind === "video"
+            ? seconds
+              ? t("designSheetFileVideoMinSub", {
+                  seconds: Math.round(seconds),
+                })
+              : t("designSheetFileVideoSub")
+            : t("designSheetFilePhotoSub"),
+        primary: info.missing && !videoUrl,
+        disabled: disabled || !!pickingSlot,
+        loading: pickingSlot === slot.key,
+        onPress: () => {
+          close();
+          void attachFile(slot);
+        },
+      },
+      ...(info.canUndo
+        ? [
+            {
+              key: "undo",
+              icon: "undo" as const,
+              label: edit ? t("autoBuildUndoChange") : t("designKeepAiPick"),
+              subtitle: edit
+                ? t("designSheetUndoSub")
+                : t("designSheetKeepAiSub"),
+              disabled,
+              onPress: () => {
+                close();
+                undoSlot(slot);
+              },
+            },
+          ]
+        : []),
+    ];
+    return (
+      <ClipActionSheet
+        visible={sheetOpen}
+        onClose={close}
+        title={[
+          `${index + 1} · ${slot.label}`,
+          seconds ? `${Math.round(seconds)}s` : null,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+        status={badge?.label}
+        statusMissing={badge?.tone === "missing"}
+        actions={actions}
+      />
+    );
+  };
+
+  const selectedIndex = Math.max(
+    0,
+    slots.findIndex((slot) => slot.key === selectedKey),
+  );
+
+  /** The clip row, pinned above Build reel; tap → select + options. */
+  const renderClipBar = () => {
     const items: ClipItem[] = slots.map((slot) => {
       const info = clipInfo(slot);
       return {
@@ -839,10 +1077,25 @@ export default function DesignReview({
               : "ai",
       };
     });
-    const index = Math.max(
-      0,
-      slots.findIndex((slot) => slot.key === selectedKey),
+    const slot = slots[selectedIndex];
+    if (!slot) return null;
+    return (
+      <View style={styles.clipBar}>
+        <ClipStrip
+          items={items}
+          selectedKey={slot.key}
+          onSelect={(key) => {
+            setSelectedKey(key);
+            if (canChange) openClipSheet(key);
+          }}
+        />
+      </View>
     );
+  };
+
+  /** CapCut-style: the selected clip plays on top; its name and state are on it. */
+  const renderCompactClips = () => {
+    const index = selectedIndex;
     const slot = slots[index];
     if (!slot) return null;
     const info = clipInfo(slot);
@@ -868,75 +1121,21 @@ export default function DesignReview({
               ? choice.file.uri
               : info.thumbUri
           }
-          tag={`${index + 1} · ${slot.label}`}
+          tag={[
+            `${index + 1} · ${slot.label}`,
+            seconds ? `${Math.round(seconds)}s` : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
           emptyText={
-            info.missing ? t("designChooseMoment") : (badge?.label ?? slot.label)
+            info.missing
+              ? t("designChooseMoment")
+              : (badge?.label ?? slot.label)
           }
+          onPress={canChange ? () => openClipSheet(slot.key) : undefined}
         />
-        <ClipStrip
-          items={items}
-          selectedKey={slot.key}
-          onSelect={setSelectedKey}
-        />
-        <View style={styles.clipHead}>
-          <Text style={styles.clipLabel}>
-            {[slot.label, seconds ? `${Math.round(seconds)}s` : null]
-              .filter(Boolean)
-              .join(" · ")}
-          </Text>
-          {badge ? (
-            <Text
-              style={[
-                styles.clipStatus,
-                badge.tone === "missing" && styles.clipStatusMissing,
-              ]}
-            >
-              {badge.label}
-            </Text>
-          ) : null}
-        </View>
         {slotErrors[slot.key] ? (
           <Text style={styles.clipError}>{slotErrors[slot.key]}</Text>
-        ) : null}
-        {canChange ? (
-          <View style={styles.clipActions}>
-            {videoUrl ? (
-              <FlowButton
-                variant={info.missing ? "primary" : "outline"}
-                compact
-                icon="tune"
-                label={
-                  info.pickAt != null || info.ownFile
-                    ? t("designMoveMoment")
-                    : t("designChooseMoment")
-                }
-                onPress={() => setMovingSlot(slot)}
-                disabled={disabled}
-                style={styles.clipAction}
-              />
-            ) : null}
-            <FlowButton
-              variant="outline"
-              compact
-              icon="swap-horiz"
-              label={info.ownFile ? t("designReplace") : t("designUseOwnFile")}
-              onPress={() => void attachFile(slot)}
-              disabled={disabled || !!pickingSlot}
-              loading={pickingSlot === slot.key}
-              style={styles.clipAction}
-            />
-            {info.canUndo ? (
-              <FlowButton
-                variant="text"
-                compact
-                icon="undo"
-                label={edit ? t("autoBuildUndoChange") : t("designKeepAiPick")}
-                onPress={() => undoSlot(slot)}
-                disabled={disabled}
-                style={styles.clipAction}
-              />
-            ) : null}
-          </View>
         ) : null}
       </>
     );
@@ -971,7 +1170,8 @@ export default function DesignReview({
           ? slots.map((slot) => {
               const choice = choices[slot.key];
               const pickAt = choice?.mode === "pick" ? choice.at : null;
-              const ownFile = choice?.mode === "file" || choice?.mode === "asset";
+              const ownFile =
+                choice?.mode === "file" || choice?.mode === "asset";
               const original = design?.picks?.[slot.key];
               const changed = edit
                 ? choiceChanged(choice, lastBuild?.slots[slot.key])
@@ -1003,7 +1203,9 @@ export default function DesignReview({
                       : []),
                     {
                       icon: "upload-file" as const,
-                      label: ownFile ? t("designReplace") : t("designUseOwnFile"),
+                      label: ownFile
+                        ? t("designReplace")
+                        : t("designUseOwnFile"),
                       onPress: () => void attachFile(slot),
                       disabled: disabled || !!pickingSlot,
                     },
@@ -1069,7 +1271,9 @@ export default function DesignReview({
                 onChangeText={(v) => {
                   setTextValues((prev) => ({
                     ...prev,
-                    [slot.key]: slot.max_length ? v.slice(0, slot.max_length) : v,
+                    [slot.key]: slot.max_length
+                      ? v.slice(0, slot.max_length)
+                      : v,
                   }));
                   setTextErrors((prev) => {
                     if (!prev[slot.key]) return prev;
@@ -1103,6 +1307,9 @@ export default function DesignReview({
               lengthSeconds={reelSeconds}
               error={musicError}
               disabled={disabled}
+              compact
+              defaultMusic={templateMusic}
+              onAudioBusyChange={setMusicFieldBusy}
             />
           </>
         ) : null}
@@ -1123,6 +1330,8 @@ export default function DesignReview({
           <InfoNote icon="auto-awesome" text={t("designReviewFreeNote")} />
         )}
       </KeyboardAwareScrollView>
+
+      {showClips && plainCards ? renderClipBar() : null}
 
       {canChange ? (
         <FlowFooter
@@ -1166,13 +1375,32 @@ export default function DesignReview({
         />
       ) : null}
 
+      {renderClipSheet()}
+
+      {cutting ? (
+        <MomentPickerModal
+          visible
+          videoUrl={cutting.source.uri}
+          label={cutting.slot.label}
+          clipSeconds={cutting.slot.min_seconds ?? null}
+          videoSeconds={cutting.source.durationSeconds || null}
+          initialAt={cutting.at}
+          posterUri={cutting.file.thumbnailUri}
+          doneLabel={t("designCutThisPart")}
+          onCancel={() => setCutting(null)}
+          onDone={(at) => void cutPart(at)}
+        />
+      ) : null}
+
       {videoUrl && movingSlot ? (
         <MomentPickerModal
           visible
           videoUrl={videoUrl}
           label={movingSlot.label}
           clipSeconds={
-            movingSlot.kind === "video" ? (movingSlot.min_seconds ?? null) : null
+            movingSlot.kind === "video"
+              ? (movingSlot.min_seconds ?? null)
+              : null
           }
           videoSeconds={videoSeconds}
           initialAt={(() => {

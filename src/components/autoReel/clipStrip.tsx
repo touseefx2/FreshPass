@@ -23,8 +23,8 @@ import { fontSize, fonts } from "@/src/theme/fonts";
 
 /**
  * CapCut-style clip editing: the selected clip plays on top, every clip sits
- * in one row underneath (number, frame, seconds). Tapping a clip selects it;
- * the screen shows its few actions below the row.
+ * in one row underneath (number, frame, seconds). Tapping a clip selects it
+ * and opens its options sheet.
  */
 
 export type ClipState = "ai" | "changed" | "own" | "missing";
@@ -77,7 +77,8 @@ const createStyles = (theme: Theme) =>
     row: {
       gap: moderateWidthScale(10),
       paddingVertical: moderateHeightScale(4),
-      paddingHorizontal: moderateWidthScale(2),
+      // Scrolls edge to edge; first / last clip line up with the page gutter
+      paddingHorizontal: moderateWidthScale(20),
     },
     tile: {
       width: moderateWidthScale(66),
@@ -90,16 +91,22 @@ const createStyles = (theme: Theme) =>
       alignItems: "center",
       justifyContent: "center",
     },
-    tileSelected: {
-      borderColor: theme.selectCard,
-    },
+    /** Nothing chosen yet — warm brand orange, not an error red */
     tileMissing: {
-      borderColor: theme.red,
-      borderStyle: "dashed",
-      backgroundColor: theme.lightRed,
+      borderColor: theme.orangeBrown,
+      backgroundColor: theme.orangeBrown01,
+    },
+    tileSelected: {
+      borderColor: theme.darkGreen,
     },
     tileImage: {
       ...StyleSheet.absoluteFillObject,
+    },
+    tileBusy: {
+      ...StyleSheet.absoluteFillObject,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: "rgba(0, 0, 0, 0.45)",
     },
     tileNumber: {
       position: "absolute",
@@ -148,6 +155,7 @@ export function ClipPreview({
   imageUri,
   tag,
   emptyText,
+  onPress,
 }: {
   /** Video to play from `at` for `seconds` (null → image / empty state) */
   videoUri: string | null;
@@ -157,6 +165,8 @@ export function ClipPreview({
   tag: string | null;
   /** Shown when there's nothing to play yet (a missing moment) */
   emptyText: string;
+  /** Tap → this clip's options */
+  onPress?: () => void;
 }) {
   const { colors } = useTheme();
   const theme = colors as Theme;
@@ -165,7 +175,14 @@ export function ClipPreview({
   const height = Math.round(windowHeight * 0.25);
 
   return (
-    <View style={[styles.preview, { height }]}>
+    <TouchableOpacity
+      activeOpacity={0.85}
+      onPress={onPress}
+      disabled={!onPress}
+      accessibilityRole={onPress ? "button" : undefined}
+      accessibilityLabel={onPress ? [tag, emptyText].filter(Boolean).join(", ") : undefined}
+      style={[styles.preview, { height }]}
+    >
       {videoUri ? (
         <LoopingClip key={videoUri} uri={videoUri} at={at} seconds={seconds} />
       ) : imageUri ? (
@@ -189,7 +206,7 @@ export function ClipPreview({
           <Text style={styles.previewTagText}>{tag}</Text>
         </View>
       ) : null}
-    </View>
+    </TouchableOpacity>
   );
 }
 
@@ -284,18 +301,25 @@ export function ClipStrip({
             ]}
           >
             {hasThumb ? (
-              <Image
-                source={{ uri: item.thumbUri! }}
-                style={styles.tileImage}
-                contentFit="cover"
-              />
+              <>
+                <Image
+                  source={{ uri: item.thumbUri! }}
+                  style={styles.tileImage}
+                  contentFit="cover"
+                />
+                {item.thumbLoading ? (
+                  <View style={styles.tileBusy}>
+                    <ActivityIndicator color={theme.white} />
+                  </View>
+                ) : null}
+              </>
             ) : item.thumbLoading ? (
               <ActivityIndicator color={theme.buttonBack} />
             ) : (
               <MaterialIcons
                 name={missing ? "priority-high" : item.isVideo ? "videocam" : "photo"}
                 size={moderateWidthScale(24)}
-                color={missing ? theme.red : theme.buttonBack}
+                color={missing ? theme.selectCard : theme.buttonBack}
               />
             )}
             <Text style={[styles.tileNumber, !hasThumb && styles.tileNumberDark]}>

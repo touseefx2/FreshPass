@@ -173,6 +173,56 @@ function formatClock(seconds: number | null | undefined): string {
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
+    readyHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: moderateWidthScale(8),
+    },
+    readyTitle: {
+      flexShrink: 1,
+      fontSize: fontSize.size20,
+      fontFamily: fonts.fontBold,
+      color: theme.darkGreen,
+    },
+    readyLength: {
+      fontFamily: fonts.fontMedium,
+      color: theme.lightGreen,
+      fontVariant: ["tabular-nums"],
+    },
+    toolRow: {
+      flexDirection: "row",
+      justifyContent: "center",
+      gap: moderateWidthScale(8),
+    },
+    tool: {
+      flex: 1,
+      maxWidth: moderateWidthScale(96),
+      alignItems: "center",
+      gap: moderateHeightScale(6),
+      paddingVertical: moderateHeightScale(4),
+    },
+    toolDisabled: { opacity: 0.4 },
+    toolCircle: {
+      width: moderateWidthScale(54),
+      height: moderateWidthScale(54),
+      borderRadius: moderateWidthScale(27),
+      backgroundColor: theme.white,
+      borderWidth: 1,
+      borderColor: theme.borderLight,
+      alignItems: "center",
+      justifyContent: "center",
+      shadowColor: theme.darkGreen,
+      shadowOffset: { width: 0, height: moderateHeightScale(3) },
+      shadowOpacity: 0.08,
+      shadowRadius: moderateWidthScale(8),
+      elevation: 2,
+    },
+    toolLabel: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontMedium,
+      color: theme.darkGreen,
+    },
     safeArea: {
       flex: 1,
       backgroundColor: theme.background,
@@ -307,6 +357,30 @@ const createStyles = (theme: Theme) =>
     },
     actions: {
       gap: moderateHeightScale(12),
+    },
+    countRow: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      justifyContent: "center",
+      gap: moderateWidthScale(8),
+    },
+    countPill: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(6),
+      paddingHorizontal: moderateWidthScale(12),
+      paddingVertical: moderateHeightScale(6),
+      borderRadius: moderateWidthScale(20),
+      backgroundColor: theme.orangeBrown01,
+    },
+    countText: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontMedium,
+      color: theme.darkGreen,
+    },
+    countNum: {
+      fontFamily: fonts.fontBold,
+      color: theme.orangeBrownText,
     },
     remakeBlock: {
       gap: moderateHeightScale(10),
@@ -833,6 +907,95 @@ export default function AutoReelScreen() {
     video?.width && video?.height ? video.width / video.height : 9 / 16;
   const downloading = !!videoUrl && downloadingUrl === videoUrl;
   const canPublish = canChange && !isPublished && !isRemoved && !!videoUrl;
+
+  // ── Ready screen: success header + one row of labelled tools ──
+  const readyLength =
+    durationSeconds && durationSeconds > 0
+      ? `${Math.floor(durationSeconds / 60)}:${String(
+          Math.round(durationSeconds % 60),
+        ).padStart(2, "0")}`
+      : null;
+
+  // One line: ✓ Your reel is ready · 0:30
+  const renderReadyHeader = () => (
+    <View style={styles.readyHeader}>
+      <MaterialIcons
+        name="check-circle"
+        size={moderateWidthScale(22)}
+        color={theme.buttonBack}
+      />
+      <Text style={styles.readyTitle} accessibilityRole="header" numberOfLines={1}>
+        {t("flowReadyTitle")}
+        {readyLength ? (
+          <Text style={styles.readyLength}>{` · ${readyLength}`}</Text>
+        ) : null}
+      </Text>
+    </View>
+  );
+
+  type ReadyTool = {
+    key: string;
+    icon: React.ComponentProps<typeof MaterialIcons>["name"];
+    label: string;
+    onPress: () => void;
+    disabled?: boolean;
+    loading?: boolean;
+  };
+
+  // Save + Share sit with the other tools so every action has a label
+  const mediaTools: ReadyTool[] = videoUrl
+    ? [
+        {
+          key: "save",
+          icon: "file-download",
+          label: t("save"),
+          onPress: () => downloadMedia(videoUrl, { isVideo: true }),
+          loading: downloading,
+        },
+        {
+          key: "share",
+          icon: "ios-share",
+          label: t("share"),
+          onPress: () => setShareVisible(true),
+        },
+      ]
+    : [];
+
+  const renderTools = (tools: ReadyTool[]) =>
+    tools.length ? (
+      <View style={styles.toolRow}>
+        {tools.map((tool) => {
+          const inactive = tool.disabled || tool.loading;
+          return (
+            <TouchableOpacity
+              key={tool.key}
+              activeOpacity={0.7}
+              onPress={tool.onPress}
+              disabled={inactive}
+              style={[styles.tool, tool.disabled && styles.toolDisabled]}
+              accessibilityRole="button"
+              accessibilityLabel={tool.label}
+              accessibilityState={{ disabled: !!inactive, busy: !!tool.loading }}
+            >
+              <View style={styles.toolCircle}>
+                {tool.loading ? (
+                  <ActivityIndicator size="small" color={theme.darkGreen} />
+                ) : (
+                  <MaterialIcons
+                    name={tool.icon}
+                    size={moderateWidthScale(24)}
+                    color={theme.darkGreen}
+                  />
+                )}
+              </View>
+              <Text style={styles.toolLabel} numberOfLines={1}>
+                {tool.label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    ) : null;
   // Auto-built: the category is required on Publish; the caption hint stays
   // while it is still the AI's suggestion
   const needsCategory = autoBuilt && categoryId == null;
@@ -1194,10 +1357,7 @@ export default function AutoReelScreen() {
           contentContainerStyle={styles.content}
           showsVerticalScrollIndicator={false}
         >
-          <FlowTitle
-            title={t("flowReadyTitle")}
-            subtitle={t("flowReadySubtitle")}
-          />
+          {renderReadyHeader()}
           {videoUrl ? (
             <ReelPlayer
               uri={videoUrl}
@@ -1207,32 +1367,24 @@ export default function AutoReelScreen() {
               theme={theme}
             />
           ) : null}
-          {canPublish ? (
-            <View style={styles.rowButtons}>
-              <FlowButton
-                variant="outline"
-                compact
-                icon="edit"
-                label={t("flowEditCaption")}
-                onPress={() => {
-                  setView("publish");
-                  setTimeout(() => captionInputRef.current?.focus(), 350);
-                }}
-                style={styles.rowButton}
-              />
-              {/* "Change style" hidden for now — not needed yet.
-              {changeStyleAvailable ? (
-                <FlowButton
-                  variant="outline"
-                  compact
-                  icon="auto-awesome"
-                  label={t("flowChangeStyle")}
-                  onPress={handleAnotherTemplate}
-                  style={styles.rowButton}
-                />
-              ) : null} */}
-            </View>
-          ) : null}
+          {renderTools([
+            ...(canPublish
+              ? [
+                  {
+                    key: "caption",
+                    icon: "edit" as const,
+                    label: t("flowEditCaption"),
+                    onPress: () => {
+                      setView("publish");
+                      setTimeout(() => captionInputRef.current?.focus(), 350);
+                    },
+                  },
+                ]
+              : []),
+            ...mediaTools,
+          ])}
+          {/* "Change style" hidden for now — not needed yet (was a row button
+              calling handleAnotherTemplate when changeStyleAvailable). */}
           {isPublished ? (
             <InfoNote icon="public" text={t("flowAlreadyPublished")} />
           ) : isRemoved ? (
@@ -1268,14 +1420,25 @@ export default function AutoReelScreen() {
         : regenerationsLeft <= 0
           ? t("autoBuildRegenerateLimit", { max: AUTO_REEL_MAX_REGENERATIONS })
           : null;
+    // What's left, as two small pills with the number in bold
     const remakeCounts = [
-      t("autoBuildRegenerationsLeft", { count: regenerationsLeft }),
-      creditsLeft != null
-        ? t("autoBuildCreditsLeft", { count: Math.max(0, creditsLeft) })
-        : null,
-    ]
-      .filter(Boolean)
-      .join(" · ");
+      {
+        key: "regen",
+        icon: "refresh" as const,
+        count: regenerationsLeft,
+        word: t("autoBuildRegensLeftWord"),
+      },
+      ...(creditsLeft != null
+        ? [
+            {
+              key: "credits",
+              icon: "toll" as const,
+              count: Math.max(0, creditsLeft),
+              word: t("autoBuildCreditsMonthWord"),
+            },
+          ]
+        : []),
+    ];
     return (
       <>
         <ScrollView
@@ -1283,10 +1446,7 @@ export default function AutoReelScreen() {
           contentContainerStyle={styles.content}
           showsVerticalScrollIndicator={false}
         >
-          <FlowTitle
-            title={t("flowReadyTitle")}
-            subtitle={remakeOpen ? t("autoBuildReadySubtitle") : null}
-          />
+          {renderReadyHeader()}
           {videoUrl ? (
             <ReelPlayer
               uri={videoUrl}
@@ -1296,34 +1456,56 @@ export default function AutoReelScreen() {
               theme={theme}
             />
           ) : null}
-          {remakeOpen ? (
-            <View style={styles.remakeBlock}>
-              <View style={styles.rowButtons}>
-                <FlowButton
-                  variant="outline"
-                  compact
-                  icon="refresh"
-                  label={t("autoBuildRegenerate")}
-                  onPress={confirmRegenerate}
-                  disabled={!canRegenerate}
-                  loading={regenerating}
-                  style={styles.rowButton}
-                />
-                {hasEditable ? (
-                  <FlowButton
-                    variant="outline"
-                    compact
-                    icon="edit"
-                    label={t("autoBuildEdit")}
-                    onPress={() => setEditSheetOpen(true)}
-                    disabled={!canEdit || regenerating}
-                    style={styles.rowButton}
-                  />
-                ) : null}
+          <View style={styles.remakeBlock}>
+            {renderTools([
+              ...(remakeOpen
+                ? [
+                    {
+                      key: "regenerate",
+                      icon: "refresh" as const,
+                      label: t("autoBuildRegenerate"),
+                      onPress: confirmRegenerate,
+                      disabled: !canRegenerate,
+                      loading: regenerating,
+                    },
+                    ...(hasEditable
+                      ? [
+                          {
+                            key: "edit",
+                            icon: "edit" as const,
+                            label: t("autoBuildEdit"),
+                            onPress: () => setEditSheetOpen(true),
+                            disabled: !canEdit || regenerating,
+                          },
+                        ]
+                      : []),
+                  ]
+                : []),
+              ...mediaTools,
+            ])}
+            {remakeOpen ? (
+              <View style={styles.countRow}>
+                {remakeCounts.map((item) => (
+                  <View
+                    key={item.key}
+                    style={styles.countPill}
+                    accessible
+                    accessibilityLabel={`${item.count} ${item.word}`}
+                  >
+                    <MaterialIcons
+                      name={item.icon}
+                      size={moderateWidthScale(15)}
+                      color={theme.selectCard}
+                    />
+                    <Text style={styles.countText}>
+                      <Text style={styles.countNum}>{item.count}</Text>
+                      {` ${item.word}`}
+                    </Text>
+                  </View>
+                ))}
               </View>
-              <Text style={styles.smallNote}>{remakeCounts}</Text>
-            </View>
-          ) : null}
+            ) : null}
+          </View>
           {remakeOpen && remakeLimitNote ? (
             <InfoNote
               tone="warm"

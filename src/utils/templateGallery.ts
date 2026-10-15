@@ -6,18 +6,28 @@ import {
   normalizeReelTemplateMediaFields,
   templateClipCount,
   templateSourceMaxMinutes,
+  templateSourceMaxSeconds,
+  templateSourceMinSeconds,
   textSlots,
   type AutoReelSlot,
   type AutoReelTemplate,
   type ReelTemplate,
   type ReelTemplateMediaField,
 } from "@/src/types/reels";
+import { formatVideoDuration } from "@/src/utils/videoDuration";
 import type {
   TemplateGalleryFeature,
   TemplateGalleryItem,
 } from "@/src/types/templateGallery";
 
 type Translate = (key: string, options?: Record<string, unknown>) => string;
+
+/** Video Reel sample shown when a template's `preview_video_url` is empty */
+const FALLBACK_VIDEO_PREVIEW_URL =
+  "https://freshpass-media.nyc3.cdn.digitaloceanspaces.com/media/videos/WhatsApp%20Video%202026-10-15%20at%2016.48.53.mp4";
+
+const videoPreviewUrl = (url?: string | null) =>
+  url?.trim() || FALLBACK_VIDEO_PREVIEW_URL;
 
 const TEXT_FIELD_LABELS: Record<string, string> = {
   business_name: "businessNameField",
@@ -48,13 +58,9 @@ export function mediaRequirementLabel(
       : t("photosNeededImages", { count });
   }
   if (hasVideo && !hasImage) {
-    return count === 1
-      ? t("videosNeededOne")
-      : t("videosNeeded", { count });
+    return count === 1 ? t("videosNeededOne") : t("videosNeeded", { count });
   }
-  return count === 1
-    ? t("photosNeededOne")
-    : t("photosNeeded", { count });
+  return count === 1 ? t("photosNeededOne") : t("photosNeeded", { count });
 }
 
 export function formatMusicName(name: string | null): string {
@@ -62,7 +68,8 @@ export function formatMusicName(name: string | null): string {
   return name.replace(/\.(mp3|wav|m4a|aac)$/i, "").replace(/-/g, " ");
 }
 
-const headlineWords = (name: string) => name.trim().split(/\s+/).filter(Boolean);
+const headlineWords = (name: string) =>
+  name.trim().split(/\s+/).filter(Boolean);
 
 /** Photo Reel template (/api/reel-templates) → gallery item. */
 export function photoReelGalleryItem(
@@ -121,6 +128,7 @@ export function photoReelGalleryItem(
     clipCount: fields.length || null,
     // `music_name` is a stock id, not a song title
     musicTitle: null,
+    musicUrl: null,
   };
 }
 
@@ -146,7 +154,9 @@ export function slotWhat(slot: AutoReelSlot): string {
 export function slotMeta(slot: AutoReelSlot, t: Translate): string {
   const parts: string[] = [];
   if (slot.kind === "video" && slot.min_seconds) {
-    parts.push(t("designSlotMinSeconds", { seconds: Math.ceil(slot.min_seconds) }));
+    parts.push(
+      t("designSlotMinSeconds", { seconds: Math.ceil(slot.min_seconds) }),
+    );
   }
   if (slot.kind === "text" && slot.max_length) {
     parts.push(t("designSlotMaxLength", { count: slot.max_length }));
@@ -227,16 +237,24 @@ function autoBuildFeatures(
   const features: TemplateGalleryFeature[] = [
     {
       icon: "video-library",
-      label: t("autoBuildFeatureVideo", {
-        minutes: templateSourceMaxMinutes(tpl),
-      }),
+      // "1 video, 0:30 – 5:00": shortest (the reel's length) and longest
+      label: templateSourceMinSeconds(tpl)
+        ? t("autoBuildFeatureVideoRange", {
+            min: formatVideoDuration(templateSourceMinSeconds(tpl)),
+            max: formatVideoDuration(templateSourceMaxSeconds(tpl)),
+          })
+        : t("autoBuildFeatureVideo", {
+            minutes: templateSourceMaxMinutes(tpl),
+          }),
     },
     { icon: "auto-awesome", label: t("autoBuildFeatureAi") },
   ];
   if (tpl.length_seconds) {
     features.push({
       icon: "timer",
-      label: t("designReelSeconds", { seconds: Math.round(tpl.length_seconds) }),
+      label: t("designReelSeconds", {
+        seconds: Math.round(tpl.length_seconds),
+      }),
     });
   }
   const song = tpl.music?.title?.trim();
@@ -276,15 +294,13 @@ export function autoReelGalleryItem(
       name: tpl.name,
       description: tpl.description?.trim() ?? "",
       coverUrl: tpl.preview_image_url || null,
-      previewVideoUrl: tpl.preview_video_url || null,
+      previewVideoUrl: videoPreviewUrl(tpl.preview_video_url),
       icon: photos
         ? "photo-library"
         : tpl.kind === "haircut"
           ? "content-cut"
           : "movie-filter",
-      features: autoBuild
-        ? autoBuildFeatures(tpl, t)
-        : designFeatures(tpl, t),
+      features: autoBuild ? autoBuildFeatures(tpl, t) : designFeatures(tpl, t),
       // One-video designs: the AI fills every slot, so no "What you'll need"
       slots: autoBuild
         ? undefined
@@ -297,6 +313,7 @@ export function autoReelGalleryItem(
       lengthSeconds,
       clipCount,
       musicTitle: tpl.music?.title?.trim() || null,
+      musicUrl: tpl.music?.url?.trim() || null,
     };
   }
   return {
@@ -308,7 +325,7 @@ export function autoReelGalleryItem(
     name: tpl.name,
     description: tpl.description?.trim() ?? "",
     coverUrl: tpl.preview_image_url || null,
-    previewVideoUrl: tpl.preview_video_url || null,
+    previewVideoUrl: videoPreviewUrl(tpl.preview_video_url),
     icon: tpl.kind === "haircut" ? "content-cut" : "movie-filter",
     // Short forms of the step 1 requirements
     features: [
@@ -326,5 +343,6 @@ export function autoReelGalleryItem(
     clipCount,
     // The user's own audio is kept, so no template song to name
     musicTitle: null,
+    musicUrl: null,
   };
 }
