@@ -373,7 +373,10 @@ export default function DesignReview({
     (design?.has_sound == null ||
       design?.length_seconds == null ||
       // No track on the reel: the template's own song may be the music
-      design?.music == null) &&
+      design?.music == null ||
+      // Edit → music: the template's own song gets its own row (with the
+      // library and "Change" beside it), even when the reel already has a track
+      edit) &&
     // Only the music field uses it
     (!edit || !section || section === "music");
   useEffect(() => {
@@ -756,7 +759,7 @@ export default function DesignReview({
         : silent && !keepsTemplateSong
           ? { music: music ?? null }
           : {};
-      const data = await buildAutoReel(autoReel.id, {
+      const basePayload: BuildAutoReelPayload = {
         // Edit: no `slots` / `texts` at all when none changed
         ...(edit && !Object.keys(payloadSlots).length
           ? {}
@@ -764,8 +767,26 @@ export default function DesignReview({
         ...(edit && !Object.keys(payloadTexts).length
           ? {}
           : { texts: payloadTexts }),
-        ...musicPayload,
-      });
+      };
+      let data: AutoReel;
+      try {
+        data = await buildAutoReel(autoReel.id, {
+          ...basePayload,
+          ...musicPayload,
+        });
+      } catch (error: any) {
+        // The template's own song was left out (older servers refused it in
+        // `music`), but this server wants the choice said out loud: send it.
+        // A refused build makes nothing and uses no credit, so one more try
+        // is safe.
+        const leftOutSong =
+          !("music" in musicPayload) &&
+          !!music &&
+          (silent || (edit && showMusic));
+        if (!leftOutSong || !musicFieldError(error)) throw error;
+        if (controller.signal.aborted) return;
+        data = await buildAutoReel(autoReel.id, { ...basePayload, music });
+      }
       accepted = true;
       onBuilt(data);
     } catch (error: any) {
