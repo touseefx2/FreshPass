@@ -512,6 +512,24 @@ const createStyles = (theme: Theme) =>
       textShadowOffset: { width: 0, height: 1 },
       textShadowRadius: 4,
     },
+    promoPill: {
+      alignSelf: "flex-start",
+      maxWidth: "100%",
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(5),
+      backgroundColor: theme.orangeBrown,
+      borderRadius: moderateWidthScale(12),
+      paddingHorizontal: moderateWidthScale(10),
+      paddingVertical: moderateHeightScale(4),
+      marginBottom: moderateHeightScale(6),
+    },
+    promoText: {
+      flexShrink: 1,
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontBold,
+      color: theme.black,
+    },
     caption: {
       fontSize: fontSize.size13,
       fontFamily: fonts.fontRegular,
@@ -651,7 +669,7 @@ const createStyles = (theme: Theme) =>
     pillsRow: {
       width: "100%",
       flexDirection: "row",
-      flexWrap: "nowrap",
+      flexWrap: "wrap",
       alignItems: "center",
       gap: moderateWidthScale(8),
     },
@@ -1635,6 +1653,19 @@ function ReelFeedItemBase({
               </View>
             )}
 
+            {!!reel.promotion_text?.trim() && (
+              <View style={styles.promoPill}>
+                <MaterialIcons
+                  name="local-offer"
+                  size={moderateWidthScale(13)}
+                  color={theme.black}
+                />
+                <Text style={styles.promoText} numberOfLines={1}>
+                  {reel.promotion_text.trim()}
+                </Text>
+              </View>
+            )}
+
             {!!reel.caption && (
               <TextWithEmoji style={styles.caption} numberOfLines={3}>
                 {reel.caption}
@@ -1782,6 +1813,22 @@ function ReelFeedItemBase({
         ) : null}
 
         <View style={styles.pillsRow}>
+          {!!reel.look_tag?.trim() && (
+            <View style={styles.pill}>
+              <MaterialIcons
+                name="auto-awesome"
+                size={moderateWidthScale(12)}
+                color={theme.white}
+              />
+              <Text
+                style={styles.pillText}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+              >
+                {reel.look_tag.trim()}
+              </Text>
+            </View>
+          )}
           {!!categoryName && (
             <View style={styles.pill}>
               <MaterialIcons

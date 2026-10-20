@@ -1,12 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
 import { Image } from "expo-image";
 import { MaterialIcons } from "@expo/vector-icons";
 import { useTranslation } from "react-i18next";
-import {
-  KeyboardAwareScrollView,
-  KeyboardStickyView,
-} from "react-native-keyboard-controller";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { generateThumbnail } from "expo-media-edit";
 import { useAppDispatch, useAppSelector, useTheme } from "@/src/hooks/hooks";
 import { useNotificationContext } from "@/src/contexts/NotificationContext";
@@ -279,6 +276,17 @@ export default function StudioPublishStep({
   const [shareOpen, setShareOpen] = useState(false);
 
   const busy = publishing || savingDraft;
+
+  // Footer hides while typing so it doesn't cover the field above the keyboard
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  useEffect(() => {
+    const show = Keyboard.addListener("keyboardDidShow", () => setKeyboardOpen(true));
+    const hide = Keyboard.addListener("keyboardDidHide", () => setKeyboardOpen(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
   useEffect(() => {
     onBusyChange(busy);
   }, [busy, onBusyChange]);
@@ -658,7 +666,7 @@ export default function StudioPublishStep({
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
-        bottomOffset={moderateHeightScale(140)}
+        bottomOffset={moderateHeightScale(24)}
       >
         <FlowTitle
           title={t("flowPublishTitle")}
@@ -725,23 +733,26 @@ export default function StudioPublishStep({
 
         {moreOpen ? (
           <View style={styles.moreBody}>
-            <SelectField
-              label={t("category")}
-              required
-              value={selectedCategoryName || null}
-              placeholder={t("selectCategory")}
-              open={categoryOpen}
-              loading={loadingCategories}
-              options={categories}
-              selectedId={categoryId}
-              onToggle={() => void toggleCategory()}
-              onSelect={(cat) => {
-                userPickedCategoryRef.current = true;
-                setCategoryId(cat.id);
-                setCategoryName(cat.name);
-                setCategoryOpen(false);
-              }}
-            />
+            {/* Reels always use the business's category; the picker is only a fallback when it can't be resolved */}
+            {resolvedBusinessCategory?.id == null ? (
+              <SelectField
+                label={t("category")}
+                required
+                value={selectedCategoryName || null}
+                placeholder={t("selectCategory")}
+                open={categoryOpen}
+                loading={loadingCategories}
+                options={categories}
+                selectedId={categoryId}
+                onToggle={() => void toggleCategory()}
+                onSelect={(cat) => {
+                  userPickedCategoryRef.current = true;
+                  setCategoryId(cat.id);
+                  setCategoryName(cat.name);
+                  setCategoryOpen(false);
+                }}
+              />
+            ) : null}
             {services.length > 0 ? (
               <ChoiceChips
                 label={t("serviceOptional")}
@@ -776,7 +787,7 @@ export default function StudioPublishStep({
         <InfoNote icon="ios-share" text={t("flowShareAfterPublish")} />
       </KeyboardAwareScrollView>
 
-      <KeyboardStickyView offset={{ closed: 0, opened: 0 }}>
+      {!keyboardOpen || busy ? (
         <FlowFooter
           progress={progress}
           primary={{
@@ -793,7 +804,7 @@ export default function StudioPublishStep({
             disabled: busy && !savingDraft,
           }}
         />
-      </KeyboardStickyView>
+      ) : null}
 
       {canLinkProduct ? (
         <ProductPickerSheet
