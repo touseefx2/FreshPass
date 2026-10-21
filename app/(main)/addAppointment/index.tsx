@@ -194,9 +194,35 @@ export default function AddAppointmentScreen() {
     time?: string;
     /** Barber the calendar was filtered to */
     staff_id?: string;
+    /** Book Next Visit (checkout done screen): same customer + services */
+    user_id?: string;
+    customer_name?: string;
+    customer_email?: string;
+    customer_image?: string;
+    /** Comma-separated service ids */
+    service_ids?: string;
   }>();
 
-  const [step, setStep] = useState<Step>("customer");
+  // Book Next Visit arrives with customer, services and barber: start at the time.
+  const prefillUserId = Number(params.user_id);
+  const prefillCustomer: OwnerBookingCustomer | null =
+    Number.isFinite(prefillUserId) && prefillUserId > 0
+      ? {
+          id: prefillUserId,
+          name: params.customer_name ?? null,
+          phone: null,
+          email: params.customer_email ?? null,
+          profile_image_url: params.customer_image ?? null,
+        }
+      : null;
+  const prefillServiceIds = (params.service_ids ?? "")
+    .split(",")
+    .map(Number)
+    .filter((id) => Number.isFinite(id) && id > 0);
+  const isRebook =
+    !!prefillCustomer && prefillServiceIds.length > 0 && !!params.staff_id;
+
+  const [step, setStep] = useState<Step>(isRebook ? "time" : "customer");
   const stepIndex = STEPS.indexOf(step);
 
   // ── Form data ──────────────────────────────────────────────────────────
@@ -211,7 +237,9 @@ export default function AddAppointmentScreen() {
   const [customerMode, setCustomerMode] = useState<"existing" | "new">(
     "existing",
   );
-  const [customer, setCustomer] = useState<OwnerBookingCustomer | null>(null);
+  const [customer, setCustomer] = useState<OwnerBookingCustomer | null>(
+    prefillCustomer,
+  );
   const [newCustomer, setNewCustomer] = useState<NewCustomerInput>({
     name: "",
     phone: "",
@@ -231,7 +259,7 @@ export default function AddAppointmentScreen() {
   const searchRequest = useRef(0);
 
   // ── Services, barber, time ─────────────────────────────────────────────
-  const [serviceIds, setServiceIds] = useState<number[]>([]);
+  const [serviceIds, setServiceIds] = useState<number[]>(prefillServiceIds);
   const [serviceError, setServiceError] = useState<string | null>(null);
   const paramStaffId = Number(params.staff_id);
   const [staffId, setStaffId] = useState<number | null>(
@@ -264,6 +292,8 @@ export default function AddAppointmentScreen() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [result, setResult] = useState<OwnerBookingResult | null>(null);
 
+  // Book Next Visit prefill is applied once; later reloads keep the owner's picks.
+  const rebookApplied = useRef(false);
   const leave = useCallback(() => {
     if (router.canGoBack()) router.back();
     else router.replace("/(main)/dashboard/(calendar)" as any);
@@ -295,11 +325,27 @@ export default function AddAppointmentScreen() {
             ? staffList[0].id
             : null,
       );
+      // Book Next Visit: drop services no longer offered; if nothing is left
+      // (or the barber is gone) open that step instead of the time.
+      if (isRebook && !rebookApplied.current) {
+        rebookApplied.current = true;
+        const keep = prefillServiceIds.filter((id) =>
+          serviceList.some((svc) => svc.id === id),
+        );
+        setServiceIds(keep);
+        const staffOk =
+          staffList.some((s) => String(s.id) === params.staff_id) ||
+          staffList.length === 1;
+        if (!keep.length) setStep("services");
+        else if (!staffOk) setStep("barber");
+      }
     } catch (error) {
       setDataError((error as Error)?.message || t("oaLoadError"));
     } finally {
       setDataLoading(false);
     }
+    // The Book Next Visit prefill comes from route params, fixed for the screen.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [businessId, t]);
 
   useEffect(() => {
@@ -418,14 +464,27 @@ export default function AddAppointmentScreen() {
     return Object.keys(errors).length === 0;
   };
 
-  const isPastSlot = useMemo(() => {
+  // Checked against the clock at press time (not memoised): the picked time
+  // can pass while the owner sits on a step.
+  const isPastSlot = () => {
     if (date.isBefore(dayjs(), "day")) return true;
     // No time picked yet (e.g. cleared because it wasn't free).
     if (!isValidTime(time)) return false;
     if (!date.isSame(dayjs(), "day")) return false;
     const [h, m] = time.split(":").map(Number);
     return date.hour(h).minute(m).isBefore(dayjs());
-  }, [date, time]);
+  };
+
+  // Drop a passed time, reload so passed chips leave the list, and send the
+  // owner back to pick another.
+  const dropPastSlot = (): boolean => {
+    if (!isPastSlot()) return false;
+    setTime("");
+    setTimeError(t("oaPastTime"));
+    setFreeTimesKey((key) => key + 1);
+    if (step !== "time") setStep("time");
+    return true;
+  };
 
   // Free times still ahead (today's past ones hidden), split by part of day.
   const openTimes = useMemo(() => {
@@ -498,10 +557,7 @@ export default function AddAppointmentScreen() {
         setTimeError(t("oaPickTime"));
         return;
       }
-      if (isPastSlot) {
-        setTimeError(t("oaPastTime"));
-        return;
-      }
+      if (dropPastSlot()) return;
       setTimeError(null);
       goTo("review");
     }
@@ -536,6 +592,7 @@ export default function AddAppointmentScreen() {
   // ── Submit ─────────────────────────────────────────────────────────────
   const confirm = async () => {
     if (busyRef.current || !businessId || staffId == null) return;
+    if (dropPastSlot()) return;
     busyRef.current = true;
     setBusy(true);
     setSubmitError(null);

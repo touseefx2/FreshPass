@@ -31,11 +31,7 @@ import {
 } from "expo-router";
 import { useTheme, useAppSelector, useAppDispatch } from "@/src/hooks/hooks";
 import { useTranslation } from "react-i18next";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-import {
-  KeyboardAwareScrollView,
-  KeyboardStickyView,
-} from "react-native-keyboard-controller";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import {
   formatCustomerScheduleDate,
   getCustomerScheduleDateLabel,
@@ -96,10 +92,9 @@ import Animated, {
 import AddServiceBottomSheet from "@/src/components/AddServiceBottomSheet";
 import OutcomeConfirmSheet from "@/src/components/OutcomeConfirmSheet";
 import ImagePickerModal from "@/src/components/imagePickerModal";
+import { takeReviewEdit } from "@/src/components/booking/reviewEdit";
 import FlowHeader from "@/src/components/reelFlow/flowHeader";
-import FlowFooter, {
-  flowFooterBottomPad,
-} from "@/src/components/reelFlow/flowFooter";
+import FlowFooter from "@/src/components/reelFlow/flowFooter";
 import FlowButton from "@/src/components/reelFlow/flowButton";
 import {
   FlowCard,
@@ -110,6 +105,7 @@ import {
 import { IMAGES } from "@/src/constant/images";
 import dayjs from "dayjs";
 import { formatSalonTimeZone } from "@/src/utils/salonTimezone";
+import { RatingBadge } from "@/src/components/reviews/reviewMedia";
 import weekOfYear from "dayjs/plugin/weekOfYear";
 import isoWeek from "dayjs/plugin/isoWeek";
 import {
@@ -146,6 +142,8 @@ type StaffCarouselItem = {
   image: string | null;
   active: boolean | null | undefined;
   is_owner: boolean;
+  average_rating?: number | string | null;
+  ratings_count?: number | null;
 };
 
 type StepKey =
@@ -668,6 +666,11 @@ const createStyles = (theme: Theme) =>
       borderColor: theme.white,
       alignItems: "center",
       justifyContent: "center",
+    },
+    staffRatingBadge: {
+      position: "absolute",
+      top: moderateWidthScale(6),
+      left: moderateWidthScale(6),
     },
     ownerBadgeWrap: {
       position: "absolute",
@@ -1212,6 +1215,15 @@ function StaffTile({
             </View>
           </View>
         ) : null}
+        {!isAnyone ? (
+          <RatingBadge
+            overlay
+            showCount={false}
+            average={staff.average_rating}
+            count={staff.ratings_count}
+            style={styles.staffRatingBadge}
+          />
+        ) : null}
         {isSelected ? (
           <View style={styles.staffCheck}>
             <MaterialIcons
@@ -1265,7 +1277,6 @@ export default function BookingNow() {
   const router = useRouter();
   const navigation = useNavigation();
   const dispatch = useAppDispatch();
-  const insets = useSafeAreaInsets();
   const { width: windowWidth } = useWindowDimensions();
   const params = useLocalSearchParams<{
     business_id?: string;
@@ -1402,6 +1413,7 @@ export default function BookingNow() {
     useState<SlotMinutes>(DEFAULT_SLOT_MINUTES);
   const [slotsLoading, setSlotsLoading] = useState(false);
   const [apiSlots, setApiSlots] = useState<AvailableSlot[]>([]);
+  const slotsRequest = useRef(0);
   const [slotsError, setSlotsError] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [tryOnImageUrls, setTryOnImageUrls] = useState<string[]>([]);
@@ -1720,6 +1732,8 @@ export default function BookingNow() {
               working_hours: staffWorkingHours,
               active: staff.active,
               is_owner: staff.is_owner === true,
+              average_rating: staff.average_rating ?? 0,
+              ratings_count: staff.ratings_count ?? 0,
             };
           });
 
@@ -1923,6 +1937,7 @@ export default function BookingNow() {
       setSlotsError(null);
       return;
     }
+    const requestId = ++slotsRequest.current;
     setSlotsLoading(true);
     setSlotsError(null);
     ApiService.get<{
@@ -1941,8 +1956,7 @@ export default function BookingNow() {
       }),
     )
       .then((res) => {
-        Logger.log("-------->res", res);
-
+        if (requestId !== slotsRequest.current) return;
         if (res?.success === false) {
           setApiSlots([]);
           setSlotsError(res.message || "Failed to load available slots.");
@@ -1956,6 +1970,7 @@ export default function BookingNow() {
         setApiSlots(normalizeAvailableSlots(rawList));
       })
       .catch((err: any) => {
+        if (requestId !== slotsRequest.current) return;
         setApiSlots([]);
         setSlotsError(
           err?.response?.data?.message ||
@@ -1964,7 +1979,7 @@ export default function BookingNow() {
         );
       })
       .finally(() => {
-        setSlotsLoading(false);
+        if (requestId === slotsRequest.current) setSlotsLoading(false);
       });
   }, [
     selectedDate,
@@ -1976,11 +1991,6 @@ export default function BookingNow() {
     slotMinutes,
   ]);
 
-  // Fetch available slots from API when date or staff changes
-  useEffect(() => {
-    fetchAvailableSlots();
-  }, [fetchAvailableSlots]);
-
   const availableTimeSlots = useMemo(
     () =>
       apiSlots
@@ -1988,6 +1998,35 @@ export default function BookingNow() {
         .filter((start): start is string => isValidTimeSlot(start)),
     [apiSlots],
   );
+
+  // Day of the last loaded slot list, to tell a day change from a refetch.
+  const lastSlotsDay = useRef<string | null>(null);
+
+  // A picked time that isn't free on the loaded day can't be booked: drop
+  // it quietly, like owner booking. Only a time that passed on the same day
+  // says why. A failed refetch keeps it (nothing known).
+  useEffect(() => {
+    if (slotsLoading || slotsError) return;
+    const day = selectedDate.format("YYYY-MM-DD");
+    const sameDay = lastSlotsDay.current === day;
+    lastSlotsDay.current = day;
+    if (!selectedTimeSlot) return;
+    const passed = isSlotDisabled(selectedTimeSlot);
+    if (passed || !apiSlots.some((slot) => slot.start === selectedTimeSlot)) {
+      setSelectedTimeSlotState(null);
+      dispatch(setSelectedTimeSlot(null));
+      if (!passed || !sameDay) return;
+      showBanner(
+        t("bkFlowSlotTakenTitle"),
+        t("bkFlowSlotPassedMessage", {
+          time: convertTo12Hour(selectedTimeSlot),
+        }),
+        "warning",
+        4000,
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [apiSlots, slotsLoading]);
 
   const sortedTimeSlots = useMemo(
     () => sortTimeSlots(availableTimeSlots),
@@ -1998,6 +2037,8 @@ export default function BookingNow() {
     if (!isValidTimeSlot(slot)) return true;
     const today = dayjs().startOf("day");
     const selectedDay = selectedDate.startOf("day");
+    // A day left behind (app open past midnight): every time has passed.
+    if (selectedDay.isBefore(today, "day")) return true;
     if (!selectedDay.isSame(today, "day")) return false;
     const now = dayjs();
     const [hours, minutes] = slot.split(":").map(Number);
@@ -2007,6 +2048,24 @@ export default function BookingNow() {
       .second(0)
       .millisecond(0);
     return slotTime.isBefore(now);
+  };
+
+  // Today's picked time may pass while the customer sits on a step: check
+  // on every move forward, drop it and send them back to pick another.
+  const dropPassedSlot = (): boolean => {
+    if (!selectedTimeSlot || !isSlotDisabled(selectedTimeSlot)) return false;
+    setSelectedTimeSlotState(null);
+    dispatch(setSelectedTimeSlot(null));
+    showBanner(
+      t("bkFlowSlotTakenTitle"),
+      t("bkFlowSlotPassedMessage", {
+        time: convertTo12Hour(selectedTimeSlot),
+      }),
+      "warning",
+      4000,
+    );
+    if (stepKey !== "time") goToStep("time");
+    return true;
   };
 
   const handleSlotSelect = (slot: string) => {
@@ -2108,6 +2167,8 @@ export default function BookingNow() {
         image: staff.image,
         active: staff.active,
         is_owner: staff.is_owner === true,
+        average_rating: staff.average_rating,
+        ratings_count: staff.ratings_count,
       }));
 
     const showAnyone =
@@ -2173,6 +2234,13 @@ export default function BookingNow() {
   const isLastStep = safeIndex === steps.length - 1;
   const busy = continueLoading || rescheduleLoading;
 
+  // Slots are only shown on the time step: fetch on arriving there (and on
+  // date change while there), not on every staff tap.
+  const onTimeStep = stepKey === "time";
+  useEffect(() => {
+    if (onTimeStep) fetchAvailableSlots();
+  }, [onTimeStep, fetchAvailableSlots]);
+
   const goTo = useCallback((index: number, dir: 1 | -1) => {
     Keyboard.dismiss();
     setDirection(dir);
@@ -2185,6 +2253,35 @@ export default function BookingNow() {
       if (index >= 0) goTo(index, index > safeIndex ? 1 : -1);
     },
     [goTo, safeIndex, steps],
+  );
+
+  // Opened from a tapped checkout row: that step's footer goes straight
+  // back to checkout instead of through the remaining steps.
+  const [returnToReview, setReturnToReview] = useState(false);
+  // Back from checkout while already on Date & time (edit or plain back):
+  // the step doesn't change, so refetch here or old slots would show.
+  const stepKeyRef = useRef(stepKey);
+  stepKeyRef.current = stepKey;
+  const fetchSlotsRef = useRef(fetchAvailableSlots);
+  fetchSlotsRef.current = fetchAvailableSlots;
+  const focusedOnceRef = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      const firstFocus = !focusedOnceRef.current;
+      focusedOnceRef.current = true;
+      const target = takeReviewEdit();
+      const index = target ? steps.indexOf(target) : -1;
+      if (index >= 0) {
+        setReturnToReview(true);
+        if (steps[index] !== stepKeyRef.current) {
+          goTo(index, -1);
+          return;
+        }
+      }
+      if (!firstFocus && stepKeyRef.current === "time") {
+        fetchSlotsRef.current();
+      }
+    }, [goTo, steps]),
   );
 
   const allowLeaveRef = useRef(false);
@@ -2379,6 +2476,7 @@ export default function BookingNow() {
   }
 
   const submitReschedule = async (lateFeeAccepted: boolean) => {
+    if (dropPassedSlot()) return;
     const bookingId = params.booking_id;
     const businessId = params.business_id;
     if (!bookingId || !businessId) {
@@ -2535,6 +2633,7 @@ export default function BookingNow() {
   };
 
   const handleContinue = async () => {
+    if (dropPassedSlot()) return;
     const businessIdForCheckout = resolveBusinessIdParam(
       resolveRouteParam(params.business_id),
       reduxBusinessId,
@@ -2601,6 +2700,7 @@ export default function BookingNow() {
       dispatch(setSelectedTimeSlot(selectedTimeSlot));
       dispatch(setSelectedNote(note));
       dispatch(setBookingTryOnImageUrls(tryOnImageUrls));
+      setReturnToReview(false);
       router.push({
         pathname: "/(main)/bookingNow/checkout",
         params: {
@@ -2681,6 +2781,7 @@ export default function BookingNow() {
     dispatch(setSelectedTimeSlot(selectedTimeSlot));
     dispatch(setSelectedNote(note));
     dispatch(setBookingTryOnImageUrls(tryOnImageUrls));
+    setReturnToReview(false);
     router.push({
       pathname: "/(main)/bookingNow/checkout",
       params: {
@@ -3572,14 +3673,33 @@ export default function BookingNow() {
           : null;
 
   type FooterAction = React.ComponentProps<typeof FlowFooter>["primary"];
-  const footerPrimary: FooterAction = !isLastStep
+  // Back to checkout once a time is picked (staff edits still pass through
+  // Date & time, since a new staff clears the slot).
+  const canReturnToReview =
+    returnToReview && !isReschedule && safeIndex >= steps.indexOf("time");
+  const footerPrimary: FooterAction = canReturnToReview
+    ? {
+        label: t("bkFlowBackToReview"),
+        trailingIcon: "chevron-right",
+        loading: continueLoading,
+        // Wait for the fresh slots so a just-taken time can't go through.
+        disabled:
+          continueLoading ||
+          !!blockedHint ||
+          (stepKey === "time" && slotsLoading),
+        onPress: handleContinue,
+      }
+    : !isLastStep
     ? {
         label: t("bkFlowNext", {
           step: t(STEP_LABEL_KEYS[steps[safeIndex + 1]]),
         }),
         trailingIcon: "chevron-right",
         disabled: !!blockedHint,
-        onPress: () => goTo(safeIndex + 1, 1),
+        onPress: () => {
+          if (dropPassedSlot()) return;
+          goTo(safeIndex + 1, 1);
+        },
       }
     : isReschedule
       ? {
@@ -3596,11 +3716,6 @@ export default function BookingNow() {
           disabled: continueLoading,
           onPress: handleContinue,
         };
-
-  // FlowFooter pads for the home indicator; under an open keyboard that
-  // padding would be a gap, so the sticky view tucks it behind the keyboard.
-  const stickyOpened =
-    flowFooterBottomPad(insets.bottom) - moderateHeightScale(10);
 
   const Entering = direction === 1 ? FadeInRight : FadeInLeft;
 
@@ -3622,8 +3737,7 @@ export default function BookingNow() {
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         showsVerticalScrollIndicator={false}
-        bottomOffset={moderateHeightScale(110)}
-        extraKeyboardSpace={moderateHeightScale(8)}
+        bottomOffset={moderateHeightScale(32)}
       >
         <Animated.View
           style={styles.stepBody}
@@ -3633,7 +3747,7 @@ export default function BookingNow() {
         </Animated.View>
       </KeyboardAwareScrollView>
 
-      <KeyboardStickyView offset={{ closed: 0, opened: stickyOpened }}>
+      <View>
         {showTotalBar ? (
           <View style={styles.totalBar}>
             <Text style={styles.totalLabel}>{t("bkFlowEstimatedTotal")}</Text>
@@ -3641,7 +3755,7 @@ export default function BookingNow() {
           </View>
         ) : null}
         <FlowFooter primary={footerPrimary} hint={blockedHint} />
-      </KeyboardStickyView>
+      </View>
 
       <Modal
         visible={showAnyoneHint}

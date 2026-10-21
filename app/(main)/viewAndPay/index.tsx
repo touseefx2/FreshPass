@@ -50,16 +50,30 @@ import {
   tipFromChoice,
   type TipChoice,
 } from "@/src/components/afterVisit/afterVisitParts";
+import { checkoutMethodLabel } from "@/src/components/afterVisit/checkoutParts";
 import { useNotificationContext } from "@/src/contexts/NotificationContext";
 import {
   claimPaidInPerson,
   fetchReviewSuggestions,
   fetchViewAndPay,
   getApiErrorMessage,
+  getApiFieldError,
   submitVisitReview,
   waitForVisitPaid,
   type ReviewSuggestion,
+  type ReviewUploadFile,
 } from "@/src/services/afterVisitService";
+import {
+  ReviewMediaPicker,
+  ReviewMediaStrip,
+} from "@/src/components/reviews/reviewMedia";
+import {
+  prepareReviewPhoto,
+  prepareReviewVideo,
+  ReviewFileTooLargeError,
+  type ReviewMedia,
+} from "@/src/utils/reviewMedia";
+import { resolveApiImageUrl } from "@/src/utils/media";
 import {
   fetchAppointmentPaymentSheetParams,
   useStripeAccount as setStripeAccount,
@@ -69,7 +83,7 @@ import {
   createTipPaymentSheet,
   formatTipRecipientName,
 } from "@/src/services/tipService";
-import type { ViewAndPay } from "@/src/types/afterVisit";
+import type { ViewAndPay, VisitReceipt } from "@/src/types/afterVisit";
 
 /**
  * View & Pay — one step at a time after a completed visit:
@@ -211,6 +225,17 @@ export default function ViewAndPayScreen() {
   const [comment, setComment] = useState("");
   const [suggestionId, setSuggestionId] = useState<number | null>(null);
   const [suggestions, setSuggestions] = useState<ReviewSuggestion[]>([]);
+  // Optional photo / video: a new pick (local) or the one already on the review
+  const [photo, setPhoto] = useState<ReviewMedia | null>(null);
+  const [video, setVideo] = useState<ReviewMedia | null>(null);
+  const [mediaErrors, setMediaErrors] = useState<{
+    image?: string | null;
+    video?: string | null;
+  }>({});
+  const [uploadProgress, setUploadProgress] = useState<{
+    label: string;
+    percent: number | null;
+  } | null>(null);
 
   const setBusyState = (value: boolean) => {
     busyRef.current = value;
@@ -232,6 +257,11 @@ export default function ViewAndPayScreen() {
     setRating(existing?.overallRating ?? 0);
     setComment(existing?.comment ?? "");
     setSuggestionId(existing?.reviewSuggestionId ?? null);
+    const imageUrl = resolveApiImageUrl(existing?.imageUrl);
+    const videoUrl = resolveApiImageUrl(existing?.videoUrl);
+    setPhoto(imageUrl ? { uri: imageUrl, isLocal: false } : null);
+    setVideo(videoUrl ? { uri: videoUrl, isLocal: false } : null);
+    setMediaErrors({});
     setActionError(null);
     setStep("review");
   }, []);
@@ -521,16 +551,60 @@ export default function ViewAndPayScreen() {
     }
   };
 
+  const setMediaError = useCallback(
+    (kind: "image" | "video", message: string | null) =>
+      setMediaErrors((prev) => ({ ...prev, [kind]: message })),
+    [],
+  );
+
   const sendReview = async () => {
     if (!data || busyRef.current || rating === 0) return;
     setActionError(null);
+    setMediaErrors({});
     setBusyState(true);
+    const existing = data.review.review;
     try {
+      // New picks only; a saved photo / video is kept by leaving it out.
+      let image: ReviewUploadFile | null = null;
+      let videoFile: ReviewUploadFile | null = null;
+      try {
+        if (photo?.isLocal) {
+          setUploadProgress({ label: t("rvPreparingPhoto"), percent: null });
+          image = await prepareReviewPhoto(photo.uri);
+        }
+        if (video?.isLocal) {
+          setUploadProgress({ label: t("rvPreparingVideo"), percent: 0 });
+          videoFile = await prepareReviewVideo(video, (percent) =>
+            setUploadProgress({ label: t("rvPreparingVideo"), percent }),
+          );
+        }
+      } catch (error) {
+        if (error instanceof ReviewFileTooLargeError) {
+          if (error.kind === "video") {
+            setVideo(null);
+            setMediaError("video", t("rvVideoTooLarge"));
+          } else {
+            setPhoto(null);
+            setMediaError("image", t("rvPhotoTooLarge"));
+          }
+          return;
+        }
+        throw error;
+      }
+      if (image || videoFile) {
+        setUploadProgress({ label: t("rvUploading"), percent: 0 });
+      }
       await submitVisitReview({
         appointmentId: data.appointmentId,
         rating,
         comment,
         suggestionId,
+        image,
+        video: videoFile,
+        removeImage: !!existing?.imageUrl && !photo,
+        removeVideo: !!existing?.videoUrl && !video,
+        onUploadProgress: (percent) =>
+          setUploadProgress({ label: t("rvUploading"), percent }),
       });
       showBanner(t("avReviewThanksTitle"), t("avReviewThanksBody"), "success", 3000);
       await load(true);
@@ -540,8 +614,18 @@ export default function ViewAndPayScreen() {
       }
       setStep("done");
     } catch (error) {
-      setActionError(getApiErrorMessage(error, t("failedToSubmitReview")));
+      // 422 on the photo / video: say why and let them pick another one.
+      const imageError = getApiFieldError(error, "image");
+      const videoError = getApiFieldError(error, "video");
+      if (imageError || videoError) {
+        if (imageError && photo?.isLocal) setPhoto(null);
+        if (videoError && video?.isLocal) setVideo(null);
+        setMediaErrors({ image: imageError, video: videoError });
+      } else {
+        setActionError(getApiErrorMessage(error, t("failedToSubmitReview")));
+      }
     } finally {
+      setUploadProgress(null);
       setBusyState(false);
     }
   };
@@ -903,11 +987,19 @@ export default function ViewAndPayScreen() {
         );
       case "paid_in_person": {
         const cash = data.payment.inPersonPayment;
-        const total = cash?.totalAmount ?? data.payment.amountPaid;
+        const shopMethod = data.receipt?.method ?? cash?.method;
+        const total =
+          data.receipt?.totalCollected ?? cash?.totalAmount ?? data.payment.amountPaid;
         return (
           <SuccessHero
-            icon="payments"
-            title={t("avPaidInPersonTitle")}
+            icon={shopMethod === "card_terminal" ? "credit-card" : "payments"}
+            title={
+              shopMethod === "card_terminal"
+                ? t("avPaidCardTitle")
+                : shopMethod === "cash"
+                  ? t("avPaidCashTitle")
+                  : t("avPaidInPersonTitle")
+            }
             amount={total != null ? money(total) : null}
             subtitle={t("avPaidInPersonBody", { business: businessName })}
             lines={[paidAt ?? formatIsoDateTime(cash?.resolvedAt)]}
@@ -955,23 +1047,36 @@ export default function ViewAndPayScreen() {
 
   const renderDone = () => {
     if (!data) return null;
-    // A cash visit's receipt: service + cash tip = total, method Cash.
-    const cashReceipt =
-      data.payment.status === "paid_in_person" &&
-      data.payment.inPersonPayment?.serviceAmount != null
-        ? data.payment.inPersonPayment
+    // The receipt (paid or covered): service, tip, method, total paid.
+    // Older servers: only a shop payment's inPersonPayment has the amounts.
+    const shop = data.payment.inPersonPayment;
+    const receipt: VisitReceipt | null =
+      data.receipt && data.receipt.status !== "unpaid"
+        ? data.receipt
+        : !data.receipt &&
+            data.payment.status === "paid_in_person" &&
+            shop?.serviceAmount != null
+          ? {
+              status: "paid",
+              method: shop.method ?? "cash",
+              serviceAmount: shop.serviceAmount,
+              tipAmount: shop.tipAmount,
+              tipMethod: shop.tipAmount ? (shop.method ?? "cash") : null,
+              totalCollected:
+                shop.totalAmount ?? (shop.serviceAmount ?? 0) + (shop.tipAmount ?? 0),
+              amountDue: 0,
+            }
+          : null;
+    const receiptTip = receipt?.tipAmount ?? 0;
+    const receiptTipVia =
+      receiptTip > 0 && receipt?.tipMethod && receipt.tipMethod !== receipt.method
+        ? receipt.tipMethod === "online"
+          ? t("ckTipInApp")
+          : checkoutMethodLabel(t, receipt.tipMethod, true)
         : null;
-    const cashTip = cashReceipt?.tipAmount ?? 0;
     const paidTipRaw = data.tip.tip;
-    // The cash tip is already a receipt line; don't list it twice.
-    const paidTip =
-      cashReceipt &&
-      cashTip > 0 &&
-      paidTipRaw &&
-      (paidTipRaw.paymentChannel === "in_person" ||
-        paidTipRaw.source === "in_person")
-        ? null
-        : paidTipRaw;
+    // The tip is already a receipt line; don't list it twice.
+    const paidTip = receipt && receiptTip > 0 ? null : paidTipRaw;
     const review = data.review.review;
     const actions: Array<{
       key: string;
@@ -1030,25 +1135,37 @@ export default function ViewAndPayScreen() {
       >
         {renderDoneHero()}
 
-        {!confirmingPayment && cashReceipt ? (
+        {!confirmingPayment && receipt ? (
           <FlowCard style={styles.card}>
             <SectionLabel label={t("ckReceiptTitle")} />
             <MoneyRow
               label={
-                data.services.map((s) => s.name).join(" + ") || t("ckService")
+                (receipt.services?.length
+                  ? receipt.services.join(" + ")
+                  : data.services.map((s) => s.name).join(" + ")) || t("ckService")
               }
-              value={money(cashReceipt.serviceAmount)}
+              value={
+                receipt.status === "covered"
+                  ? t("ckCovered")
+                  : money(receipt.serviceAmount)
+              }
             />
-            {cashTip > 0 ? (
-              <MoneyRow label={t("ckTip")} value={money(cashTip)} />
+            {receiptTip > 0 ? (
+              <MoneyRow
+                label={receiptTipVia ? `${t("ckTip")} · ${receiptTipVia}` : t("ckTip")}
+                value={money(receiptTip)}
+              />
             ) : null}
-            <MoneyRow label={t("ckPaymentMethod")} value={t("ckMethodCash")} />
+            <MoneyRow
+              label={t("ckPaymentMethod")}
+              value={checkoutMethodLabel(t, receipt.method, true)}
+            />
             <RowDivider />
             <MoneyRow
               label={t("ckTotalPaid")}
               value={money(
-                cashReceipt.totalAmount ??
-                  (cashReceipt.serviceAmount ?? 0) + cashTip,
+                receipt.totalCollected ??
+                  (receipt.serviceAmount ?? 0) + receiptTip,
               )}
               total
             />
@@ -1106,6 +1223,11 @@ export default function ViewAndPayScreen() {
             {review.comment ? (
               <Text style={styles.reviewComment}>{review.comment}</Text>
             ) : null}
+            <ReviewMediaStrip
+              imageUrl={review.imageUrl}
+              videoUrl={review.videoUrl}
+              style={{ marginTop: moderateHeightScale(4) }}
+            />
           </FlowCard>
         ) : null}
 
@@ -1219,6 +1341,18 @@ export default function ViewAndPayScreen() {
             textAlignVertical="top"
             autoCapitalize="sentences"
           />
+          <View style={{ gap: moderateHeightScale(10) }}>
+            <SectionLabel label={t("rvAddMediaTitle")} meta={t("optional")} />
+            <ReviewMediaPicker
+              photo={photo}
+              video={video}
+              onPhotoChange={setPhoto}
+              onVideoChange={setVideo}
+              errors={mediaErrors}
+              onError={setMediaError}
+              disabled={busy}
+            />
+          </View>
           {errorNote}
         </KeyboardAwareScrollView>
         <FlowFooter
@@ -1228,6 +1362,7 @@ export default function ViewAndPayScreen() {
             disabled: rating === 0,
             loading: busy,
           }}
+          progress={uploadProgress}
           hint={rating === 0 ? t("avPickStars") : null}
         />
       </>

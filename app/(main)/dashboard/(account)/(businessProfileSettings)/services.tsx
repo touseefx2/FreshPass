@@ -1,7 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
-  Alert,
   ScrollView,
   StyleSheet,
   Text,
@@ -9,8 +7,6 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Feather, MaterialIcons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { useAppDispatch, useAppSelector, useTheme } from "@/src/hooks/hooks";
 import { Theme } from "@/src/theme/colors";
@@ -20,7 +16,6 @@ import {
   moderateWidthScale,
 } from "@/src/theme/dimensions";
 import StackHeader from "@/src/components/StackHeader";
-import Button from "@/src/components/button";
 import { Skeleton } from "@/src/components/skeletons";
 import { ApiService } from "@/src/services/api";
 import Logger from "@/src/services/logger";
@@ -33,24 +28,8 @@ import {
 } from "@/src/state/slices/completeProfileSlice";
 import EditServiceBottomSheet from "@/src/components/EditServiceBottomSheet";
 import ServiceListBottomSheet from "@/src/components/ServiceListBottomSheet";
+import ServiceList from "@/src/components/ServiceList";
 import { useNotificationContext } from "@/src/contexts/NotificationContext";
-
-const formatDuration = (hours: number, minutes: number): string => {
-  if (hours > 0 && minutes > 0) {
-    return `${hours} hours ${minutes} mins`;
-  } else if (hours > 0) {
-    return `${hours} hours`;
-  } else if (minutes > 0) {
-    return `${minutes} mins`;
-  }
-  return "0 mins";
-};
-
-const formatPrice = (price: number | string, currency: string): string => {
-  const numericPrice =
-    typeof price === "string" ? parseFloat(price || "0") : price;
-  return `$${numericPrice.toFixed(2)} ${currency}`;
-};
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
@@ -63,7 +42,8 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: moderateWidthScale(20),
     },
     contentContainer: {
-      paddingVertical: moderateHeightScale(24),
+      paddingTop: moderateHeightScale(20),
+      paddingBottom: moderateHeightScale(24),
       gap: moderateHeightScale(20),
     },
     titleSec: {
@@ -274,7 +254,6 @@ export default function ManageServicesScreen() {
   const { colors } = useTheme();
   const theme = colors as Theme;
   const styles = useMemo(() => createStyles(theme), [colors]);
-  const router = useRouter();
   const { showBanner } = useNotificationContext();
 
   const { services, businessCategory, serviceTemplates } = useAppSelector(
@@ -285,6 +264,15 @@ export default function ManageServicesScreen() {
 
   const [loading, setLoading] = useState(true);
   const [isUpdating, setIsUpdating] = useState(false);
+  const [pendingSync, setPendingSync] = useState(false);
+  // Bumped on every local change; a refresh started before the latest change
+  // is dropped so the server's older list can't overwrite it.
+  const changeSeq = useRef(0);
+  const markChanged = () => {
+    changeSeq.current += 1;
+    setPendingSync(true);
+  };
+  const idsBeforeSheet = useRef("");
   const [editingServiceId, setEditingServiceId] = useState<string | null>(null);
   const [editServiceVisible, setEditServiceVisible] = useState(false);
   const [serviceListVisible, setServiceListVisible] = useState(false);
@@ -300,8 +288,8 @@ export default function ManageServicesScreen() {
   const businessCatId =
     businessCategory?.id || businessStatus?.business_category?.id;
 
-  const fetchServices = async () => {
-    setLoading(true);
+  const fetchServices = async (silent = false, seq?: number) => {
+    if (!silent) setLoading(true);
     try {
       const response = await ApiService.get<{
         success: boolean;
@@ -337,9 +325,10 @@ export default function ManageServicesScreen() {
           backendIdMap[key] = service.id;
         });
 
+        if (seq !== undefined && seq !== changeSeq.current) return;
         setServiceIdMap(backendIdMap);
         dispatch(setServices(mapped));
-      } else {
+      } else if (!silent) {
         setServiceIdMap({});
         dispatch(setServices([]));
       }
@@ -351,7 +340,7 @@ export default function ManageServicesScreen() {
         "error",
         3000,
       );
-      dispatch(setServices([]));
+      if (!silent) dispatch(setServices([]));
     } finally {
       setLoading(false);
     }
@@ -446,35 +435,23 @@ export default function ManageServicesScreen() {
     } else {
       dispatch(addService(suggestion));
     }
+    markChanged();
   };
 
   const handleViewMore = () => {
+    idsBeforeSheet.current = services.map((s) => s.id).join(",");
     setServiceListVisible(true);
   };
 
-  const confirmDeleteService = (serviceId: string, serviceName: string) => {
-    if (deletingServiceId) {
-      return;
+  const handleCloseServiceList = () => {
+    setServiceListVisible(false);
+    if (services.map((s) => s.id).join(",") !== idsBeforeSheet.current) {
+      markChanged();
     }
-
-    Alert.alert(
-      "Delete service",
-      `Are you sure you want to delete "${serviceName}"?`,
-      [
-        {
-          text: "Cancel",
-          style: "cancel",
-        },
-        {
-          text: "Delete",
-          style: "destructive",
-          onPress: () => handleDeleteService(serviceId),
-        },
-      ],
-    );
   };
 
   const handleDeleteService = async (serviceId: string) => {
+    changeSeq.current += 1;
     const backendServiceId = serviceIdMap[serviceId];
 
     // If service exists on backend, delete via API
@@ -488,6 +465,7 @@ export default function ManageServicesScreen() {
 
         if (response.success) {
           dispatch(removeService(serviceId));
+          handleCloseEditService();
           setServiceIdMap((prev) => {
             const updated = { ...prev };
             delete updated[serviceId];
@@ -523,6 +501,7 @@ export default function ManageServicesScreen() {
 
     // For newly added services (not yet saved on backend), just remove from local list
     dispatch(removeService(serviceId));
+    handleCloseEditService();
   };
 
   const handleEditService = (serviceId: string) => {
@@ -535,10 +514,17 @@ export default function ManageServicesScreen() {
     setEditingServiceId(null);
   };
 
-  const handleUpdate = async () => {
-    setIsUpdating(true);
+  // No Update button (client sample 10-21): every add/edit/select is saved
+  // right away, then the list is re-read so new services get their backend ids.
+  useEffect(() => {
+    if (!pendingSync || isUpdating) return;
+    setPendingSync(false);
+    syncServices();
+  }, [pendingSync, isUpdating, services]);
+
+  const postServices = async (list: typeof services): Promise<boolean> => {
     try {
-      const servicesPayload = services.map((service) => {
+      const servicesPayload = list.map((service) => {
         const isCustom = service.id.startsWith("custom-");
         const description = service.description ?? service.name;
         const base = {
@@ -553,22 +539,16 @@ export default function ManageServicesScreen() {
         return { template_id: Number(service.id), ...base };
       });
 
-      const servicesString = JSON.stringify(servicesPayload);
-
       const formData = new FormData();
-      formData.append("services", servicesString);
-
-      const config = {
-        headers: {
-          "Content-Type": "multipart/form-data",
-        },
-      };
+      formData.append("services", JSON.stringify(servicesPayload));
 
       const response = await ApiService.post<{
         success: boolean;
         message: string;
         data?: any;
-      }>(businessEndpoints.profile, formData, config);
+      }>(businessEndpoints.profile, formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
 
       if (response.success) {
         showBanner(
@@ -577,15 +557,14 @@ export default function ManageServicesScreen() {
           "success",
           3000,
         );
-        router.back();
-      } else {
-        showBanner(
-          "Error",
-          response.message || "Failed to update services",
-          "error",
-          3000,
-        );
+        return true;
       }
+      showBanner(
+        "Error",
+        response.message || "Failed to update services",
+        "error",
+        3000,
+      );
     } catch (error: any) {
       Logger.error("Failed to update services:", error);
       showBanner(
@@ -594,9 +573,39 @@ export default function ManageServicesScreen() {
         "error",
         3000,
       );
-    } finally {
-      setIsUpdating(false);
     }
+    return false;
+  };
+
+  // Select / View more change the list first; on failure the re-read puts
+  // the list back to what the server has.
+  const syncServices = async () => {
+    const seq = changeSeq.current;
+    setIsUpdating(true);
+    await postServices(services);
+    await fetchServices(true, seq);
+    setIsUpdating(false);
+  };
+
+  // Editor save: the server goes first (editor shows a loader); the list only
+  // changes once it succeeded, and the editor stays open if it failed.
+  const handleSubmitService = async (
+    service: (typeof services)[number],
+    isNew: boolean,
+  ): Promise<boolean> => {
+    const next = isNew
+      ? [...services, service]
+      : services.map((s) => (s.id === service.id ? service : s));
+    changeSeq.current += 1;
+    const seq = changeSeq.current;
+    setIsUpdating(true);
+    const ok = await postServices(next);
+    if (ok) {
+      dispatch(setServices(next));
+      await fetchServices(true, seq);
+    }
+    setIsUpdating(false);
+    return ok;
   };
 
   return (
@@ -611,78 +620,14 @@ export default function ManageServicesScreen() {
           <Skeleton screenType="StepEight" styles={styles} />
         ) : (
           <>
-            <View style={styles.titleSec}>
-              <Text style={styles.title}>Let's add your first service</Text>
-              <Text style={styles.subtitle}>
-                This is how clients will book and pay for your work. You can
-                always add more later.
-              </Text>
-            </View>
-
-            {services.length === 0 ? (
-              <View style={styles.emptyState}>
-                <Text style={styles.emptyStateText}>
-                  You haven't added any service yet
-                </Text>
-              </View>
-            ) : (
-              <View style={styles.servicesList}>
-                {services.map((service, index) => (
-                  <React.Fragment key={service.id}>
-                    <View style={styles.serviceCard}>
-                      <TouchableOpacity
-                        onPress={
-                          deletingServiceId
-                            ? undefined
-                            : () =>
-                                confirmDeleteService(service.id, service.name)
-                        }
-                        style={styles.deleteButton}
-                      >
-                        {deletingServiceId === service.id ? (
-                          <ActivityIndicator size="small" color={theme.red} />
-                        ) : (
-                          <MaterialIcons
-                            name="delete-outline"
-                            size={moderateWidthScale(19)}
-                            color={theme.red}
-                          />
-                        )}
-                      </TouchableOpacity>
-                      <View style={styles.serviceInfo}>
-                        <Text style={styles.serviceName}>{service.name}</Text>
-                        <Text style={styles.serviceDetails}>
-                          {formatDuration(service.hours, service.minutes)}
-                        </Text>
-                        {service.description ? (
-                          <Text
-                            style={styles.serviceDescription}
-                            numberOfLines={2}
-                          >
-                            {service.description}
-                          </Text>
-                        ) : null}
-                      </View>
-                      <TouchableOpacity
-                        onPress={
-                          deletingServiceId === service.id
-                            ? undefined
-                            : () => handleEditService(service.id)
-                        }
-                        style={styles.editButton}
-                      >
-                        <Text style={styles.servicePrice}>
-                          {formatPrice(service.price, service.currency)} {"  >"}
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
-                    {index < services.length - 1 && (
-                      <View style={styles.serviceSeparator} />
-                    )}
-                  </React.Fragment>
-                ))}
-              </View>
-            )}
+            <ServiceList
+              services={services}
+              onAdd={() => {
+                setEditingServiceId(null);
+                setEditServiceVisible(true);
+              }}
+              onEdit={handleEditService}
+            />
 
             {!serviceTemplatesLoading &&
               !apiError &&
@@ -692,20 +637,6 @@ export default function ManageServicesScreen() {
                     <Text style={styles.popularTitle}>
                       Popular starting points:
                     </Text>
-                    <TouchableOpacity
-                      onPress={() => {
-                        setEditingServiceId(null);
-                        setEditServiceVisible(true);
-                      }}
-                      style={styles.addServiceCircleButton}
-                      activeOpacity={0.7}
-                    >
-                      <Feather
-                        name="plus"
-                        size={moderateWidthScale(16)}
-                        color={theme.darkGreen}
-                      />
-                    </TouchableOpacity>
                   </View>
                   {popularSuggestions
                     .filter(
@@ -751,7 +682,7 @@ export default function ManageServicesScreen() {
 
                   <ServiceListBottomSheet
                     visible={serviceListVisible}
-                    onClose={() => setServiceListVisible(false)}
+                    onClose={handleCloseServiceList}
                     suggestions={allSuggestions}
                     selectedServiceIds={services.map((s) => s.id)}
                   />
@@ -761,16 +692,13 @@ export default function ManageServicesScreen() {
         )}
       </ScrollView>
 
-      {!loading && (
-        <View style={styles.continueButtonContainer}>
-          <Button title="Update" onPress={handleUpdate} disabled={isUpdating} />
-        </View>
-      )}
-
       <EditServiceBottomSheet
         visible={editServiceVisible}
         onClose={handleCloseEditService}
         serviceId={editingServiceId}
+        onSubmit={handleSubmitService}
+        onDelete={handleDeleteService}
+        deleting={deletingServiceId !== null}
       />
     </SafeAreaView>
   );

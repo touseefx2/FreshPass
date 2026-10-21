@@ -93,6 +93,9 @@ export default function StackHeader({
         activeOpacity={0.7}
         onPress={handleBack}
         style={styles.backIconWrapper}
+        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+        accessibilityRole="button"
+        accessibilityLabel="Back"
       >
         <MaterialIcons
           name="keyboard-backspace"
