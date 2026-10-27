@@ -70,6 +70,8 @@ export const customerEndpoints = {
  */
 export const businessEndpoints = {
   register: `/api/register`,
+  /** Sales rep code check at business signup (public) */
+  agentCode: (code: string) => `/api/agent-codes/${encodeURIComponent(code)}`,
   login: `/api/login`,
   logout: `/api/logout`,
   businessSearch: (search?: string, page = 1, perPage = 20) => {
@@ -82,6 +84,9 @@ export const businessEndpoints = {
   forgotPassword: `/api/forgot-password`,
   socialLogin: `/api/social-login`,
   categories: `/api/categories`,
+  /** Categories offered in AI try-on (slug + asksGender) */
+  tryOnCategories: (locale?: string) =>
+    `/api/categories/try-on${locale ? `?locale=${encodeURIComponent(locale)}` : ""}`,
   onboarding: `/api/business/onboarding`,
   serviceTemplates: (categoryId: number) =>
     `/api/service-templates?category_id=${categoryId}`,

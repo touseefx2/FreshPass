@@ -68,8 +68,22 @@ import PotentialContactsModal, {
 } from "@/src/components/PotentialContactsModal";
 import MediaImage from "@/src/components/mediaImage";
 import { isLegacyAiMediaUrl } from "@/src/utils/media";
+import Logger from "@/src/services/logger";
+import SharePreparingModal from "@/src/components/SharePreparingModal";
+import {
+  canShareFiles,
+  downloadFilesForShare,
+  shareLocalFiles,
+  ShareFilesCancelledError,
+  type ShareFilesProgress,
+  type ShareFilesTask,
+  type ShareMediaItem,
+} from "@/src/services/shareMediaFilesService";
 
 const SEND_MESSAGE_URL = "/api/chat/messages";
+const SHARE_SHEET_DELAY_MS = Platform.OS === "ios" ? 450 : 0;
+const wait = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 type SendMessageResponse = {
   success: boolean;
@@ -155,6 +169,8 @@ interface HairPipelineImages {
 interface HairPipelineImageSet {
   name: string;
   description: string;
+  /** Set when this one look failed (views is then empty) */
+  error?: string;
   views: {
     front?: string;
     left?: string;
@@ -167,6 +183,10 @@ interface HairPipelineImageSet {
 interface NormalizedSection {
   name: string;
   description?: string;
+  /** Non-hair try-on: classic / trending / creative tag (translation key) */
+  tagKey?: string;
+  /** This look failed; shown in place of its images */
+  error?: string;
   views: Array<{
     key: "front" | "left" | "right" | "back";
     labelKey: string;
@@ -295,6 +315,21 @@ const HAIR_PIPELINE_SECTION_KEYS: (keyof HairPipelineImages)[] = [
   "ai_suggested",
 ];
 
+/** Outside hair the same keys mean classic / trending / creative */
+const NON_HAIR_SECTION_TAG_KEYS: Record<keyof HairPipelineImages, string> = {
+  face_match: "tryOnLookClassic",
+  trending_celebrity: "tryOnLookTrending",
+  ai_suggested: "tryOnLookCreative",
+};
+
+/** Try-on categories that return hair results (4 views); null = old hair job */
+const HAIR_TRYON_CATEGORIES = ["barbershop", "beauty-salon", "braids-locs"];
+
+const isHairTryOnCategory = (category: unknown) =>
+  typeof category !== "string" ||
+  !category ||
+  HAIR_TRYON_CATEGORIES.includes(category);
+
 function getUrl(
   value: { url?: string } | string | undefined,
 ): string | undefined {
@@ -336,10 +371,18 @@ function normalizeAiRequestResponse(
   // Support both { data: payload } and { data: { data: payload } } (double-wrapped), or payload at top level
   const d = (raw as any)?.data?.data ?? (raw as any)?.data ?? raw;
   const status = d?.status ?? "failed";
+  // On failed jobs both message and error hold a customer-facing sentence
   const message =
     typeof d?.message === "string" && d.message.trim()
       ? d.message.trim()
-      : undefined;
+      : typeof d?.error === "string" && d.error.trim()
+        ? d.error.trim()
+        : undefined;
+  const isHair = isHairTryOnCategory(
+    d?.category ?? d?.request_payload?.category ?? d?.response?.category,
+  );
+  // Non-hair results are a single photo, not a "Front" view
+  const viewLabelKey = (labelKey: string) => (isHair ? labelKey : "image");
   const sections: NormalizedSection[] = [];
   const rp = d?.request_payload;
   const requestPayload: NormalizedResult["requestPayload"] =
@@ -398,7 +441,7 @@ function normalizeAiRequestResponse(
   if (isReplicateImages(imgs)) {
     const views = VIEW_KEYS.map(({ key, labelKey }) => ({
       key,
-      labelKey,
+      labelKey: viewLabelKey(labelKey),
       url: getUrl(imgs[key]),
     })).filter((v): v is typeof v & { url: string } => Boolean(v.url));
     if (views.length > 0) {
@@ -409,16 +452,22 @@ function normalizeAiRequestResponse(
 
   for (const key of HAIR_PIPELINE_SECTION_KEYS) {
     const section = (imgs as HairPipelineImages)[key];
-    if (!section?.views) continue;
+    if (!section) continue;
     const views = VIEW_KEYS.map(({ key: viewKey, labelKey }) => ({
       key: viewKey,
-      labelKey,
-      url: section.views[viewKey],
+      labelKey: viewLabelKey(labelKey),
+      url: section.views?.[viewKey],
     })).filter((v): v is typeof v & { url: string } => Boolean(v.url));
-    if (views.length > 0) {
+    const sectionError =
+      views.length === 0 && typeof section.error === "string"
+        ? section.error.trim()
+        : "";
+    if (views.length > 0 || sectionError) {
       sections.push({
         name: section.name,
         description: section.description,
+        tagKey: isHair ? undefined : NON_HAIR_SECTION_TAG_KEYS[key],
+        error: sectionError || undefined,
         views,
       });
     }
@@ -1142,7 +1191,8 @@ export default function AiResults() {
     );
   };
 
-  const handleShareAiResult = useCallback(async () => {
+  /** Text + links share (old builds without react-native-share, or as fallback) */
+  const shareAsLinks = useCallback(async () => {
     try {
       if (shareContext) {
         if ("section" in shareContext && shareContext.section) {
@@ -1225,7 +1275,9 @@ export default function AiResults() {
         if (normalized.requestPayload?.originalImageUrl) {
           message += `${t("sourceImage")}: ${normalized.requestPayload.originalImageUrl}\n\n`;
         }
-        normalized.sections.forEach((section, sectionIndex) => {
+        normalized.sections
+          .filter((section) => section.views.length > 0)
+          .forEach((section, sectionIndex) => {
           message += `${section.name}\n`;
           if (section.description) {
             message += `${section.description}\n`;
@@ -1237,7 +1289,8 @@ export default function AiResults() {
             message += "\n";
           }
         });
-        url = normalized.sections[0]?.views?.[0]?.url;
+        url = normalized.sections.find((s) => s.views.length > 0)?.views[0]
+          ?.url;
       }
 
       if (!message.trim()) return;
@@ -1250,6 +1303,132 @@ export default function AiResults() {
       // Silently ignore share errors
     }
   }, [normalized, t, editableCaption, editableCompletePost, shareContext]);
+
+  /** Files + caption for "Share via phone app" (real photos/video, no links) */
+  const getShareFilesPayload = useCallback((): {
+    items: ShareMediaItem[];
+    message: string;
+  } | null => {
+    if (shareContext) {
+      if ("section" in shareContext && shareContext.section) {
+        const section = shareContext.section;
+        return {
+          items: section.views.map((v) => ({ url: v.url })),
+          message: [section.name, section.description]
+            .filter(Boolean)
+            .join("\n"),
+        };
+      }
+      if ("url" in shareContext) {
+        return {
+          items: [
+            {
+              url: shareContext.url,
+              isVideo:
+                !!shareContext.simpleReelShare ||
+                shareContext.labelKey === "video",
+            },
+          ],
+          message: "",
+        };
+      }
+      return null;
+    }
+    if (!normalized || normalized.status !== "completed") return null;
+
+    if (normalized.socialMedia) {
+      const sm = normalized.socialMedia;
+      const isReel = sm.jobType === "generate_reel";
+      const mediaUrl = isReel ? sm.video?.url : sm.images?.processed;
+      if (!mediaUrl) return null;
+      const message = [
+        editableCaption,
+        sm.content?.hashtags?.length ? sm.content.hashtags.join(" ") : "",
+        editableCompletePost,
+      ]
+        .filter((part) => part && part.trim())
+        .join("\n\n");
+      return { items: [{ url: mediaUrl, isVideo: isReel }], message };
+    }
+
+    const sections = normalized.sections.filter((s) => s.views.length > 0);
+    if (sections.length === 0) return null;
+    const items: ShareMediaItem[] = [];
+    const sourceUrl = normalized.requestPayload?.originalImageUrl;
+    if (sourceUrl) items.push({ url: sourceUrl });
+    sections.forEach((section) =>
+      section.views.forEach((v) => items.push({ url: v.url })),
+    );
+    const message = sections
+      .map((section) =>
+        [section.name, section.description].filter(Boolean).join("\n"),
+      )
+      .join("\n\n");
+    return { items, message };
+  }, [normalized, editableCaption, editableCompletePost, shareContext]);
+
+  const [sharePreparing, setSharePreparing] = useState<{
+    hasVideo: boolean;
+    progress: ShareFilesProgress;
+  } | null>(null);
+  const shareTaskRef = useRef<ShareFilesTask | null>(null);
+
+  useEffect(() => () => shareTaskRef.current?.cancel(), []);
+
+  const cancelSharePreparing = useCallback(() => {
+    shareTaskRef.current?.cancel();
+    shareTaskRef.current = null;
+    setSharePreparing(null);
+  }, []);
+
+  const handleShareAiResult = useCallback(async () => {
+    const payload = getShareFilesPayload();
+    if (!payload || payload.items.length === 0 || !canShareFiles()) {
+      await shareAsLinks();
+      return;
+    }
+
+    const hasVideo = payload.items.some((item) => item.isVideo);
+    setSharePreparing({
+      hasVideo,
+      progress: { done: 0, total: payload.items.length, fraction: 0 },
+    });
+    const task = downloadFilesForShare(payload.items, (progress) =>
+      setSharePreparing((prev) => (prev ? { ...prev, progress } : prev)),
+    );
+    shareTaskRef.current = task;
+
+    let uris: string[] | null = null;
+    try {
+      uris = await task.promise;
+    } catch (error) {
+      task.cancel();
+      if (shareTaskRef.current !== task) return; // cancelled by the user
+      shareTaskRef.current = null;
+      setSharePreparing(null);
+      if (error instanceof ShareFilesCancelledError) return;
+      Logger.error("Share files download error:", error);
+      showBanner(t("error"), t("sharePreparingFailed"), "error", 3000);
+      await wait(SHARE_SHEET_DELAY_MS);
+      await shareAsLinks();
+      return;
+    }
+    if (shareTaskRef.current !== task) return;
+    shareTaskRef.current = null;
+    setSharePreparing(null);
+
+    // iOS can't present the share sheet while our loader is still closing
+    await wait(SHARE_SHEET_DELAY_MS);
+    try {
+      await shareLocalFiles(uris, {
+        message: payload.message,
+        title: t("aiResults"),
+      });
+    } catch (error) {
+      Logger.error("Share files error:", error);
+      await shareAsLinks();
+    }
+  }, [getShareFilesPayload, shareAsLinks, showBanner, t]);
 
   /** Build the same message text used for native share / send to user */
   const getShareMessageText = useCallback((): string => {
@@ -2284,11 +2463,16 @@ export default function AiResults() {
         )}
         {normalized.sections.map((section, idx) => (
           <View key={idx} style={styles.section}>
+            {section.tagKey ? (
+              <View style={styles.sectionTag}>
+                <Text style={styles.sectionTagText}>{t(section.tagKey)}</Text>
+              </View>
+            ) : null}
             <View style={styles.sectionTitleRow}>
               <Text style={styles.sectionTitleFlex} numberOfLines={1}>
                 {section.name}
               </Text>
-              {!isSelectionMode && (
+              {!isSelectionMode && section.views.length > 0 && (
                 <TouchableOpacity
                   style={styles.sectionShareButton}
                   onPress={() => openShareSheetForSection(section)}
@@ -2333,9 +2517,25 @@ export default function AiResults() {
                 {section.description}
               </Text>
             ) : null}
+            {section.error ? (
+              <View style={styles.sectionErrorCard}>
+                <MaterialIcons
+                  name="error-outline"
+                  size={moderateWidthScale(20)}
+                  color={theme.red}
+                />
+                <Text style={styles.sectionErrorText}>{section.error}</Text>
+              </View>
+            ) : null}
             <View style={styles.imageGrid}>
               {section.views.map(({ key: viewKey, labelKey, url }) => (
-                <View key={viewKey} style={styles.imageCard}>
+                <View
+                  key={viewKey}
+                  style={[
+                    styles.imageCard,
+                    section.views.length === 1 && styles.imageCardSingle,
+                  ]}
+                >
                   <View style={styles.imageCardInner}>
                     <TouchableOpacity
                       style={StyleSheet.absoluteFill}
@@ -2489,6 +2689,15 @@ export default function AiResults() {
         onClose={() => setShareSheetVisible(false)}
         onSelectInAppUser={openShareToUserModal}
         onSelectNativeShare={handleShareAiResult}
+      />
+
+      <SharePreparingModal
+        visible={!!sharePreparing}
+        hasVideo={!!sharePreparing?.hasVideo}
+        progress={
+          sharePreparing?.progress ?? { done: 0, total: 0, fraction: 0 }
+        }
+        onCancel={cancelSharePreparing}
       />
 
       <PotentialContactsModal
