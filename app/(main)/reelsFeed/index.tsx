@@ -348,8 +348,7 @@ const createStyles = (theme: Theme) =>
       justifyContent: "center",
       alignItems: "center",
       gap: moderateHeightScale(14),
-      // Slightly below true vertical center
-      transform: [{ translateY: moderateHeightScale(40) }],
+      transform: [{ translateY: moderateHeightScale(20) }],
       zIndex: 5,
     },
     sideShade: {
@@ -551,11 +550,11 @@ const createStyles = (theme: Theme) =>
       borderColor: theme.white15,
     },
     // Padding keeps the overhanging close button inside a touchable parent (Android).
-    productCardWrap: { paddingTop: moderateWidthScale(10) },
+    productCardWrap: { paddingTop: moderateWidthScale(4) },
     productClose: {
       position: "absolute",
-      top: 0,
-      right: 0,
+      top: moderateWidthScale(2),
+      left: moderateWidthScale(-4),
       zIndex: 2,
       width: moderateWidthScale(26),
       height: moderateWidthScale(26),
@@ -864,9 +863,11 @@ function ReelFeedItemBase({
   const showAsCustomer = !showAsOwner;
   const socialLocked = isPreview;
   const { t } = useTranslation();
-  const playbackUrl = resolveApiImageUrl(reel.video?.playback_url) || "";
+  const fullUrl = resolveApiImageUrl(reel.video?.playback_url) || "";
   const posterUrl = resolveApiImageUrl(reel.video?.thumbnail_url);
   const [showPoster, setShowPoster] = useState(true);
+  const [playerLoaded, setPlayerLoaded] = useState(isActive);
+  const playbackUrl = playerLoaded ? fullUrl : "";
   const [isPaused, setIsPaused] = useState(false);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -892,6 +893,19 @@ function ReelFeedItemBase({
 
   useEffect(() => {
     isActiveRef.current = isActive;
+  }, [isActive]);
+
+  // Load player when active, release 1s after leaving to free native decoders.
+  useEffect(() => {
+    if (isActive) {
+      setPlayerLoaded(true);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setPlayerLoaded(false);
+      setShowPoster(true);
+    }, 1000);
+    return () => clearTimeout(timer);
   }, [isActive]);
 
   useEffect(() => {
@@ -1262,7 +1276,7 @@ function ReelFeedItemBase({
 
   return (
     <View style={[styles.item, { height: itemHeight }]}>
-      {playbackUrl ? (
+      {playbackUrl && playerLoaded ? (
         <VideoView
           player={player}
           style={styles.video}
@@ -3472,7 +3486,7 @@ export default function ReelsFeedScreen() {
             windowSize={3}
             maxToRenderPerBatch={2}
             initialNumToRender={1}
-            removeClippedSubviews={false}
+            removeClippedSubviews={Platform.OS === "android"}
             contentInsetAdjustmentBehavior="never"
             automaticallyAdjustContentInsets={false}
             automaticallyAdjustsScrollIndicatorInsets={false}

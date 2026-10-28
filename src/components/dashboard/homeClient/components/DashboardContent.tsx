@@ -45,6 +45,7 @@ import ShowAppointments from "./ShowAppointments";
 import ShowProTips from "./ShowProTips";
 import HomeReelsSection from "@/src/components/homeReelsSection";
 import HomeAvailableNowSection from "@/src/components/homeAvailableNowSection";
+import HomeSlotOffersSection from "@/src/components/homeSlotOffersSection";
 import FreshyTryOnBanner from "@/src/components/FreshyTryOnBanner";
 import { fetchFollowing } from "@/src/services/followService";
 import { setGuestModeModalVisible } from "@/src/state/slices/generalSlice";
@@ -533,6 +534,7 @@ interface VerifiedSalon {
   reviewCount: number;
   image: string | null;
   ownerName?: string | null;
+  isHiring?: boolean;
 }
 
 export default function DashboardContent() {
@@ -671,6 +673,7 @@ export default function DashboardContent() {
           categoryName: item.category?.name ?? null,
           ownerName: getOwnerName(item),
           isOfficial: Boolean(item.is_official),
+          isHiring: item.is_hiring === true,
         }),
       );
       setFavoriteBusinesses(mappedFavorites);
@@ -707,6 +710,7 @@ export default function DashboardContent() {
           ratings_count: number;
           image_url: string | null;
           logo_url: string | null;
+          is_hiring?: boolean;
           owner?: { id?: number; name?: string | null } | null;
           owner_name?: string | null;
           portfolio_photos?: Array<{
@@ -726,6 +730,7 @@ export default function DashboardContent() {
           reviewCount: item.ratings_count || 0,
           image: buildBusinessImageUrl(item),
           ownerName: getOwnerName(item),
+          isHiring: item.is_hiring === true,
         }));
 
         setVerifiedSalonsDeals(mappedSalons);
@@ -764,6 +769,7 @@ export default function DashboardContent() {
           ratings_count: number;
           image_url: string | null;
           logo_url: string | null;
+          is_hiring?: boolean;
           owner?: { id?: number; name?: string | null } | null;
           owner_name?: string | null;
           portfolio_photos?: Array<{
@@ -783,6 +789,7 @@ export default function DashboardContent() {
           reviewCount: item.ratings_count || 0,
           image: buildBusinessImageUrl(item),
           ownerName: getOwnerName(item),
+          isHiring: item.is_hiring === true,
         }));
 
         setVerifiedSalons(mappedSalons);
@@ -1105,6 +1112,8 @@ export default function DashboardContent() {
       )}
 
       <HomeAvailableNowSection />
+
+      <HomeSlotOffersSection />
 
       {userRole === "customer" &&
         (favoriteBusinesses.length > 0 ||

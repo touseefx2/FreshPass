@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect, useCallback } from "react";
+import React, { useMemo, useState, useEffect, useCallback, useRef } from "react";
 import {
   StyleSheet,
   View,
@@ -555,6 +555,8 @@ function CheckoutContent() {
     selected_subscription_service_ids?: string;
     reel_id?: string;
     saved_look_id?: string;
+    slot_offer_id?: string;
+    auto_open_policy?: string;
   }>();
 
   const attributionReelId = params.reel_id ? Number(params.reel_id) : null;
@@ -771,6 +773,42 @@ function CheckoutContent() {
   const isSubscriptionMode = Boolean(
     subscriptionId != null && subscriptionData,
   );
+
+  // AI Receptionist handoff: auto-open the cancellation policy sheet on mount
+  const autoOpenPolicyHandled = useRef(false);
+  useEffect(() => {
+    if (autoOpenPolicyHandled.current) return;
+    if (params.auto_open_policy !== "1") return;
+    if (!resolvedCheckoutBusinessId || !reduxSelectedDate || !reduxSelectedTimeSlot) return;
+    if (selectedServices.length === 0) return;
+    autoOpenPolicyHandled.current = true;
+
+    (async () => {
+      dispatch(setActionLoader(true));
+      try {
+        const quoteResponse = await ApiService.get<{
+          success: boolean;
+          message?: string;
+          data: CancellationPolicyQuote;
+        }>(
+          appointmentsEndpoints.cancellationPolicyQuote({
+            business_id: parseInt(resolvedCheckoutBusinessId, 10),
+            appointment_date: reduxSelectedDate || "",
+            appointment_time: reduxSelectedTimeSlot || "",
+            service_ids: selectedServices.map((service) => service.id),
+          }),
+        );
+        if (quoteResponse?.success && quoteResponse.data && quoteResponse.data.policyActive !== false) {
+          setPolicyQuote(quoteResponse.data);
+          setPolicySheetVisible(true);
+        }
+      } catch (error: any) {
+        Logger.error("Auto-open cancellation policy quote error:", error);
+      } finally {
+        dispatch(setActionLoader(false));
+      }
+    })();
+  }, [resolvedCheckoutBusinessId, reduxSelectedDate, reduxSelectedTimeSlot, selectedServices, dispatch, params.auto_open_policy]);
   const selectedSubscriptionServiceIds = useMemo(() => {
     const raw = resolveRouteParam(params.selected_subscription_service_ids);
     if (!raw || typeof raw !== "string") {
@@ -1103,6 +1141,9 @@ function CheckoutContent() {
           appointment_date: reduxSelectedDate || "",
           appointment_time: reduxSelectedTimeSlot || "",
           service_ids: selectedServices.map((service) => service.id),
+          ...(params.slot_offer_id
+            ? { slot_offer_id: Number(params.slot_offer_id) }
+            : {}),
         }),
       );
 
@@ -1201,6 +1242,7 @@ function CheckoutContent() {
       setup_intent_id?: string;
       reel_id?: number;
       saved_look_id?: number;
+      slot_offer_id?: number;
     } = {
       business_id: parseInt(resolvedCheckoutBusinessId, 10),
       appointment_type: "service",
@@ -1232,6 +1274,10 @@ function CheckoutContent() {
 
     if (attributionSavedLookId) {
       requestBody.saved_look_id = attributionSavedLookId;
+    }
+
+    if (params.slot_offer_id) {
+      requestBody.slot_offer_id = Number(params.slot_offer_id);
     }
 
     Logger.log("requestBody", requestBody);

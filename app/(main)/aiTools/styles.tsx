@@ -419,7 +419,7 @@ export const createStyles = (theme: Theme) =>
     },
     hairTryonOptionBadgeText: {
       fontSize: fontSize.size12,
-      fontFamily: fonts.fontMedium,
+      fontFamily: fonts.fontBold,
       color: theme.white,
     },
     hairTryonOptionSubtitle: {
@@ -445,7 +445,7 @@ export const createStyles = (theme: Theme) =>
       justifyContent: "center",
     },
     hairTryonOptionButtonActive: {
-      backgroundColor: theme.darkGreen,
+      backgroundColor: theme.buttonBack,
     },
     hairTryonOptionButtonInactive: {
       backgroundColor: theme.grey15,
@@ -467,19 +467,39 @@ export const createStyles = (theme: Theme) =>
       gap: moderateWidthScale(12),
       marginTop: moderateHeightScale(16),
     },
+    hairTryonCreditsRow: {
+      flex: 1,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: moderateWidthScale(12),
+    },
     hairTryonCreditsPill: {
       flexDirection: "row",
       alignItems: "center",
       gap: moderateWidthScale(8),
-      paddingHorizontal: moderateWidthScale(12),
-      paddingVertical: moderateHeightScale(6),
+      paddingHorizontal: moderateWidthScale(14),
+      paddingVertical: moderateHeightScale(8),
       borderRadius: moderateWidthScale(999),
-      backgroundColor: theme.lightGreen1,
+      borderWidth: 1,
+      borderColor: theme.borderLight,
+      backgroundColor: theme.white,
       flexShrink: 1,
     },
     hairTryonCreditsText: {
       fontSize: fontSize.size13,
-      fontFamily: fonts.fontRegular,
+      fontFamily: fonts.fontMedium,
+      color: theme.darkGreen,
+    },
+    hairTryonBuyCreditsButton: {
+      paddingHorizontal: moderateWidthScale(18),
+      paddingVertical: moderateHeightScale(8),
+      borderRadius: moderateWidthScale(999),
+      backgroundColor: theme.goldenBuy,
+    },
+    hairTryonBuyCreditsText: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontBold,
       color: theme.darkGreen,
     },
     hairTryonModeRow: {
