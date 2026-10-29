@@ -5,6 +5,7 @@ import { ApiService, isRequestCanceled } from "@/src/services/api";
 import { businessEndpoints } from "@/src/services/endpoints";
 import { fetchBusinessOrderStats } from "@/src/services/orderService";
 import type { ShopOrderStats } from "@/src/types/shopOrder";
+import { getOrdersNeedingActionCount } from "@/src/utils/shopOrderHelpers";
 import {
   dismissSetupReminder,
   advanceGrowthReminder,
@@ -12,10 +13,8 @@ import {
 
 // ── Reminder identifiers ────────────────────────────────────────────
 
-export type SetupReminderKey =
-  | "connectStripe"
-  | "createMembership"
-  | "cancellationPolicy";
+// Stripe isn't a reminder: the home header always shows the Stripe card
+export type SetupReminderKey = "createMembership" | "cancellationPolicy";
 
 export type GrowthReminderKey =
   | "createReel"
@@ -33,7 +32,6 @@ export const GROWTH_TO_FAB: Record<GrowthReminderKey, string> = {
 
 // ── Ordered setup steps ─────────────────────────────────────────────
 const SETUP_STEPS: SetupReminderKey[] = [
-  "connectStripe",
   "createMembership",
   "cancellationPolicy",
 ];
@@ -113,10 +111,7 @@ function fetchSetupData(
 
     try {
       const stats: ShopOrderStats = await fetchBusinessOrderStats();
-      pendingOrdersCount =
-        (stats.pending ?? 0) +
-        (stats.paid ?? 0) +
-        (stats.ready_for_pickup ?? 0);
+      pendingOrdersCount = getOrdersNeedingActionCount(stats);
     } catch {
       // badge just won't show
     }
@@ -208,7 +203,6 @@ export function useSetupReminder(): SetupReminderState {
     const stripeComplete = isStripeOnboardingCompleted(businessStatus);
 
     const stepStatus: Record<SetupReminderKey, boolean> = {
-      connectStripe: stripeComplete,
       createMembership: hasMemberships !== false,
       cancellationPolicy: hasCancellationPolicy !== false,
     };
@@ -216,7 +210,7 @@ export function useSetupReminder(): SetupReminderState {
     for (const step of SETUP_STEPS) {
       if (!stepStatus[step] && !dismissedReminders.includes(step)) {
         // Membership and cancellation policy only after Stripe
-        if (step !== "connectStripe" && !stripeComplete) continue;
+        if (!stripeComplete) continue;
         return step;
       }
     }

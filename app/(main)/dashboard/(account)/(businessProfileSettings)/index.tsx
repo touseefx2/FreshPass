@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo } from "react";
 import Logger from "@/src/services/logger";
 import {
   StyleSheet,
@@ -19,10 +19,11 @@ import {
 import StackHeader from "@/src/components/StackHeader";
 import { MaterialIcons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   canShowStaffManagement,
 } from "@/src/state/slices/userSlice";
-import { fetchBusinessOrderStats } from "@/src/services/orderService";
+import { useBusinessOrdersCount } from "@/src/hooks/useBusinessOrdersCount";
 
 const CARD_WIDTH_PERCENT = "49%";
 
@@ -332,6 +333,7 @@ export default function BusinessProfileSettingsScreen() {
   const { colors } = useTheme();
   const theme = colors as Theme;
   const styles = useMemo(() => createStyles(theme), [colors]);
+  const insets = useSafeAreaInsets();
   const router = useRouter();
   const user = useAppSelector((state) => state.user);
   const businessStatus = user.businessStatus;
@@ -340,26 +342,8 @@ export default function BusinessProfileSettingsScreen() {
   const showManageTeam = canShowStaffManagement(businessStatus);
   const isBusinessOwner = userRole === "business";
 
-  const [pendingOrdersCount, setPendingOrdersCount] = useState(0);
-
-  useEffect(() => {
-    if (!isBusinessOwner) return;
-    let cancelled = false;
-    fetchBusinessOrderStats()
-      .then((stats) => {
-        if (!cancelled) {
-          setPendingOrdersCount(
-            (stats.pending ?? 0) +
-              (stats.paid ?? 0) +
-              (stats.ready_for_pickup ?? 0),
-          );
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [isBusinessOwner]);
+  // Same live count as the home Orders card
+  const pendingOrdersCount = useBusinessOrdersCount(isBusinessOwner) ?? 0;
 
   const handleRowPress = (key: SettingKey) => {
     if (key === "businessProfile") {
@@ -485,7 +469,10 @@ export default function BusinessProfileSettingsScreen() {
       <StackHeader title="" />
       <ScrollView
         style={styles.content}
-        contentContainerStyle={styles.contentContainer}
+        contentContainerStyle={[
+          styles.contentContainer,
+          { paddingBottom: moderateHeightScale(90) + insets.bottom },
+        ]}
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.headerBlock}>
