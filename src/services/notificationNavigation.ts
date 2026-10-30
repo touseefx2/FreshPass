@@ -3,7 +3,7 @@ import { InteractionManager } from "react-native";
 import Logger from "@/src/services/logger";
 import { store } from "@/src/state/store";
 import {
-  canUseModeSwitch,
+  setCanSwitchMode,
   getAccountRole,
   isStripeOnboardingCompleted,
   normalizeUserMode,
@@ -16,15 +16,23 @@ import {
 } from "@/src/state/slices/generalSlice";
 import { setCurrentStep } from "@/src/state/slices/completeProfileSlice";
 import { MAIN_ROUTES } from "@/src/constant/routes";
-import { switchActiveMode } from "@/src/state/thunks/userModeThunks";
+import {
+  switchActiveMode,
+  syncModeFromServer,
+  type SwitchActiveModeError,
+} from "@/src/state/thunks/userModeThunks";
 import { resetToDashboardHome } from "@/src/utils/navigation";
 import { fetchProductById } from "@/src/services/productService";
 import { addProduct, updateProduct } from "@/src/state/slices/inventorySlice";
 import { getPublicReel } from "@/src/services/reelsService";
+import i18n from "i18next";
 import {
+  showToast,
   signOutRemovedStaff,
   signOutSuspendedAccount,
 } from "@/src/services/api";
+import { getUserMode } from "@/src/services/userModeService";
+import { requestAwaitingOutcomeScroll } from "@/src/services/homeScrollRequest";
 
 export type NotificationSubType =
   | "appointment_scheduled"
@@ -110,6 +118,10 @@ export function withPushNotificationType<
   if (subType === STAFF_REMOVED) {
     return { ...data, type: STAFF_REMOVED };
   }
+  // New-follower push carries only subType (list rows have type "business_follower")
+  if (subType === "business_new_follower") {
+    return { ...data, type: "business_follower" };
+  }
   return data;
 }
 
@@ -166,59 +178,43 @@ function pickNumber(
   return null;
 }
 
+/**
+ * Single-screen targets are pushed straight on top of the notification list
+ * (no back() first): on business the list is a tab, and back() would drop to
+ * Home, so the target's back button would land there instead of the list.
+ */
 function openReelPlayer(
   router: Router,
   reelId: number,
-  options?: { openComments?: boolean; fromInAppList?: boolean },
+  options?: { openComments?: boolean },
 ): void {
-  const path = {
-    pathname: "/(main)/reelsFeed" as const,
+  router.push({
+    pathname: "/(main)/reelsFeed",
     params: {
       first_reel_id: String(reelId),
       ...(options?.openComments ? { open_comments: "1" } : {}),
     },
-  };
-  if (options?.fromInAppList) {
-    if (router.canGoBack()) {
-      router.back();
-    }
-    setTimeout(() => {
-      router.push(path as any);
-    }, AI_MEMORY_BACK_DELAY_MS);
-    return;
-  }
-  router.push(path as any);
+  } as any);
 }
 
 function openBusinessProfile(
   router: Router,
   businessId: number,
-  options?: { fromInAppList?: boolean; scrollTo?: string },
+  options?: { scrollTo?: string },
 ): void {
-  const path = {
-    pathname: "/(main)/businessDetail" as const,
+  router.push({
+    pathname: "/(main)/businessDetail",
     params: {
       business_id: String(businessId),
       ...(options?.scrollTo ? { scroll_to: options.scrollTo } : {}),
     },
-  };
-  if (options?.fromInAppList) {
-    if (router.canGoBack()) {
-      router.back();
-    }
-    setTimeout(() => {
-      router.push(path as any);
-    }, AI_MEMORY_BACK_DELAY_MS);
-    return;
-  }
-  router.push(path as any);
+  } as any);
 }
 
 /** Moderation alert → that reel; if an admin removed it (404), stay put. */
 async function openModeratedReel(
   router: Router,
   reelId: number,
-  fromInAppList?: boolean,
 ): Promise<void> {
   try {
     await getPublicReel(reelId);
@@ -226,7 +222,7 @@ async function openModeratedReel(
     Logger.log("Moderated reel not available, staying put:", reelId, error);
     return;
   }
-  openReelPlayer(router, reelId, { fromInAppList });
+  openReelPlayer(router, reelId);
 }
 
 function openOwnerReelsList(
@@ -261,7 +257,7 @@ function openOwnerReelsList(
  * and pendingNotificationNavigation (cold start after splash).
  * - type "message" + model_id + sender → chatBox
  * - type "appointment" + model_id → bookingDetailsById
- * - type "appointment_outcomes" + model_id → bookingDetailsById (else home)
+ * - type "appointment_outcomes" → Home, scrolled to "Needs your attention" (model_id = business id)
  * - type "appointment_checkout" + subType appointment_checkout_failed → bookingNow (if business_id) or notification list — never appointment details
  * - type "ai_memory" → Profile → AI Tools → Memories (panel: back first, then chain)
  * - type "airequest" + job_id → aiRequests, then aiResults for that job
@@ -365,6 +361,8 @@ function navigateFromNotificationList(
   path: string,
   fromInAppList?: boolean,
 ): void {
+  // Fallback to the list itself while already on it — stay put
+  if (fromInAppList && path === "/(main)/notification") return;
   if (fromInAppList) {
     if (router.canGoBack()) {
       router.back();
@@ -479,10 +477,36 @@ export async function navigateFromPushNotification(
   }
 
   const targetMode = normalizeUserMode(data.mode);
-  const user = store.getState().user;
+  let user = store.getState().user;
+  const isSignedIn = !!user.accessToken && !user.isGuest;
+
+  // Switch flag not stored yet (it starts false: old install, details not
+  // loaded on cold start) — ask the server before deciding
+  if (
+    targetMode &&
+    isSignedIn &&
+    !user.can_switch_mode &&
+    getAccountRole(user) !== "customer"
+  ) {
+    try {
+      const response = await getUserMode();
+      if (response?.data) {
+        store.dispatch(setCanSwitchMode(response.data.can_switch === true));
+        await store.dispatch(syncModeFromServer(response.data));
+        user = store.getState().user;
+      }
+    } catch (error) {
+      Logger.warn("Push mode check failed:", error);
+    }
+  }
+
   const currentMode: UserMode = user.active_mode ?? "business";
 
-  if (targetMode && targetMode !== currentMode && canUseModeSwitch(user)) {
+  // Not the local menu gate (canUseModeSwitch): the server answers
+  // onboarding_incomplete itself, and businessStatus may not be loaded yet
+  const canSwitch = user.can_switch_mode === true && isSignedIn;
+
+  if (targetMode && targetMode !== currentMode && canSwitch) {
     try {
       await store.dispatch(switchActiveMode(targetMode)).unwrap();
       Logger.log("------>navigateFromPushNotification switched mode", {
@@ -498,8 +522,18 @@ export async function navigateFromPushNotification(
       });
       return;
     } catch (error) {
-      // Still open the alert in the current mode rather than dropping the tap
+      // The target belongs to the other side and would not load here — stay
+      // put and show why. No-internet already showed its own toast.
       Logger.error("Push mode switch failed:", error);
+      const failure = error as SwitchActiveModeError | undefined;
+      if (!failure?.isNoInternet) {
+        // i18n may not be ready on cold start, and the server message may be empty
+        const title = i18n.isInitialized
+          ? i18n.t("modeSwitchFailed")
+          : "Couldn't switch mode. Please try again.";
+        showToast(title, failure?.message || "", "error");
+      }
+      return;
     }
   }
 
@@ -531,7 +565,7 @@ export function navigateFromNotificationData(
       (subType === "moderation_warning" || subType === "posting_suspended") &&
       reelId != null
     ) {
-      void openModeratedReel(router, reelId, options?.fromInAppList);
+      void openModeratedReel(router, reelId);
     }
     // posting_restored / account_restored: nothing to open (row is marked read)
     return;
@@ -665,23 +699,14 @@ export function navigateFromNotificationData(
     }
   }
 
+  // Summary of several finished appointments — model_id is the BUSINESS id, not
+  // an appointment. Open Home and scroll to "Needs your attention".
   if (type === "appointment_outcomes") {
-    const modelId = data.model_id as number | undefined;
-    if (modelId != null) {
-      router.push({
-        pathname: "/(main)/bookingDetailsById",
-        params: { bookingId: String(modelId) },
-      });
-      Logger.log(
-        "------>navigateFromNotificationData (appointment_outcomes) -> bookingDetailsById",
-        { bookingId: modelId, subType, count: data.count },
-      );
-      return;
-    }
-    router.push("/(main)/dashboard/(home)");
+    requestAwaitingOutcomeScroll();
+    resetToDashboardHome();
     Logger.log(
-      "------>navigateFromNotificationData (appointment_outcomes) -> home",
-      { count: data.count },
+      "------>navigateFromNotificationData (appointment_outcomes) -> home (awaiting outcome)",
+      { subType, count: data.count },
     );
     return;
   }
@@ -881,21 +906,10 @@ export function navigateFromNotificationData(
       return;
     }
 
-    const go = () => {
-      router.push({
-        pathname: "/aiResults",
-        params: { reelId: String(reelId), fromNotification: "1" },
-      });
-    };
-
-    if (options?.fromInAppList) {
-      if (router.canGoBack()) {
-        router.back();
-      }
-      setTimeout(go, AI_MEMORY_BACK_DELAY_MS);
-    } else {
-      go();
-    }
+    router.push({
+      pathname: "/aiResults",
+      params: { reelId: String(reelId), fromNotification: "1" },
+    });
     Logger.log(
       "------>navigateFromNotificationData (reel_generation) -> aiResults",
       { reel_id: reelId, status },
@@ -924,27 +938,16 @@ export function navigateFromNotificationData(
       return;
     }
 
-    const go = () => {
-      if (autoReelId != null) {
-        router.push({
-          pathname: "/(main)/autoReel" as any,
-          params: { autoReelId: String(autoReelId) },
-        });
-        return;
-      }
+    if (autoReelId != null) {
+      router.push({
+        pathname: "/(main)/autoReel" as any,
+        params: { autoReelId: String(autoReelId) },
+      });
+    } else {
       router.push({
         pathname: "/(main)/publishReel" as any,
         params: { reelId: String(reelId) },
       });
-    };
-
-    if (options?.fromInAppList) {
-      if (router.canGoBack()) {
-        router.back();
-      }
-      setTimeout(go, AI_MEMORY_BACK_DELAY_MS);
-    } else {
-      go();
     }
     Logger.log("------>navigateFromNotificationData (auto_reel) -> autoReel", {
       auto_reel_id: autoReelId,
@@ -1081,9 +1084,7 @@ export function navigateFromNotificationData(
     const reelId = pickNumber(data, "reel_id");
 
     if (subType === "follow_new_reel" && reelId != null) {
-      openReelPlayer(router, reelId, {
-        fromInAppList: options?.fromInAppList,
-      });
+      openReelPlayer(router, reelId);
       Logger.log(
         "------>navigateFromNotificationData (follow_new_reel) -> reelsFeed",
         { reel_id: reelId },
@@ -1092,10 +1093,7 @@ export function navigateFromNotificationData(
     }
 
     if (subType === "follow_new_membership" && businessId != null) {
-      openBusinessProfile(router, businessId, {
-        fromInAppList: options?.fromInAppList,
-        scrollTo: "memberships",
-      });
+      openBusinessProfile(router, businessId, { scrollTo: "memberships" });
       Logger.log(
         "------>navigateFromNotificationData (follow_new_membership) -> businessDetail memberships",
         { business_id: businessId },
@@ -1105,9 +1103,7 @@ export function navigateFromNotificationData(
 
     // follow_new_service + unknown follow subtypes → business profile
     if (businessId != null) {
-      openBusinessProfile(router, businessId, {
-        fromInAppList: options?.fromInAppList,
-      });
+      openBusinessProfile(router, businessId);
       Logger.log(
         `------>navigateFromNotificationData (follow/${subType ?? "unknown"}) -> businessDetail`,
         { business_id: businessId },
@@ -1120,9 +1116,7 @@ export function navigateFromNotificationData(
   if (type === "business_follower") {
     const ownBusinessId = store.getState().user.business_id;
     if (ownBusinessId != null) {
-      openBusinessProfile(router, Number(ownBusinessId), {
-        fromInAppList: options?.fromInAppList,
-      });
+      openBusinessProfile(router, Number(ownBusinessId));
       Logger.log(
         "------>navigateFromNotificationData (business_new_follower) -> own businessDetail",
         { business_id: ownBusinessId },
@@ -1187,10 +1181,7 @@ export function navigateFromNotificationData(
     if (subType === "business_reel_comment") {
       const reelId = pickNumber(data, "reel_id", "model_id");
       if (reelId != null) {
-        openReelPlayer(router, reelId, {
-          openComments: true,
-          fromInAppList: options?.fromInAppList,
-        });
+        openReelPlayer(router, reelId, { openComments: true });
         Logger.log(
           "------>navigateFromNotificationData (business_reel_comment) -> reelsFeed + comments",
           { reel_id: reelId, comment_id: data.comment_id },
@@ -1202,20 +1193,10 @@ export function navigateFromNotificationData(
     if (subType === "business_reel_booking") {
       const appointmentId = pickNumber(data, "appointment_id");
       if (appointmentId != null) {
-        const path = {
-          pathname: "/(main)/bookingDetailsById" as const,
+        router.push({
+          pathname: "/(main)/bookingDetailsById",
           params: { bookingId: String(appointmentId) },
-        };
-        if (options?.fromInAppList) {
-          if (router.canGoBack()) {
-            router.back();
-          }
-          setTimeout(() => {
-            router.push(path as any);
-          }, AI_MEMORY_BACK_DELAY_MS);
-        } else {
-          router.push(path as any);
-        }
+        });
         Logger.log(
           "------>navigateFromNotificationData (business_reel_booking) -> bookingDetailsById",
           { appointment_id: appointmentId },
@@ -1227,20 +1208,10 @@ export function navigateFromNotificationData(
     if (subType === "business_reel_likes") {
       const reelId = pickNumber(data, "top_reel_id", "model_id");
       if (reelId != null) {
-        const path = {
-          pathname: "/(main)/reelStats" as const,
+        router.push({
+          pathname: "/(main)/reelStats" as any,
           params: { id: String(reelId) },
-        };
-        if (options?.fromInAppList) {
-          if (router.canGoBack()) {
-            router.back();
-          }
-          setTimeout(() => {
-            router.push(path as any);
-          }, AI_MEMORY_BACK_DELAY_MS);
-        } else {
-          router.push(path as any);
-        }
+        });
         Logger.log(
           "------>navigateFromNotificationData (business_reel_likes) -> reelStats",
           { reel_id: reelId },
