@@ -67,6 +67,16 @@ const STATUS_PARAM: Record<StatusFilter, string | undefined> = {
   all: undefined,
 };
 
+/** Route param → tab key; unknown values (stale / hand-built links) → undefined. */
+export const parseStatusFilter = (
+  raw: string | string[] | undefined,
+): StatusFilter | undefined => {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return value != null && Object.prototype.hasOwnProperty.call(STATUS_PARAM, value)
+    ? (value as StatusFilter)
+    : undefined;
+};
+
 const normalizeStatus = (status: string): Exclude<StatusFilter, "all"> | null => {
   switch (status) {
     case "scheduled":
@@ -317,6 +327,8 @@ interface AppointmentsListProps {
   showBarberFilter?: boolean;
   /** Tab to open on (e.g. "needsAttention" from the home "View all"). */
   initialStatus?: StatusFilter;
+  /** Staff's own list: every row is theirs, so no barber line */
+  hideStaffName?: boolean;
 }
 
 export default function AppointmentsList({
@@ -324,6 +336,7 @@ export default function AppointmentsList({
   staffId,
   showBarberFilter = false,
   initialStatus = "upcoming",
+  hideStaffName = false,
 }: AppointmentsListProps) {
   const { t } = useTranslation();
   const { colors } = useTheme();
@@ -667,7 +680,7 @@ export default function AppointmentsList({
                   <Text style={styles.metaText}>{item.user}</Text>
                 </View>
               )}
-              {!!item.staffName && (
+              {!!item.staffName && !hideStaffName && (
                 <View style={styles.metaRow}>
                   <MaterialIcons name="content-cut" size={moderateWidthScale(14)} color={theme.lightGreen} />
                   <Text style={styles.metaText}>{item.staffName}</Text>

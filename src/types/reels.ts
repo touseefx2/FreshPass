@@ -1,6 +1,5 @@
 import type { MediaVideo } from "@/src/types/media";
 import type { ShopProduct } from "@/src/types/shopProduct";
-import type { AvailableNowStatus } from "@/src/types/availableNow";
 
 export type ReelStatus = "draft" | "published" | "removed";
 
@@ -29,6 +28,13 @@ export type ReelBusiness = {
   is_verified?: boolean;
   /** Server: the signed-in user owns or works at this business (either mode) */
   is_own_business?: boolean;
+};
+
+/** Staff member who posted a feed reel, while they still work at its business */
+export type ReelPostedBy = {
+  staff_id: number;
+  name: string;
+  image_url?: string | null;
 };
 
 export type ReelStats = {
@@ -64,10 +70,6 @@ export type OwnerReel = {
   product_tag: string | null;
   product_id?: number | null;
   product?: ShopProduct | null;
-  /** The creator chose to show the Available Now button */
-  available_now: boolean;
-  /** Live status from the creator's calendar; null when available_now is off (and on drafts) */
-  availability?: AvailableNowStatus | null;
   published_at: string | null;
   category: ReelCategory | null;
   service: ReelService | null;
@@ -93,15 +95,13 @@ export type FeedReel = {
   product_tag: string | null;
   product_id?: number | null;
   product?: ShopProduct | null;
-  /** The creator chose to show the Available Now button */
-  available_now: boolean;
-  /** Live status from the creator's calendar; null when available_now is off */
-  availability?: AvailableNowStatus | null;
   published_at: string | null;
   video: ReelVideo;
   category: ReelCategory | null;
   service: ReelService | null;
   business: ReelBusiness;
+  /** null for owner / Freshy reels and staff who left — show the business only */
+  posted_by?: ReelPostedBy | null;
   distance_km?: number | null;
   stats: ReelStats;
   viewer: ReelViewer;
@@ -225,7 +225,6 @@ export type CreateReelPayload = {
   promotion_text?: string;
   product_tag?: string;
   product_id?: number | null;
-  available_now?: boolean;
   publish?: boolean;
 };
 
@@ -238,7 +237,6 @@ export type UpdateReelPayload = {
   promotion_text?: string | null;
   product_tag?: string | null;
   product_id?: number | null;
-  available_now?: boolean;
 };
 
 export type FunnelWindow = {
@@ -746,7 +744,6 @@ export type PublishAutoReelPayload = {
   promotion_text?: string | null;
   product_tag?: string | null;
   product_id?: number | null;
-  available_now?: boolean;
 };
 
 /** Video to play/download: the auto reel's own video, else an older result's draft video */

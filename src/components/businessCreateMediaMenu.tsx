@@ -27,6 +27,7 @@ import { useTranslation } from "react-i18next";
 import BuyBusinessPlanModal from "@/src/components/BuyBusinessPlanModal";
 import CreateReelPickerSheet from "@/src/components/createReelPickerSheet";
 import UpgradeToBusinessModal from "@/src/components/UpgradeToBusinessModal";
+import { useHiringPlanGate } from "@/src/hooks/useHiringPlanGate";
 import { useAppDispatch, useAppSelector, useTheme } from "@/src/hooks/hooks";
 import { Theme } from "@/src/theme/colors";
 import { fontSize, fonts } from "@/src/theme/fonts";
@@ -61,7 +62,10 @@ type CreateMenuAction =
   | "hiring"
   | "addProduct"
   | "createReel"
-  | "servicesAndMemberships";
+  | "servicesAndMemberships"
+  | "availability"
+  | "leaveRequest"
+  | "uploadWork";
 
 type IconSet = "material" | "community";
 
@@ -191,6 +195,35 @@ const createStyles = (theme: Theme) =>
     },
   });
 
+/** Staff: only what their Profile already offers */
+const STAFF_MENU_ITEMS: MenuItem[] = [
+  {
+    id: "availability",
+    labelKey: "setAvailability",
+    icon: "calendar-clock",
+    iconSet: "community",
+  },
+  {
+    id: "leaveRequest",
+    labelKey: "leaveRequest",
+    icon: "calendar-remove-outline",
+    iconSet: "community",
+  },
+  {
+    id: "uploadWork",
+    labelKey: "uploadYourWork",
+    icon: "image-plus",
+    iconSet: "community",
+  },
+  {
+    id: "createReel",
+    labelKey: "createReel",
+    icon: "movie-open-outline",
+    iconSet: "community",
+    highlighted: true,
+  },
+];
+
 type Styles = ReturnType<typeof createStyles>;
 
 /** Gap between pills plus one pill's height, roughly — how far each one rises */
@@ -305,12 +338,18 @@ export default function BusinessCreateMediaMenu({
   const dispatch = useAppDispatch();
   const userRole = useAppSelector((state) => state.user.userRole);
   const businessStatus = useAppSelector((state) => state.user.businessStatus);
+  const menuItems = userRole === "staff" ? STAFF_MENU_ITEMS : MENU_ITEMS;
 
   const [buyPlanModalVisible, setBuyPlanModalVisible] = useState(false);
   const [upgradeModalVisible, setUpgradeModalVisible] = useState(false);
   const [reelPickerVisible, setReelPickerVisible] = useState(false);
   const canAddStaff = canAddStaffMembers(businessStatus);
   const isSoloPlan = isSoloSubscription(businessStatus);
+  const {
+    ensureCanHire,
+    planModals: hiringPlanModals,
+    planPromptVisible: hiringPlanPromptVisible,
+  } = useHiringPlanGate();
 
   const { currentReminder, isSetupStep } = useSetupReminder();
   const glowFabId =
@@ -445,6 +484,7 @@ export default function BusinessCreateMediaMenu({
           return;
         case "hiring":
           closeAll();
+          if (!ensureCanHire()) return;
           // Profile → Business profile settings → Hiring (job posts)
           router.push("/(main)/dashboard/(account)");
           setTimeout(() => {
@@ -473,6 +513,22 @@ export default function BusinessCreateMediaMenu({
             }, 5);
           }, 5);
           return;
+        case "availability":
+        case "uploadWork": {
+          closeAll();
+          // Profile → the staff screen
+          const screen =
+            action === "availability" ? "staffAvailability" : "staffWorkImages";
+          router.push("/(main)/dashboard/(account)");
+          setTimeout(() => {
+            router.push(`/(main)/dashboard/(account)/${screen}` as any);
+          }, 5);
+          return;
+        }
+        case "leaveRequest":
+          closeAll();
+          router.push("/(main)/leaveList");
+          return;
         case "servicesAndMemberships":
           closeAll();
           // Profile → Business profile settings → Services & Memberships
@@ -492,7 +548,7 @@ export default function BusinessCreateMediaMenu({
           closeAll();
       }
     },
-    [closeAll, handleAddEmployee, openReelPicker, router],
+    [closeAll, ensureCanHire, handleAddEmployee, openReelPicker, router],
   );
 
   const renderMenuIcon = (item: MenuItem) => {
@@ -516,7 +572,12 @@ export default function BusinessCreateMediaMenu({
     );
   };
 
-  if (!visible && !buyPlanModalVisible && !upgradeModalVisible) {
+  if (
+    !visible &&
+    !buyPlanModalVisible &&
+    !upgradeModalVisible &&
+    !hiringPlanPromptVisible
+  ) {
     return null;
   }
 
@@ -550,11 +611,11 @@ export default function BusinessCreateMediaMenu({
             pointerEvents="box-none"
           >
             <View style={styles.menu}>
-              {MENU_ITEMS.map((item, i) => {
+              {menuItems.map((item, i) => {
                 const pill = (
                   <MenuPill
                     item={item}
-                    fromBottom={MENU_ITEMS.length - 1 - i}
+                    fromBottom={menuItems.length - 1 - i}
                     label={t(item.labelKey)}
                     icon={renderMenuIcon(item)}
                     styles={styles}
@@ -600,6 +661,8 @@ export default function BusinessCreateMediaMenu({
         onClose={() => setUpgradeModalVisible(false)}
         onUpgradePlan={handleUpgradePlan}
       />
+
+      {hiringPlanModals}
     </>
   );
 }
