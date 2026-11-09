@@ -45,9 +45,11 @@ import {
   canAddStaffMembers,
   isSoloSubscription,
 } from "@/src/state/slices/userSlice";
+import { openBusinessSettingsScreen } from "@/src/utils/navigation";
 import { getReelUploadGate } from "@/src/utils/reelUploadGate";
 import GoldFrame from "@/src/components/GoldFrame";
 import { useGoldFrames } from "@/src/hooks/useGoldFrames";
+import { MENU_ITEM_TASK, markGoldTapped } from "@/src/utils/goldFrames";
 
 const androidBlurMethod =
   Platform.OS === "android" ? ("dimezisBlurView" as const) : ("none" as const);
@@ -142,7 +144,8 @@ const createStyles = (theme: Theme) =>
     },
     menu: {
       alignItems: "stretch",
-      gap: moderateHeightScale(10),
+      // Wide enough that two glowing (gold frame) pills don't run together
+      gap: moderateHeightScale(14),
     },
     // Every pill stretches to the widest label, so the stack is one even column
     menuOption: {
@@ -161,6 +164,10 @@ const createStyles = (theme: Theme) =>
       shadowOpacity: 0.16,
       shadowRadius: moderateWidthScale(12),
       elevation: 6,
+    },
+    menuOptionNoShadow: {
+      shadowOpacity: 0,
+      elevation: 0,
     },
     menuOptionPrimary: {
       backgroundColor: theme.darkGreen,
@@ -216,14 +223,13 @@ const STAFF_MENU_ITEMS: MenuItem[] = [
     labelKey: "createReel",
     icon: "movie-open-outline",
     iconSet: "community",
-    highlighted: true,
   },
 ];
 
 type Styles = ReturnType<typeof createStyles>;
 
 /** Gap between pills plus one pill's height, roughly — how far each one rises */
-const PILL_STEP = moderateHeightScale(58);
+const PILL_STEP = moderateHeightScale(62);
 /** Pills leave the + button one after another, nearest first */
 const STAGGER_MS = 75;
 /** Low damping = the little hop past the spot before it settles */
@@ -240,7 +246,6 @@ function MenuPill({
   styles,
   theme,
   framed,
-  pulse,
   onPress,
 }: {
   item: MenuItem;
@@ -250,9 +255,8 @@ function MenuPill({
   icon: React.ReactNode;
   styles: Styles;
   theme: Theme;
-  /** Gold frame: this feature isn't done yet */
+  /** Gold glow: not tapped yet and the feature isn't done */
   framed: boolean;
-  pulse: boolean;
   onPress: () => void;
 }) {
   const reduceMotion = useReducedMotion();
@@ -285,9 +289,20 @@ function MenuPill({
   const primary = !!item.highlighted;
   return (
     <Animated.View style={motion}>
-      <GoldFrame framed={framed} pulse={pulse} radius={PILL_RADIUS}>
+      {/* Thin ring + soft glow: several pills can glow at once (sample 11-06) */}
+      <GoldFrame
+        framed={framed}
+        radius={PILL_RADIUS}
+        borderWidth={1.5}
+        glow="xs"
+      >
       <TouchableOpacity
-        style={[styles.menuOption, primary && styles.menuOptionPrimary]}
+        style={[
+          styles.menuOption,
+          primary && styles.menuOptionPrimary,
+          // A grey drop shadow would muddy the gold glow
+          framed && styles.menuOptionNoShadow,
+        ]}
         onPress={onPress}
         activeOpacity={0.85}
         accessibilityRole="button"
@@ -485,33 +500,13 @@ export default function BusinessCreateMediaMenu({
         case "hiring":
           closeAll();
           if (!ensureCanHire()) return;
-          // Profile → Business profile settings → Hiring (job posts)
-          router.push("/(main)/dashboard/(account)");
-          setTimeout(() => {
-            router.push(
-              "/(main)/dashboard/(account)/(businessProfileSettings)",
-            );
-            setTimeout(() => {
-              router.push(
-                "/(main)/dashboard/(account)/(businessProfileSettings)/jobPosts" as any,
-              );
-            }, 5);
-          }, 5);
+          // Profile → Hiring (job posts)
+          openBusinessSettingsScreen("jobPosts");
           return;
         case "addProduct":
           closeAll();
-          // Profile → Business profile settings → Products listing
-          router.push("/(main)/dashboard/(account)");
-          setTimeout(() => {
-            router.push(
-              "/(main)/dashboard/(account)/(businessProfileSettings)",
-            );
-            setTimeout(() => {
-              router.push(
-                "/(main)/dashboard/(account)/(businessProfileSettings)/products",
-              );
-            }, 5);
-          }, 5);
+          // Profile → Products listing
+          openBusinessSettingsScreen("products");
           return;
         case "availability":
         case "uploadWork": {
@@ -531,18 +526,8 @@ export default function BusinessCreateMediaMenu({
           return;
         case "servicesAndMemberships":
           closeAll();
-          // Profile → Business profile settings → Services & Memberships
-          router.push("/(main)/dashboard/(account)");
-          setTimeout(() => {
-            router.push(
-              "/(main)/dashboard/(account)/(businessProfileSettings)",
-            );
-            setTimeout(() => {
-              router.push(
-                "/(main)/dashboard/(account)/(businessProfileSettings)/servicesAndMemberships",
-              );
-            }, 5);
-          }, 5);
+          // Profile → Services & Memberships
+          openBusinessSettingsScreen("servicesAndMemberships");
           return;
         default:
           closeAll();
@@ -621,8 +606,11 @@ export default function BusinessCreateMediaMenu({
                   styles={styles}
                   theme={theme}
                   framed={gold.isMenuItemFramed(item.id)}
-                  pulse={gold.pulseTarget === `menu:${item.id}`}
-                  onPress={() => handleMenuAction(item.id)}
+                  onPress={() => {
+                    // First tap ends this pill's glow (client 11-06)
+                    markGoldTapped(MENU_ITEM_TASK[item.id]);
+                    handleMenuAction(item.id);
+                  }}
                 />
               ))}
             </View>

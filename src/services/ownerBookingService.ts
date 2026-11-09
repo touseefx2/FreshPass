@@ -111,6 +111,7 @@ type StaffRow = {
   name?: string | null;
   is_owner?: boolean;
   active?: boolean | number | null;
+  is_paused?: boolean;
   invitation_token?: string | null;
   invitation_status?: string | null;
   user?: { profile_image_url?: string | null } | null;
@@ -128,8 +129,10 @@ export async function fetchOwnerBookingStaff(
   return pickList<StaffRow>(res)
     .filter(
       (row) =>
-        // Pending invites and switched-off staff can't take bookings
+        // Pending invites, switched-off staff and team members paused by a
+        // move to Solo can't take bookings (server refuses their staff_id).
         !(row.invitation_token && row.invitation_status !== "accepted") &&
+        row.is_paused !== true &&
         row.active !== false &&
         row.active !== 0,
     )
@@ -179,7 +182,8 @@ export async function fetchOwnerBookingServices(
 export async function fetchOwnerFreeTimes(params: {
   businessId: number;
   date: string;
-  staffId: number;
+  /** Left out when there is no staff row (never send 0 — server rejects it). */
+  staffId?: number;
   serviceIds: number[];
   /** Gap between start times (the "30 min slots" menu) */
   slotMinutes?: number;
@@ -272,6 +276,96 @@ export async function fetchOwnerBookingSchedule(
         : null,
     closedDays: closedDayNames(business?.hours),
     staffClosedDays,
+  };
+}
+
+/** One weekday's hours: "HH:mm" salon clock; open/close null when closed. */
+export type DayHours = {
+  day: string;
+  closed: boolean;
+  open: string | null;
+  close: string | null;
+  breaks: { start: string; end: string }[];
+};
+
+export type OwnerBusinessHours = {
+  timezone: string | null;
+  /** Salon hours by lowercase day name; empty when the salon never set hours */
+  hours: Record<string, DayHours>;
+  /** Each barber's hours (staff id → day name → hours) */
+  staffHours: Record<number, Record<string, DayHours>>;
+  /** Name / logo / city for previews (Post a Deal review card) */
+  profile: {
+    title: string;
+    imageUrl: string | null;
+    city: string | null;
+    state: string | null;
+  };
+};
+
+const hhmm = (v: unknown): string | null =>
+  typeof v === "string" && /^\d{1,2}:\d{2}/.test(v)
+    ? `${v.split(":")[0].padStart(2, "0")}:${v.split(":")[1].slice(0, 2)}`
+    : null;
+
+function parseDayHours(rows: unknown): Record<string, DayHours> {
+  const out: Record<string, DayHours> = {};
+  if (!Array.isArray(rows)) return out;
+  rows.forEach((row: any) => {
+    if (typeof row?.day !== "string") return;
+    const breaks = (Array.isArray(row.break_hours) ? row.break_hours : [])
+      .map((b: any) => ({
+        start: hhmm(b?.start ?? b?.start_time),
+        end: hhmm(b?.end ?? b?.end_time),
+      }))
+      .filter((b: { start: string | null; end: string | null }) => b.start && b.end);
+    out[row.day.toLowerCase()] = {
+      day: row.day.toLowerCase(),
+      closed: !!row.closed,
+      open: hhmm(row.opening_time),
+      close: hhmm(row.closing_time),
+      breaks,
+    };
+  });
+  return out;
+}
+
+/** Opening / closing / break times for the salon and each barber. */
+export async function fetchOwnerBusinessHours(
+  businessId: number,
+): Promise<OwnerBusinessHours> {
+  const res = await ApiService.get<{
+    data?: {
+      business?: {
+        timezone?: string | null;
+        hours?: unknown;
+        staff?: { id?: number; working_hours?: unknown }[] | null;
+        title?: string | null;
+        logo_url?: string | null;
+        image_url?: string | null;
+        city?: string | null;
+        state?: string | null;
+      };
+    };
+  }>(businessEndpoints.businessDetails(businessId));
+  const business = res?.data?.business;
+  const staffHours: Record<number, Record<string, DayHours>> = {};
+  (business?.staff ?? []).forEach((row) => {
+    if (row?.id != null) staffHours[row.id] = parseDayHours(row.working_hours);
+  });
+  return {
+    timezone:
+      typeof business?.timezone === "string" && business.timezone
+        ? business.timezone
+        : null,
+    hours: parseDayHours(business?.hours),
+    staffHours,
+    profile: {
+      title: business?.title ?? "",
+      imageUrl: business?.logo_url ?? business?.image_url ?? null,
+      city: business?.city ?? null,
+      state: business?.state ?? null,
+    },
   };
 }
 

@@ -72,7 +72,7 @@ import {
   SafeAreaView,
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import type {
   AffiliatedBusiness,
@@ -81,6 +81,7 @@ import type {
 import {
   getDefaultBusinessLogo,
 } from "@/src/services/remoteConfigService";
+import { openFullImageModal } from "@/src/state/slices/generalSlice";
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
@@ -104,7 +105,7 @@ const createStyles = (theme: Theme) =>
     profileImageContainer: {
       width: widthScale(90),
       height: widthScale(90),
-      borderRadius: moderateWidthScale(12),
+      borderRadius: widthScale(45),
       overflow: "hidden",
       borderWidth: 1,
       borderColor: theme.borderLight,
@@ -112,8 +113,6 @@ const createStyles = (theme: Theme) =>
     profileImage: {
       width: "100%",
       height: "100%",
-      borderRadius: moderateWidthScale(12),
-      overflow: "hidden",
     },
     uploadSection: {
       flex: 1,
@@ -774,6 +773,10 @@ export default function EditProfileScreen() {
   const styles = useMemo(() => createStyles(theme), [colors]);
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  // Solo profile "Barbershop" row opens here scrolled to that section (11-05)
+  const { focus } = useLocalSearchParams<{ focus?: string }>();
+  const scrollRef = useRef<React.ElementRef<typeof KeyboardAwareScrollView>>(null);
+  const focusedRef = useRef(false);
   const user = useAppSelector((state) => state.user);
   const dispatch = useAppDispatch();
   const { showBanner } = useNotificationContext();
@@ -1593,6 +1596,7 @@ export default function EditProfileScreen() {
     <SafeAreaView edges={["bottom"]} style={styles.container}>
       <StackHeader title={t("editProfile")} />
       <KeyboardAwareScrollView
+        ref={scrollRef}
         style={styles.content}
         contentContainerStyle={styles.contentContainer}
         showsVerticalScrollIndicator={false}
@@ -1600,13 +1604,21 @@ export default function EditProfileScreen() {
         keyboardDismissMode="interactive"
       >
         <View style={styles.profileSection}>
-          <View style={styles.profileImageContainer}>
+          <TouchableOpacity
+            activeOpacity={0.8}
+            style={styles.profileImageContainer}
+            onPress={() => {
+              if (profileImageUri) {
+                dispatch(openFullImageModal({ images: [profileImageUri] }));
+              }
+            }}
+          >
             <AppImage
               uri={profileImageUri}
               style={styles.profileImage}
               resizeMode="cover"
             />
-          </View>
+          </TouchableOpacity>
           <View style={styles.uploadSection}>
             <Text style={styles.uploadText}>{t("addYourNewImage")}</Text>
             <TouchableOpacity
@@ -1881,7 +1893,17 @@ export default function EditProfileScreen() {
         </View>
 
         {isSoloPlan && (
-          <View style={styles.barbershopSection}>
+          <View
+            style={styles.barbershopSection}
+            onLayout={(e) => {
+              if (focus !== "barbershop" || focusedRef.current) return;
+              focusedRef.current = true;
+              scrollRef.current?.scrollTo({
+                y: Math.max(0, e.nativeEvent.layout.y - moderateHeightScale(16)),
+                animated: true,
+              });
+            }}
+          >
             <Text style={styles.barbershopSectionTitle}>
               {t("selectYourBarbershop")}
             </Text>
@@ -2040,6 +2062,7 @@ export default function EditProfileScreen() {
           title={t("update")}
           onPress={handleUpdateProfile}
           disabled={!isFormValid || isUpdating}
+          loading={isUpdating}
         />
       </View>
 
@@ -2047,6 +2070,8 @@ export default function EditProfileScreen() {
         visible={showImagePickerModal}
         onClose={() => setShowImagePickerModal(false)}
         onImageSelected={setProfileImageUri}
+        enableEditor
+        cropShape="circle"
       />
 
       {user?.userRole === "customer" && (

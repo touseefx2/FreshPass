@@ -17,6 +17,7 @@ import {
   moderateWidthScale,
 } from "@/src/theme/dimensions";
 import { useHiringPlanGate } from "@/src/hooks/useHiringPlanGate";
+import { useDealsPlanGate } from "@/src/hooks/useDealsPlanGate";
 import StackHeader from "@/src/components/StackHeader";
 import { MaterialIcons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
@@ -44,6 +45,7 @@ type SettingKey =
   | "mediaLibrary"
   | "aiTools"
   | "allAppointments"
+  | "masterClasses"
   | "myDeals"
   | "viewBusinessProfile";
 
@@ -346,6 +348,7 @@ export default function BusinessProfileSettingsScreen() {
   // Same live count as the home Orders card
   const pendingOrdersCount = useBusinessOrdersCount(isBusinessOwner) ?? 0;
   const { ensureCanHire, planModals: hiringPlanModals } = useHiringPlanGate();
+  const { ensureCanPostDeals, planModal: dealsPlanModal } = useDealsPlanGate();
 
   const handleRowPress = (key: SettingKey) => {
     if (key === "businessProfile") {
@@ -366,9 +369,12 @@ export default function BusinessProfileSettingsScreen() {
       if (!ensureCanHire()) return;
       router.push("./jobPosts" as any);
     } else if (key === "myDeals") {
+      if (!ensureCanPostDeals()) return;
       router.push("/(main)/myDeals" as any);
     } else if (key === "allAppointments") {
       router.push("/(main)/dashboard/(account)/allAppointments" as any);
+    } else if (key === "masterClasses") {
+      router.push("/(main)/masterClasses" as any);
     } else if (key === "affiliationRequests") {
       router.push("./affiliationRequests");
     } else if (key === "mediaLibrary") {
@@ -398,6 +404,10 @@ export default function BusinessProfileSettingsScreen() {
       ? [{ key: "team" as const, title: t("manageTeamTitle") }]
       : []),
     { key: "allAppointments", title: t("appointments") },
+    // Master Classes APIs are owner / Solo only (staff get 403)
+    ...(isBusinessOwner
+      ? [{ key: "masterClasses" as const, title: t("mcMasterClasses") }]
+      : []),
     ...(isBusinessOwner
       ? [{ key: "cancellationPolicy" as const, title: t("cancellationPolicy") }]
       : []),
@@ -442,6 +452,8 @@ export default function BusinessProfileSettingsScreen() {
         return { name: "account-group", family: "community", variant: "dark" };
       case "allAppointments":
         return { name: "event-note", family: "material", variant: "cream" };
+      case "masterClasses":
+        return { name: "school-outline", family: "community", variant: "dark" };
       case "cancellationPolicy":
         return { name: "policy", family: "material", variant: "cream" };
       case "socialMedia":
@@ -504,6 +516,7 @@ export default function BusinessProfileSettingsScreen() {
         </View>
       </ScrollView>
       {hiringPlanModals}
+      {dealsPlanModal}
     </View>
   );
 }

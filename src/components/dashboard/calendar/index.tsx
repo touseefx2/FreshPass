@@ -33,7 +33,10 @@ import EarningsStaffPickerModal, {
   type StaffPickerRow,
 } from "@/src/components/earningsStaffPickerModal";
 import type { StaffIdFilter } from "@/src/types/businessEarnings";
-import { isSoloSubscription } from "@/src/state/slices/userSlice";
+import {
+  getOwnBusinessIds,
+  isSoloSubscription,
+} from "@/src/state/slices/userSlice";
 import dayjs from "dayjs";
 import weekOfYear from "dayjs/plugin/weekOfYear";
 import isoWeek from "dayjs/plugin/isoWeek";
@@ -68,6 +71,17 @@ import {
   staffEndpoints,
 } from "@/src/services/endpoints";
 import { useNotificationContext } from "@/src/contexts/NotificationContext";
+import { useDealsPlanGate } from "@/src/hooks/useDealsPlanGate";
+import {
+  fetchOwnerBusinessHours,
+  type OwnerBusinessHours,
+} from "@/src/services/ownerBookingService";
+import { checkSlot, type SlotProblem } from "@/src/utils/dealSlotCheck";
+import DealSlotBlockedModal from "@/src/components/DealSlotBlockedModal";
+import { fetchMySlotOffers } from "@/src/services/slotOfferService";
+import type { SlotOffer } from "@/src/types/slotOffer";
+import { dealMinutes, isActiveDeal } from "@/src/utils/dealSlotCheck";
+import { salonNow } from "@/src/utils/salonTimezone";
 import { useRouter, useFocusEffect } from "expo-router";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { runOnJS } from "react-native-reanimated";
@@ -711,6 +725,56 @@ const createStyles = (theme: Theme) =>
       lineHeight: BLOCK_LINE_HEIGHT,
       textTransform:"capitalize"
     },
+    // Live deal: just a tag at the slot's top-right, under the booking
+    // cards (zIndex 1 < 2) so their lanes never move (user 11-06)
+    dealBand: {
+      position: "absolute",
+      zIndex: 1,
+      left: moderateWidthScale(1),
+      right: moderateWidthScale(1),
+      alignItems: "flex-end",
+      overflow: "hidden",
+    },
+    dealBandPaused: { opacity: 0.55 },
+    dealBandTag: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(3),
+      margin: moderateWidthScale(4),
+      paddingHorizontal: moderateWidthScale(6),
+      paddingVertical: moderateHeightScale(2),
+      borderRadius: moderateWidthScale(10),
+      backgroundColor: theme.white,
+      borderWidth: 1,
+      borderColor: theme.orangeBrown30,
+    },
+    dealBandText: {
+      fontSize: fontSize.size10,
+      fontFamily: fonts.fontBold,
+      color: theme.orangeBrownText,
+    },
+    slotDealRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(8),
+      paddingHorizontal: moderateWidthScale(8),
+      paddingVertical: moderateHeightScale(6),
+      borderRadius: moderateWidthScale(6),
+      borderWidth: 1,
+      borderStyle: "dashed",
+      borderColor: theme.orangeBrown,
+      backgroundColor: theme.orangeBrown015,
+    },
+    slotDealTitle: {
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontBold,
+      color: theme.orangeBrownText,
+    },
+    slotDealSub: {
+      fontSize: fontSize.size11,
+      fontFamily: fonts.fontRegular,
+      color: theme.darkGreen,
+    },
     breakBlock: {
       position: "absolute",
       zIndex: 2,
@@ -943,6 +1007,17 @@ const createStyles = (theme: Theme) =>
       color: theme.darkGreen,
     },
     slotMenuTextPrimary: { color: theme.white },
+    slotPassedRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(6),
+    },
+    slotPassedText: {
+      flexShrink: 1,
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontRegular,
+      color: theme.lightGreen,
+    },
     applyBoxDateText: {
       fontSize: fontSize.size11,
       fontFamily: fonts.fontBold,
@@ -1337,7 +1412,10 @@ export default function CalendarScreen() {
     dayjs.locale(i18n.language || "en");
   }, [i18n.language]);
 
-  const today = dayjs();
+  // "Today" and the now line run on the salon's clock, like bookings and free
+  // slots (client 11-06). Phone clock only until the salon's zone is known.
+  const [salonTz, setSalonTz] = useState<string | null>(null);
+  const today = salonNow(null, salonTz).today;
   const [viewMode, setViewMode] = useState<ViewMode>("day");
   const hourHeight = viewMode === "day" ? DAY_HOUR_HEIGHT : HOUR_HEIGHT;
   const [selectedDate, setSelectedDate] = useState(today);
@@ -1346,7 +1424,7 @@ export default function CalendarScreen() {
   const [leaves, setLeaves] = useState<StaffLeave[]>([]);
   const [loading, setLoading] = useState(false);
   const [nowMinutes, setNowMinutes] = useState(
-    today.hour() * 60 + today.minute(),
+    () => salonNow(null, null).minutes,
   );
   const scrollToSlotRef = useRef<number | null>(null);
   const [overlapListVisible, setOverlapListVisible] = useState(false);
@@ -1384,6 +1462,41 @@ export default function CalendarScreen() {
 
   const canManageLeaves = userRole === "staff" || userRole === "business";
   const isOwner = userRole === "business";
+  const { ensureCanPostDeals, planModal: dealsPlanModal } = useDealsPlanGate();
+  const ownerBusinessId = useAppSelector(
+    (state: any) => getOwnBusinessIds(state.user)[0] ?? 0,
+  );
+  // Salon hours for the Post a Deal check: fetched when the slot menu opens,
+  // reused for 5 min.
+  const dealHoursRef = useRef<{
+    at: number;
+    promise: Promise<OwnerBusinessHours | null>;
+  } | null>(null);
+  // Post a Deal refused on the calendar: popup with the reason + day's hours
+  const [dealBlock, setDealBlock] = useState<{
+    date: string;
+    time: string;
+    problem: SlotProblem;
+    /** Post a Deal params for "Pick another time" */
+    params: Record<string, string>;
+  } | null>(null);
+  const loadDealHours = useCallback(() => {
+    if (!ownerBusinessId) return Promise.resolve(null);
+    const cached = dealHoursRef.current;
+    if (cached && Date.now() - cached.at < 5 * 60_000) return cached.promise;
+    const promise = fetchOwnerBusinessHours(ownerBusinessId).catch(() => null);
+    dealHoursRef.current = { at: Date.now(), promise };
+    return promise;
+  }, [ownerBusinessId]);
+  useEffect(() => {
+    let active = true;
+    loadDealHours().then((hours) => {
+      if (active && hours?.timezone) setSalonTz(hours.timezone);
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadDealHours]);
   // Solo owners are the only provider: their time off always closes the
   // business and there is no team to filter by.
   const hasTeamFeatures = isOwner && !isSoloSubscription(businessStatus);
@@ -1461,12 +1574,11 @@ export default function CalendarScreen() {
   const leavesFetchTo = leavesFetchRange.to.format("YYYY-MM-DD");
 
   useEffect(() => {
-    const interval = setInterval(() => {
-      const now = dayjs();
-      setNowMinutes(now.hour() * 60 + now.minute());
-    }, 60000);
+    const tick = () => setNowMinutes(salonNow(null, salonTz).minutes);
+    tick();
+    const interval = setInterval(tick, 60000);
     return () => clearInterval(interval);
-  }, []);
+  }, [salonTz]);
 
   // Fetch appointments whenever the visible range or staff filter changes.
   // Staff accounts only ever get their own, so the filter is owner-only.
@@ -1577,6 +1689,47 @@ export default function CalendarScreen() {
       }
     }, [canManageLeaves, fetchLeaves]),
   );
+
+  // Owner's live / paused deals: a band on the grid (under bookings) and a
+  // "Deal live here" row in the slot menu instead of Post a Deal (11-06).
+  const [liveDeals, setLiveDeals] = useState<SlotOffer[]>([]);
+  const loadLiveDeals = useCallback(async () => {
+    if (!isOwner) return;
+    try {
+      // Server caps per_page at 50
+      const res = await fetchMySlotOffers({ per_page: 50 });
+      setLiveDeals(res.data.filter(isActiveDeal));
+    } catch {
+      // Not critical: Post a Deal still checks on its own.
+    }
+  }, [isOwner]);
+  useFocusEffect(
+    useCallback(() => {
+      loadLiveDeals();
+    }, [loadLiveDeals]),
+  );
+  /** date -> deals for the barber on screen (all barbers on "All staff") */
+  const dealsByDate = useMemo(() => {
+    const map: Record<string, SlotOffer[]> = {};
+    liveDeals.forEach((deal) => {
+      if (staffFilterId !== "all" && deal.staff && deal.staff.id !== staffFilterId) return;
+      if (!map[deal.date]) map[deal.date] = [];
+      map[deal.date].push(deal);
+    });
+    return map;
+  }, [liveDeals, staffFilterId]);
+  const dealAtSlot = useMemo(() => {
+    if (!slotMenu) return null;
+    return (
+      (dealsByDate[slotMenu.day.format("YYYY-MM-DD")] ?? []).find((deal) => {
+        const { start, end } = dealMinutes(deal);
+        return slotMenu.minutes >= start && slotMenu.minutes < end;
+      }) ?? null
+    );
+  }, [slotMenu, dealsByDate]);
+  // "All staff" with a team: another barber may still post at this time.
+  const canPostBesideDeal =
+    staffFilterId === "all" && hasTeamFeatures && staffOptions.length > 1;
 
   // Back from New appointment: show the booking that was just made.
   useFocusEffect(
@@ -1896,6 +2049,20 @@ export default function CalendarScreen() {
   const applyBreakEndMinutes =
     applyBoxBreakEndHour * 60 + applyBoxBreakEndMinutes;
 
+  /** Earliest break start on a day: today = next slot on the salon clock. */
+  const firstOpenMinute = (date: dayjs.Dayjs) =>
+    date.isSame(today, "day")
+      ? (Math.floor(nowMinutes / SLOT_INTERVAL_MINUTES) + 1) * SLOT_INTERVAL_MINUTES
+      : 0;
+  const applyBoxMinStart = firstOpenMinute(applyBoxDate);
+  /** Late today, or the rest of the day is booked: no break can fit */
+  const applyBoxBreakHasRoom =
+    findNextAvailableBreakStart(
+      applyBoxMinStart,
+      applyBoxDayAppointments,
+      applyBoxMinStart,
+    ) !== null;
+
   const isApplyBoxTimeOptionAvailable = useCallback(
     (hours: number, minutes: number) => {
       if (applyBoxType !== "break") return true;
@@ -1903,7 +2070,10 @@ export default function CalendarScreen() {
       const slotMinutes = hours * 60 + minutes;
 
       if (applyBoxTimePickerTarget === "start") {
-        return isValidBreakStartSlot(slotMinutes, applyBoxDayAppointments);
+        return (
+          slotMinutes >= applyBoxMinStart &&
+          isValidBreakStartSlot(slotMinutes, applyBoxDayAppointments)
+        );
       }
 
       if (applyBoxTimePickerTarget === "end") {
@@ -1924,6 +2094,7 @@ export default function CalendarScreen() {
       applyBoxTimePickerTarget,
       applyBoxDayAppointments,
       applyBreakStartMinutes,
+      applyBoxMinStart,
     ],
   );
 
@@ -1935,7 +2106,8 @@ export default function CalendarScreen() {
       anchorMinutes = scrollToSlotRef.current;
       scrollToSlotRef.current = null;
     } else if (isTodayVisible) {
-      anchorMinutes = nowMinutes;
+      // Not nowMinutes: it updates a render after the salon's zone arrives
+      anchorMinutes = salonNow(null, salonTz).minutes;
     } else {
       const firstAppointment = selectedDayAppointments[0];
       anchorMinutes = firstAppointment?.start_minutes ?? 9 * 60;
@@ -1949,7 +2121,7 @@ export default function CalendarScreen() {
       });
     }, 80);
     return () => clearTimeout(timeout);
-  }, [viewMode, currentDate, selectedDayAppointments.length]);
+  }, [viewMode, currentDate, selectedDayAppointments.length, salonTz]);
 
   const closeOverlays = () => {
     setSlotMenu(null);
@@ -2001,6 +2173,17 @@ export default function CalendarScreen() {
     setWeek(getWeekDays(date));
   };
 
+  // Zone just arrived: if the salon's date differs from the phone's, the
+  // calendar opened on the wrong "today".
+  useEffect(() => {
+    if (!salonTz) return;
+    const phoneToday = dayjs();
+    if (selectedDate.isSame(phoneToday, "day") && !today.isSame(phoneToday, "day")) {
+      goToDate(today);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [salonTz]);
+
   const handlePrev = useCallback(() => {
     closeOverlays();
     if (viewMode === "day") {
@@ -2041,7 +2224,7 @@ export default function CalendarScreen() {
 
   const handleToday = () => {
     closeOverlays();
-    goToDate(dayjs());
+    goToDate(today);
   };
 
   const rangeLabel = useMemo(() => {
@@ -2141,21 +2324,25 @@ export default function CalendarScreen() {
     if (!targetDate.isSame(selectedDate, "day")) {
       setSelectedDate(targetDate);
     }
-    setApplyBoxType(type);
     setApplyBoxClosesBusiness(false);
 
     const dayAppointments = getAppointmentsForDay(
       bookedByDate,
       targetDate.format("YYYY-MM-DD"),
     );
-    const preferredStart = startMinutes ?? 9 * 60;
+    const minStart = firstOpenMinute(targetDate);
+    const preferredStart = Math.max(startMinutes ?? 9 * 60, minStart);
+    const openBreakStart =
+      type === "break"
+        ? findNextAvailableBreakStart(preferredStart, dayAppointments, minStart)
+        : null;
+    // No break can fit today: open on Day off, the Break option says why.
+    const boxType = openBreakStart === null ? "leave" : "break";
+    setApplyBoxType(boxType);
     const resolvedStart =
-      type === "break"
-        ? (findNextAvailableBreakStart(preferredStart, dayAppointments) ??
-          preferredStart)
-        : preferredStart;
+      openBreakStart ?? Math.min(preferredStart, 24 * 60 - SLOT_INTERVAL_MINUTES);
     const resolvedEnd =
-      type === "break"
+      boxType === "break"
         ? findDefaultBreakEnd(resolvedStart, dayAppointments)
         : Math.min(resolvedStart + SLOT_INTERVAL_MINUTES, 24 * 60);
 
@@ -2164,12 +2351,17 @@ export default function CalendarScreen() {
   };
 
   const selectApplyBoxType = (type: "leave" | "break") => {
+    if (type !== "break") {
+      setApplyBoxType(type);
+      return;
+    }
+    const resolvedStart = findNextAvailableBreakStart(
+      applyBreakStartMinutes,
+      applyBoxDayAppointments,
+      applyBoxMinStart,
+    );
+    if (resolvedStart === null) return;
     setApplyBoxType(type);
-    if (type !== "break") return;
-
-    const resolvedStart =
-      findNextAvailableBreakStart(applyBreakStartMinutes, applyBoxDayAppointments) ??
-      applyBreakStartMinutes;
     const resolvedEnd = findDefaultBreakEnd(
       resolvedStart,
       applyBoxDayAppointments,
@@ -2317,6 +2509,16 @@ export default function CalendarScreen() {
           applyBoxSlotHour * 60 + applyBoxBreakStartMinutes;
         const endMinutes = applyBoxBreakEndHour * 60 + applyBoxBreakEndMinutes;
 
+        if (startMinutes < firstOpenMinute(applyBoxDate)) {
+          showBanner(
+            t("calSlotPassed"),
+            t("calBreakTimePassed"),
+            "error",
+            2500,
+          );
+          return;
+        }
+
         if (endMinutes <= startMinutes) {
           showBanner(
             t("apiFailed") || "Error",
@@ -2439,12 +2641,15 @@ export default function CalendarScreen() {
     );
 
     // Owners can also book a customer in here (staff only take time off).
-    if (isOwner) {
+    // A slot that already started gets the "time has passed" box, for both.
+    const slotPassed = day.isSame(today, "day") && snapped <= nowMinutes;
+    if (isOwner || slotPassed) {
       setAnchorFromEvent(event);
       if (!day.isSame(selectedDate, "day")) {
         setSelectedDate(day);
       }
       setSlotMenu({ day, minutes: snapped });
+      if (isOwner) loadDealHours();
       return;
     }
 
@@ -2465,6 +2670,70 @@ export default function CalendarScreen() {
         ...(staffFilterId !== "all" ? { staff_id: String(staffFilterId) } : {}),
       },
     });
+  };
+
+  /**
+   * Post a Deal from the slot menu. A time the salon (or the barber on screen)
+   * isn't open is refused here with the reason, not after 4 steps (11-06).
+   */
+  const openPostDealFromMenu = async () => {
+    if (!slotMenu) return;
+    const { day, minutes } = slotMenu;
+    setSlotMenu(null);
+    // Deals need a plan (user 11-05)
+    if (!ensureCanPostDeals()) return;
+    const date = day.format("YYYY-MM-DD");
+    const time = `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+    const staffParam: Record<string, string> =
+      staffFilterId !== "all" ? { staff_id: String(staffFilterId) } : {};
+
+    const hours = await Promise.race([
+      loadDealHours(),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000)),
+    ]);
+    // No hours (offline / slow) → let the Post a Deal screen check it.
+    const now = hours ? salonNow(null, hours.timezone) : null;
+    const problem =
+      hours && now
+        ? checkSlot(
+            {
+              date,
+              time,
+              hours,
+              now,
+              staffId: staffFilterId !== "all" ? Number(staffFilterId) : null,
+              staffName:
+                staffOptions.find((o) => o.staffId === staffFilterId)?.name ??
+                null,
+            },
+            t,
+          )
+        : null;
+
+    if (!problem) {
+      router.push({
+        pathname: "/(main)/postDeal" as any,
+        params: { date, time, ...staffParam },
+      });
+      return;
+    }
+    setDealBlock({
+      date,
+      time,
+      problem,
+      params: {
+        // A passed day isn't in the date strip — start on today.
+        ...(now && date >= now.day ? { date } : {}),
+        ...staffParam,
+      },
+    });
+  };
+
+  /** Past slot's only action: same "close the day" box as Manage Availability */
+  const openCloseDayFromMenu = () => {
+    if (!slotMenu) return;
+    openApplyBox("leave", undefined, slotMenu.day, undefined, true);
+    if (canCloseBusiness) setApplyBoxClosesBusiness(true);
   };
 
   const openTimeOffFromMenu = () => {
@@ -2726,6 +2995,41 @@ export default function CalendarScreen() {
                 {t(leaveBadgeLabelKey(block.leave, isOwner))}
               </Text>
             </TouchableOpacity>
+          );
+        })}
+
+        {(dealsByDate[dateStr] ?? []).map((deal) => {
+          const { start, end } = dealMinutes(deal);
+          const top = ((start - GRID_START_HOUR * 60) / 60) * hourHeight;
+          const height = Math.max(((end - start) / 60) * hourHeight, heightScale(20));
+          const paused = deal.status === "paused";
+          return (
+            // Taps fall through to the column -> slot menu shows the deal.
+            <View
+              key={`deal-${deal.id}`}
+              pointerEvents="none"
+              style={[styles.dealBand, paused && styles.dealBandPaused, { top, height }]}
+            >
+              {viewMode === "day" ? (
+                <View style={styles.dealBandTag}>
+                  <MaterialIcons
+                    name="local-offer"
+                    size={iconScale(11)}
+                    color={theme.orangeBrownText}
+                  />
+                  <Text style={styles.dealBandText} numberOfLines={1}>
+                    {`${paused ? t("calDealPaused") : t("calDealLive")} · $${deal.offer_price}`}
+                  </Text>
+                </View>
+              ) : (
+                <MaterialIcons
+                  name="local-offer"
+                  size={iconScale(10)}
+                  color={theme.orangeBrownText}
+                  style={{ margin: moderateWidthScale(2) }}
+                />
+              )}
+            </View>
           );
         })}
 
@@ -3271,6 +3575,36 @@ export default function CalendarScreen() {
                       slotMenu.minutes % 60,
                     )}`}
                   </Text>
+                  {slotMenu.day.isSame(today, "day") && slotMenu.minutes <= nowMinutes ? (
+                    <>
+                      <View style={styles.slotPassedRow}>
+                        <MaterialIcons
+                          name="history"
+                          size={iconScale(16)}
+                          color={theme.lightGreen}
+                        />
+                        <Text style={styles.slotPassedText} numberOfLines={1}>
+                          {t("calSlotPassed")}
+                        </Text>
+                      </View>
+                      <TouchableOpacity
+                        style={styles.slotMenuRow}
+                        onPress={openCloseDayFromMenu}
+                        activeOpacity={0.75}
+                        accessibilityRole="button"
+                      >
+                        <MaterialIcons
+                          name="event-busy"
+                          size={iconScale(16)}
+                          color={theme.darkGreen}
+                        />
+                        <Text style={styles.slotMenuText} numberOfLines={1}>
+                          {isOwner ? t("calCloseDay") : t("tOffDayOff")}
+                        </Text>
+                      </TouchableOpacity>
+                    </>
+                  ) : (
+                    <>
                   <TouchableOpacity
                     style={[styles.slotMenuRow, styles.slotMenuRowPrimary]}
                     onPress={openNewAppointment}
@@ -3304,22 +3638,48 @@ export default function CalendarScreen() {
                       {t("calBreakTimeOff")}
                     </Text>
                   </TouchableOpacity>
-                  {isOwner && (
+                  {isOwner && dealAtSlot && (
+                    <TouchableOpacity
+                      style={styles.slotDealRow}
+                      onPress={() => {
+                        setSlotMenu(null);
+                        router.push("/(main)/myDeals" as any);
+                      }}
+                      activeOpacity={0.75}
+                      accessibilityRole="button"
+                    >
+                      <MaterialIcons
+                        name="local-offer"
+                        size={iconScale(16)}
+                        color={theme.orangeBrownText}
+                      />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.slotDealTitle} numberOfLines={1}>
+                          {dealAtSlot.status === "paused"
+                            ? t("calDealPausedHere")
+                            : t("calDealLiveHere")}
+                        </Text>
+                        <Text style={styles.slotDealSub} numberOfLines={1}>
+                          {[
+                            dealAtSlot.service.name,
+                            dealAtSlot.staff?.name,
+                            `$${dealAtSlot.offer_price}`,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </Text>
+                      </View>
+                      <MaterialIcons
+                        name="chevron-right"
+                        size={iconScale(16)}
+                        color={theme.orangeBrownText}
+                      />
+                    </TouchableOpacity>
+                  )}
+                  {isOwner && (!dealAtSlot || canPostBesideDeal) && (
                     <TouchableOpacity
                       style={styles.slotMenuRow}
-                      onPress={() => {
-                        if (!slotMenu) return;
-                        const { day, minutes } = slotMenu;
-                        setSlotMenu(null);
-                        router.push({
-                          pathname: "/(main)/postDeal" as any,
-                          params: {
-                            date: day.format("YYYY-MM-DD"),
-                            time: `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`,
-                            ...(staffFilterId !== "all" ? { staff_id: String(staffFilterId) } : {}),
-                          },
-                        });
-                      }}
+                      onPress={openPostDealFromMenu}
                       activeOpacity={0.75}
                       accessibilityRole="button"
                     >
@@ -3332,6 +3692,8 @@ export default function CalendarScreen() {
                         {t("sdPostADeal")}
                       </Text>
                     </TouchableOpacity>
+                  )}
+                    </>
                   )}
                 </Pressable>
               </Pressable>
@@ -3398,9 +3760,14 @@ export default function CalendarScreen() {
                       </Text>
                     </TouchableOpacity>
                     <TouchableOpacity
-                      style={styles.applyBoxRadioRow}
+                      style={[
+                        styles.applyBoxRadioRow,
+                        !applyBoxBreakHasRoom && { opacity: 0.4 },
+                      ]}
                       onPress={() => selectApplyBoxType("break")}
+                      disabled={!applyBoxBreakHasRoom}
                       activeOpacity={0.7}
+                      accessibilityState={{ disabled: !applyBoxBreakHasRoom }}
                     >
                       <View
                         style={[
@@ -3416,6 +3783,9 @@ export default function CalendarScreen() {
                       <Text style={styles.applyBoxOptionText}>{t("break")}</Text>
                     </TouchableOpacity>
                   </View>
+                  {!applyBoxBreakHasRoom && (
+                    <Text style={styles.applyBoxHint}>{t("calNoBreakRoom")}</Text>
+                  )}
                   {applyBoxType === "break" && (
                     <View style={{ marginBottom: moderateHeightScale(3) }}>
                       <View
@@ -3719,6 +4089,17 @@ export default function CalendarScreen() {
           onSelect={setStaffFilterId}
         />
       )}
+
+      {dealsPlanModal}
+      <DealSlotBlockedModal
+        block={dealBlock}
+        onClose={() => setDealBlock(null)}
+        onPickAnother={() => {
+          const params = dealBlock?.params ?? {};
+          setDealBlock(null);
+          router.push({ pathname: "/(main)/postDeal" as any, params });
+        }}
+      />
     </View>
   );
 }

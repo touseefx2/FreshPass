@@ -6,6 +6,7 @@ import {
   setSuppressBusinessPlansAutoOpen,
 } from "@/src/state/slices/generalSlice";
 import { markStripeConnectCongratsSeen } from "@/src/state/thunks/businessThunks";
+import { openBusinessSettingsScreen } from "@/src/utils/navigation";
 import StripeConnectedCongratsModal from "@/src/components/StripeConnectedCongratsModal";
 
 export default function StripeConnectedCongratsModalHandler() {
@@ -35,16 +36,8 @@ export default function StripeConnectedCongratsModalHandler() {
     // Optimistic hide + persist on server (idempotent; retry on next launch if fails)
     void dispatch(markStripeConnectCongratsSeen());
 
-    // Profile → Business profile settings → Manage subscription list
-    router.push("/(main)/dashboard/(account)");
-    setTimeout(() => {
-      router.push("/(main)/dashboard/(account)/(businessProfileSettings)");
-      setTimeout(() => {
-        router.push(
-          "/(main)/dashboard/(account)/(businessProfileSettings)/subscriptions",
-        );
-      }, 15);
-    }, 15);
+    // Profile → Manage subscription list
+    openBusinessSettingsScreen("subscriptions", 15);
   };
 
   return (

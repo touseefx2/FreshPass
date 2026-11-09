@@ -27,7 +27,11 @@ import { ApiService } from "@/src/services/api";
 import { businessEndpoints } from "@/src/services/endpoints";
 import { useNotificationContext } from "@/src/contexts/NotificationContext";
 import Button from "@/src/components/button";
-import { Feather } from "@expo/vector-icons";
+import {
+  Feather,
+  Ionicons,
+  MaterialCommunityIcons,
+} from "@expo/vector-icons";
 import { useRouter, useFocusEffect } from "expo-router";
 import { Skeleton } from "@/src/components/skeletons";
 import RetryButton from "@/src/components/retryButton";
@@ -95,6 +99,8 @@ interface SubscriptionData {
   appStoreProductId?: string | null;
   /** Still in FreshPass Deals (stays true until promotionEndsAt) */
   hasFeaturedAddOn?: boolean;
+  /** Actually shown in Deals now; false after Promote until the renewal is paid */
+  businessIsFeatured?: boolean;
   /** Promotion removal pending: Deals ends on this date */
   promotionEndsAt?: string | null;
   /** Next renewal amount after any pending change; null = won't renew */
@@ -170,35 +176,38 @@ const createStyles = (theme: Theme) =>
       paddingBottom: moderateHeightScale(30),
     },
     headerCard: {
-      marginHorizontal: moderateWidthScale(20),
-      marginTop: moderateHeightScale(20),
+      marginHorizontal: moderateWidthScale(16),
+      marginTop: moderateHeightScale(16),
       borderRadius: moderateWidthScale(12),
       overflow: "hidden",
-      marginBottom: moderateHeightScale(12),
+      marginBottom: moderateHeightScale(16),
     },
     headerGradient: {
-      padding: moderateWidthScale(24),
-      paddingTop: moderateHeightScale(28),
-      paddingBottom: moderateHeightScale(28),
+      paddingHorizontal: moderateWidthScale(18),
+      paddingVertical: moderateHeightScale(18),
     },
     headerTop: {
       flexDirection: "row",
       justifyContent: "space-between",
-      alignItems: "flex-start",
-      marginBottom: moderateHeightScale(16),
+      alignItems: "center",
+      marginBottom: moderateHeightScale(14),
     },
     statusBadge: {
-      paddingHorizontal: moderateWidthScale(14),
-      paddingVertical: moderateHeightScale(8),
-      borderRadius: moderateWidthScale(20),
-      backgroundColor: theme.white,
-      opacity: 0.95,
+      paddingHorizontal: moderateWidthScale(12),
+      paddingVertical: moderateHeightScale(5),
+      borderRadius: moderateWidthScale(14),
+      backgroundColor: theme.surfaceRaised,
     },
     statusText: {
-      fontSize: fontSize.size11,
+      fontSize: fontSize.size13,
       fontFamily: fonts.fontBold,
-      color: theme.buttonBack,
-      letterSpacing: 0.5,
+      color: theme.darkGreen,
+    },
+    statusBadgeFailed: {
+      backgroundColor: theme.lightRedSolid,
+    },
+    statusTextFailed: {
+      color: theme.red,
     },
     planName: {
       fontSize: fontSize.size22,
@@ -213,23 +222,21 @@ const createStyles = (theme: Theme) =>
       marginBottom: moderateHeightScale(4),
     },
     currencySymbol: {
-      fontSize: fontSize.size20,
+      fontSize: fontSize.size26,
       fontFamily: fonts.fontBold,
       color: theme.white,
-      marginRight: moderateWidthScale(4),
-      opacity: 0.9,
+      marginRight: moderateWidthScale(2),
     },
     planPrice: {
-      fontSize: fontSize.size30,
+      fontSize: fontSize.size40,
       fontFamily: fonts.fontExtraBold,
       color: theme.white,
     },
     pricePeriod: {
-      fontSize: fontSize.size16,
+      fontSize: fontSize.size20,
       fontFamily: fonts.fontRegular,
       color: theme.white,
-      opacity: 0.85,
-      marginLeft: moderateWidthScale(4),
+      marginLeft: moderateWidthScale(6),
     },
     planDescription: {
       fontSize: fontSize.size15,
@@ -240,7 +247,8 @@ const createStyles = (theme: Theme) =>
       marginTop: moderateHeightScale(8),
     },
     infoSection: {
-      marginHorizontal: moderateWidthScale(20),
+      marginHorizontal: moderateWidthScale(16),
+      marginTop: moderateHeightScale(8),
       marginBottom: moderateHeightScale(20),
     },
     sectionTitle: {
@@ -275,8 +283,9 @@ const createStyles = (theme: Theme) =>
     infoIconContainer: {
       width: moderateWidthScale(40),
       height: moderateWidthScale(40),
-      borderRadius: moderateWidthScale(10),
-      backgroundColor: theme.orangeBrown30,
+      borderRadius: moderateWidthScale(12),
+      // Same cream tiles as the cards above (client sample 11-05)
+      backgroundColor: theme.tileGoldCream,
       alignItems: "center",
       justifyContent: "center",
       marginBottom: moderateHeightScale(8),
@@ -707,19 +716,25 @@ const createStyles = (theme: Theme) =>
       flexDirection: "row",
       justifyContent: "space-between",
       alignItems: "center",
-      marginBottom: moderateHeightScale(8),
+      marginBottom: moderateHeightScale(6),
     },
     addOnName: {
       fontSize: fontSize.size15,
-      fontFamily: fonts.fontMedium,
+      fontFamily: fonts.fontRegular,
       color: theme.white,
       flex: 1,
       marginRight: moderateWidthScale(12),
     },
     addOnPrice: {
       fontSize: fontSize.size15,
-      fontFamily: fonts.fontBold,
+      fontFamily: fonts.fontRegular,
       color: theme.white,
+    },
+    breakdownDivider: {
+      height: 1,
+      backgroundColor: theme.white50,
+      marginTop: moderateHeightScale(6),
+      marginBottom: moderateHeightScale(10),
     },
     addOnNote: {
       fontSize: fontSize.size12,
@@ -743,19 +758,28 @@ const createStyles = (theme: Theme) =>
     totalRow: {
       marginBottom: 0,
     },
+    nextTotalRow: {
+      marginTop: moderateHeightScale(6),
+      marginBottom: 0,
+    },
+    nextTotalText: {
+      fontSize: fontSize.size15,
+      fontFamily: fonts.fontBold,
+      color: theme.goldenBuy,
+    },
     totalLabel: {
       fontSize: fontSize.size16,
       fontFamily: fonts.fontBold,
       color: theme.white,
     },
     noticeCard: {
-      marginHorizontal: moderateWidthScale(20),
-      marginBottom: moderateHeightScale(12),
+      marginHorizontal: moderateWidthScale(16),
+      marginBottom: moderateHeightScale(16),
       padding: moderateWidthScale(16),
       borderRadius: moderateWidthScale(16),
       borderWidth: 1.5,
-      borderColor: theme.goldenBuy,
-      backgroundColor: theme.surfaceRaised,
+      borderColor: theme.goldBorder,
+      backgroundColor: theme.noticeCream,
     },
     noticeTop: {
       flexDirection: "row",
@@ -766,9 +790,12 @@ const createStyles = (theme: Theme) =>
       width: moderateWidthScale(40),
       height: moderateWidthScale(40),
       borderRadius: moderateWidthScale(12),
-      backgroundColor: theme.tilePeach,
+      backgroundColor: theme.background,
       alignItems: "center",
       justifyContent: "center",
+    },
+    goldIconTileNotice: {
+      backgroundColor: theme.tileGoldCream,
     },
     flexCopy: {
       flex: 1,
@@ -782,12 +809,12 @@ const createStyles = (theme: Theme) =>
     noticeText: {
       fontSize: fontSize.size14,
       fontFamily: fonts.fontRegular,
-      color: theme.lightGreen,
+      color: theme.textMuted,
       lineHeight: fontSize.size20,
     },
     noticeDivider: {
-      height: 1,
-      backgroundColor: theme.orangeBrown30,
+      height: StyleSheet.hairlineWidth * 2,
+      backgroundColor: theme.goldenBuy,
       marginTop: moderateHeightScale(14),
       marginBottom: moderateHeightScale(12),
     },
@@ -798,8 +825,8 @@ const createStyles = (theme: Theme) =>
       textAlign: "center",
     },
     promoCard: {
-      marginHorizontal: moderateWidthScale(20),
-      marginBottom: moderateHeightScale(12),
+      marginHorizontal: moderateWidthScale(16),
+      marginBottom: moderateHeightScale(16),
       padding: moderateWidthScale(16),
       borderRadius: moderateWidthScale(16),
       backgroundColor: theme.white,
@@ -811,7 +838,10 @@ const createStyles = (theme: Theme) =>
     },
     promoCardGold: {
       borderWidth: 1.5,
-      borderColor: theme.goldenBuy,
+      borderColor: theme.goldBorder,
+    },
+    promoButtonText: {
+      fontSize: fontSize.size17,
     },
     promoTitle: {
       fontSize: fontSize.size17,
@@ -822,23 +852,23 @@ const createStyles = (theme: Theme) =>
       marginTop: moderateHeightScale(16),
     },
     promoPriceLine: {
-      fontSize: fontSize.size14,
+      fontSize: fontSize.size15,
       fontFamily: fonts.fontBold,
       color: theme.darkGreen,
       textAlign: "center",
       marginTop: moderateHeightScale(12),
     },
     promoFootnote: {
-      fontSize: fontSize.size13,
+      fontSize: fontSize.size12,
       fontFamily: fonts.fontRegular,
-      color: theme.lightGreen,
+      color: theme.textMuted,
       textAlign: "center",
-      lineHeight: fontSize.size18,
-      marginTop: moderateHeightScale(6),
+      lineHeight: fontSize.size17,
+      marginTop: moderateHeightScale(4),
     },
     manageCard: {
-      marginHorizontal: moderateWidthScale(20),
-      marginBottom: moderateHeightScale(12),
+      marginHorizontal: moderateWidthScale(16),
+      marginBottom: moderateHeightScale(16),
       backgroundColor: theme.white,
       borderRadius: moderateWidthScale(16),
       paddingHorizontal: moderateWidthScale(16),
@@ -858,7 +888,7 @@ const createStyles = (theme: Theme) =>
       width: moderateWidthScale(40),
       height: moderateWidthScale(40),
       borderRadius: moderateWidthScale(12),
-      backgroundColor: theme.lightGreen05,
+      backgroundColor: theme.background,
       alignItems: "center",
       justifyContent: "center",
     },
@@ -867,19 +897,197 @@ const createStyles = (theme: Theme) =>
       gap: moderateHeightScale(3),
     },
     manageRowTitle: {
-      fontSize: fontSize.size15,
+      fontSize: fontSize.size17,
       fontFamily: fonts.fontBold,
       color: theme.darkGreen,
     },
     manageRowText: {
-      fontSize: fontSize.size13,
+      fontSize: fontSize.size14,
       fontFamily: fonts.fontRegular,
-      color: theme.lightGreen,
-      lineHeight: fontSize.size18,
+      color: theme.textMuted,
+      lineHeight: fontSize.size19,
     },
     manageDivider: {
       height: StyleSheet.hairlineWidth,
       backgroundColor: theme.borderLight,
+    },
+    // Green card: "What's included" checklist
+    includesBlock: {
+      marginTop: moderateHeightScale(14),
+      borderTopWidth: 1,
+      borderTopColor: theme.white15,
+    },
+    includesHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      minHeight: moderateHeightScale(44),
+      paddingTop: moderateHeightScale(10),
+      marginBottom: -moderateHeightScale(4),
+    },
+    includesBody: {
+      gap: moderateHeightScale(8),
+      paddingTop: moderateHeightScale(8),
+    },
+    includesTitle: {
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontBold,
+      color: theme.goldenBuy,
+      letterSpacing: 0.8,
+      textTransform: "uppercase",
+    },
+    includesIntro: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontRegular,
+      color: theme.white80,
+      lineHeight: fontSize.size18,
+      marginBottom: moderateHeightScale(2),
+    },
+    includesRow: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      gap: moderateWidthScale(10),
+    },
+    includesCheck: {
+      width: moderateWidthScale(18),
+      height: moderateWidthScale(18),
+      borderRadius: moderateWidthScale(9),
+      backgroundColor: theme.goldenBuy,
+      alignItems: "center",
+      justifyContent: "center",
+      marginTop: moderateHeightScale(1),
+    },
+    includesText: {
+      flex: 1,
+      fontSize: fontSize.size14,
+      fontFamily: fonts.fontRegular,
+      color: theme.white,
+      lineHeight: fontSize.size20,
+    },
+    // Subscription details card
+    detailsCard: {
+      backgroundColor: theme.white,
+      borderRadius: moderateWidthScale(16),
+      padding: moderateWidthScale(16),
+      gap: moderateHeightScale(12),
+      shadowColor: theme.shadow,
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.06,
+      shadowRadius: 8,
+      elevation: 2,
+    },
+    periodHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: moderateWidthScale(12),
+    },
+    periodTitle: {
+      flex: 1,
+      fontSize: fontSize.size16,
+      fontFamily: fonts.fontBold,
+      color: theme.darkGreen,
+    },
+    sinceRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(8),
+      marginTop: moderateHeightScale(2),
+      paddingTop: moderateHeightScale(12),
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.borderNormal,
+    },
+    promoteIosNote: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      gap: moderateWidthScale(8),
+      marginTop: moderateHeightScale(12),
+      paddingHorizontal: moderateWidthScale(4),
+    },
+    trialNote: {
+      flexDirection: "row",
+      alignItems: "flex-start",
+      gap: moderateWidthScale(10),
+      padding: moderateWidthScale(12),
+      borderRadius: moderateWidthScale(12),
+      backgroundColor: theme.noticeCream,
+    },
+    trialNoteTitle: {
+      fontSize: fontSize.size14,
+      fontFamily: fonts.fontBold,
+      color: theme.darkGreen,
+    },
+    trialNoteText: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontRegular,
+      color: theme.textMuted,
+      lineHeight: fontSize.size18,
+    },
+    sinceText: {
+      flex: 1,
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontRegular,
+      color: theme.textMuted,
+    },
+    daysChip: {
+      paddingHorizontal: moderateWidthScale(12),
+      paddingVertical: moderateHeightScale(5),
+      borderRadius: moderateWidthScale(14),
+      backgroundColor: theme.tileGoldCream,
+    },
+    daysChipText: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontBold,
+      // Darker gold for AA contrast on the cream chip (apptGoldAccent was 3.9:1)
+      color: theme.goldTextDark,
+    },
+    timelineBar: {
+      flexDirection: "row",
+      alignItems: "center",
+    },
+    timelineDotStart: {
+      width: moderateWidthScale(12),
+      height: moderateWidthScale(12),
+      borderRadius: moderateWidthScale(6),
+      backgroundColor: theme.buttonBack,
+    },
+    timelineDotEnd: {
+      width: moderateWidthScale(12),
+      height: moderateWidthScale(12),
+      borderRadius: moderateWidthScale(6),
+      borderWidth: 2,
+      borderColor: theme.goldBorder,
+      backgroundColor: theme.white,
+    },
+    progressTrack: {
+      flex: 1,
+      height: moderateHeightScale(6),
+      marginHorizontal: moderateWidthScale(4),
+      borderRadius: moderateHeightScale(3),
+      backgroundColor: theme.lightGreen1,
+      overflow: "hidden",
+    },
+    progressFill: {
+      height: "100%",
+      borderRadius: moderateHeightScale(3),
+      backgroundColor: theme.buttonBack,
+    },
+    timelineDates: {
+      flexDirection: "row",
+      gap: moderateWidthScale(16),
+    },
+    detailLabel: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontMedium,
+      color: theme.textMuted,
+    },
+    timelineDate: {
+      fontSize: fontSize.size15,
+      fontFamily: fonts.fontBold,
+      color: theme.darkGreen,
+    },
+    textEnd: {
+      textAlign: "right",
     },
   });
 
@@ -906,6 +1114,7 @@ export default function SubscriptionScreen() {
   const [cancelConfirmVisible, setCancelConfirmVisible] = useState(false);
   const [removePromotionVisible, setRemovePromotionVisible] = useState(false);
   const [promoteVisible, setPromoteVisible] = useState(false);
+  const [includesExpanded, setIncludesExpanded] = useState(false);
   const [managing, setManaging] = useState(false);
 
   const businessStatus = useAppSelector((state) => state.user.businessStatus);
@@ -1250,14 +1459,6 @@ export default function SubscriptionScreen() {
     return text.charAt(0).toUpperCase() + text.slice(1);
   };
 
-  const getPaymentProviderLabel = (provider: string | null | undefined) => {
-    if (!provider) return t("notAvailable");
-    const normalized = provider.toLowerCase();
-    if (normalized === "apple") return t("appleInAppPurchase");
-    if (normalized === "stripe") return t("cardPayment");
-    return capitalizeFirstLetter(provider);
-  };
-
   /** Parse API dates: "MM/DD/YYYY" or ISO. Hermes rejects bare MM/DD/YYYY via `new Date()`. */
   const parseSubscriptionDate = (dateString: string) => {
     const slashFormat = dayjs(dateString, "MM/DD/YYYY", true);
@@ -1274,6 +1475,16 @@ export default function SubscriptionScreen() {
     const parsed = parseSubscriptionDate(dateString);
     if (!parsed) return dateString;
     return parsed.format("MMMM D, YYYY");
+  };
+
+  /** Cards (client sample): "November 20"; the year only when it isn't this year */
+  const formatShortDate = (dateString: string | null | undefined) => {
+    if (!dateString) return "";
+    const parsed = parseSubscriptionDate(dateString);
+    if (!parsed) return dateString;
+    return parsed.year() === dayjs().year()
+      ? parsed.format("MMMM D")
+      : parsed.format("MMMM D, YYYY");
   };
 
   /** Days left until next payment / trial end — calculated on device, not from API. */
@@ -1313,16 +1524,89 @@ export default function SubscriptionScreen() {
     return capitalizeFirstLetter(status);
   };
 
+  /**
+   * Stripe renewal charge failed but access continues during retries
+   * (status stays "active"): say so in the header badge.
+   */
+  const paymentFailed = [
+    "past_due",
+    "unpaid",
+    "incomplete",
+  ].includes((subscription?.stripeStatus ?? "").toLowerCase());
+
   const statusBadgeLabel = useMemo(() => {
     if (!subscription) return "";
-    if (isTrialing) return t("active").toUpperCase();
-    if (isCancelled) return t("cancelled").toUpperCase();
-    return getDisplayStatus(subscription.status).toUpperCase();
-  }, [subscription, isTrialing, isCancelled, t]);
+    if (paymentFailed) return t("paymentFailedStatus");
+    // Sentence case pill, like the client sample ("Active")
+    if (isTrialing) return t("active");
+    if (isCancelled) return t("cancelled");
+    return getDisplayStatus(subscription.status);
+  }, [subscription, isTrialing, isCancelled, paymentFailed, t]);
 
-  const formattedScheduleDate = dateDisplay?.date
-    ? formatTrialEndDate(dateDisplay.date)
-    : t("notAvailable");
+
+  /**
+   * Plan description from the backend: "Designed for …\n\nIncludes:\nItem\nItem"
+   * → intro line + checklist for the green card. No "Includes:" line → intro only.
+   */
+  const planInfo = (() => {
+    const raw = subscription?.subscriptionPlanDescription?.trim();
+    if (!raw) return { intro: null as string | null, items: [] as string[] };
+    const lines = raw
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const includesAt = lines.findIndex((line) =>
+      /^(includes|what'?s included)\s*:?$/i.test(line),
+    );
+    if (includesAt === -1) {
+      return { intro: capitalizeFirstLetter(raw), items: [] as string[] };
+    }
+    return {
+      intro: lines.slice(0, includesAt).join(" ") || null,
+      items: lines
+        .slice(includesAt + 1)
+        .map((line) => line.replace(/^[-•*✓✔]\s*/, ""))
+        .filter(Boolean),
+    };
+  })();
+  /**
+   * Details card = the CURRENT billing period (client 11-05): last payment
+   * (or trial start) on the left, renewal / trial end / access-until on the
+   * right. The first purchase date is a separate "Subscribed since" line.
+   */
+  const periodEnd = dateDisplay?.date
+    ? parseSubscriptionDate(dateDisplay.date)
+    : null;
+  const periodStart = (() => {
+    const raw = isTrialing
+      ? subscription?.trialStartsAt
+      : subscription?.paymentDate;
+    const parsed = raw ? parseSubscriptionDate(raw) : null;
+    if (parsed) return parsed;
+    // Monthly plans: no payment date yet → one month before the renewal
+    return !isTrialing && periodEnd ? periodEnd.subtract(1, "month") : null;
+  })();
+  const periodStartLabel = isTrialing
+    ? t("trialStarted")
+    : t("lastPaymentLabel");
+  const periodEndLabel =
+    dateDisplay?.kind === "nextPayment" ? t("renewsOnLabel") : dateLabel;
+  /** Share of the period already passed, 0–1 (null = no bar) */
+  const periodProgress = (() => {
+    if (!periodStart || !periodEnd) return null;
+    const total = periodEnd.diff(periodStart, "day");
+    if (total <= 0) return null;
+    const used = dayjs().startOf("day").diff(periodStart, "day");
+    return Math.min(1, Math.max(0, used / total));
+  })();
+  /** Trial length from the server's dates (14 today), not hard-coded */
+  const trialDays =
+    isTrialing && periodStart && periodEnd
+      ? Math.max(0, periodEnd.diff(periodStart, "day"))
+      : 0;
+  const subscribedSinceText = formatTrialEndDate(
+    subscription?.createdAt ?? null,
+  );
 
   const activeAddOns = useMemo(
     () =>
@@ -1337,10 +1621,16 @@ export default function SubscriptionScreen() {
   const promotionPending = !!subscription?.promotionEndsAt;
   // "2026-11-28T19:00:00-05:00": keep the server's calendar day so it matches
   // nextPaymentDate (converting to the phone's zone can show the 29th)
-  const promotionEndDate = formatTrialEndDate(
+  const promotionEndsAtDay =
     subscription?.promotionEndsAt?.match(/^\d{4}-\d{2}-\d{2}(?=T)/)?.[0] ??
-      subscription?.promotionEndsAt ??
-      null,
+    subscription?.promotionEndsAt ??
+    null;
+  const promotionEndDate = formatTrialEndDate(promotionEndsAtDay);
+  const promotionEndShort = formatShortDate(promotionEndsAtDay);
+  /** "FreshPass Business" → "Business" (sample: "Your Business plan continues…") */
+  const planShortName = (subscription?.subscriptionPlan ?? "").replace(
+    /^FreshPass\s+/i,
+    "",
   );
   const renewalPriceText = formatMoney(
     subscription?.renewalPrice,
@@ -1406,17 +1696,66 @@ export default function SubscriptionScreen() {
     : null;
   /** Apple-billed on Android: nothing can be changed here */
   const appleOnAndroid = isApplePayment && !isIosDevice;
+  /**
+   * Stripe "Promote My Business" done, not in Deals yet: the add-on is on the
+   * plan but Deals starts once the next renewal is paid (backend 11-05:
+   * hasFeaturedAddOn true + businessIsFeatured false; trial = featured at once).
+   */
+  const promotionStartsPending =
+    isRenewing &&
+    !isApplePayment &&
+    subscription?.hasFeaturedAddOn === true &&
+    subscription?.businessIsFeatured === false &&
+    !promotionPending;
   const showPendingNotice =
-    isRenewing && (promotionPending || !!subscription?.pendingPlanName);
+    isRenewing &&
+    (promotionPending ||
+      promotionStartsPending ||
+      !!subscription?.pendingPlanName);
   /** "keep" while removal is pending, "promote" once the promotion is gone */
   const promoCardMode: "keep" | "promote" | null =
     !subscription || !isRenewing || appleOnAndroid
       ? null
       : promotionPending
         ? "keep"
-        : !hasPromotion
+        : !hasPromotion &&
+            !promotionStartsPending &&
+            // Paid placement bought through Stripe on an iPhone = App Store
+            // 3.1.1/3.1.3(g) risk; Stripe-billed owners can promote on Android
+            (isApplePayment || !isIosDevice)
           ? "promote"
           : null;
+  /** Explains the missing Promote card; doesn't point to buying elsewhere (App Store) */
+  const showPromoteIosNote =
+    !!subscription &&
+    isRenewing &&
+    isIosDevice &&
+    !isApplePayment &&
+    !hasPromotion &&
+    !promotionPending &&
+    !promotionStartsPending;
+  // Not paying for the add-on yet: keep it out of "Current total"
+  const breakdownAddOns = promotionStartsPending ? [] : activeAddOns;
+  /** Removal pending: the total stays until the period ends, then this price */
+  const showPriceDropRows =
+    isRenewing && promotionPending && !!renewalPriceText;
+  /**
+   * Apple can bill in local currency (PKR...) but plan and add-on prices only
+   * come in USD, so never show dollars to those owners. With no pending change
+   * the renewal price IS today's price; otherwise today's price is unknown.
+   */
+  const localCurrencyBilling =
+    isApplePayment &&
+    !!subscription?.renewalCurrency &&
+    subscription.renewalCurrency.toUpperCase() !== "USD";
+  const localCurrentPrice =
+    localCurrencyBilling && !promotionPending && !subscription?.pendingPlanName
+      ? renewalPriceText
+      : null;
+  const bigPriceText = localCurrencyBilling ? localCurrentPrice : basePriceText;
+  const totalRowText = localCurrencyBilling
+    ? localCurrentPrice
+    : currentTotalText;
 
   /** Manage plan rows — what each one shows depends on who bills the plan */
   const manageRows = (() => {
@@ -1466,7 +1805,9 @@ export default function SubscriptionScreen() {
             key: "card",
             icon: "credit-card",
             title: t("changePaymentMethod"),
-            text: cardLabel ?? t("changePaymentMethodDesc"),
+            text: paymentFailed
+              ? t("paymentFailedUpdateCard")
+              : (cardLabel ?? t("changePaymentMethodDesc")),
             onPress: handleChangeCard,
           },
     );
@@ -1655,7 +1996,7 @@ export default function SubscriptionScreen() {
           {/* Header Card with Gradient */}
           <View style={styles.headerCard}>
             <LinearGradient
-              colors={[theme.darkGreen, theme.darkGreenLight]}
+              colors={[theme.darkGreen, theme.darkGreen]}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={styles.headerGradient}
@@ -1664,51 +2005,146 @@ export default function SubscriptionScreen() {
                 <Text style={[styles.planName, styles.planNameRow]}>
                   {subscription.subscriptionPlan}
                 </Text>
-                <View style={styles.statusBadge}>
-                  <Text style={styles.statusText}>{statusBadgeLabel}</Text>
+                <View
+                  style={[
+                    styles.statusBadge,
+                    paymentFailed && styles.statusBadgeFailed,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.statusText,
+                      paymentFailed && styles.statusTextFailed,
+                    ]}
+                  >
+                    {statusBadgeLabel}
+                  </Text>
                 </View>
               </View>
-              {activeAddOns.length > 0 ? (
+              {breakdownAddOns.length > 0 ? (
                 <View style={styles.breakdown}>
                   <View style={styles.addOnRow}>
-                    <Text style={styles.addOnName}>{t("basePlanLabel")}</Text>
-                    <Text style={styles.addOnPrice}>
-                      {t("pricePerMonth", { price: basePriceText })}
+                    {/* Client 11-05: "Pro plan" for Business, "Solo plan" for Solo */}
+                    <Text style={styles.addOnName}>
+                      {/solo/i.test(subscription.subscriptionPlan ?? "")
+                        ? t("soloPlanLabel")
+                        : t("proPlanLabel")}
                     </Text>
-                  </View>
-                  {activeAddOns.map((service) => (
-                    <View key={service.id} style={styles.addOnRow}>
-                      <Text style={styles.addOnName}>{service.name}</Text>
+                    {localCurrencyBilling ? null : (
                       <Text style={styles.addOnPrice}>
-                        {t("pricePerMonth", {
-                          price:
-                            formatMoney(service.price, "USD") ??
-                            `$${service.price}`,
-                        })}
+                        {t("pricePerMonth", { price: basePriceText })}
                       </Text>
+                    )}
+                  </View>
+                  {breakdownAddOns.map((service) => (
+                    <View key={service.id} style={styles.addOnRow}>
+                      <Text style={styles.addOnName}>
+                        {/* Business add-on = the Deals promotion (sample: "Promotion") */}
+                        {subscription.hasFeaturedAddOn &&
+                        breakdownAddOns.length === 1
+                          ? t("promotionLineLabel")
+                          : service.name}
+                      </Text>
+                      {localCurrencyBilling ? null : (
+                        <Text style={styles.addOnPrice}>
+                          {t("pricePerMonth", {
+                            price:
+                              formatMoney(service.price, "USD") ??
+                              `$${service.price}`,
+                          })}
+                        </Text>
+                      )}
                     </View>
                   ))}
-                  {promotionPending && isRenewing && (
+                  {showPriceDropRows ? (
                     <Text style={styles.addOnNote}>
-                      {t("promotionEndsShort", { date: promotionEndDate })}
+                      {t("promotionEndsShort", { date: promotionEndShort })}
                     </Text>
-                  )}
-                  <View style={styles.addOnDivider} />
-                  <View style={[styles.addOnRow, styles.totalRow]}>
-                    <Text style={styles.totalLabel}>
-                      {t("currentTotalLabel")}
-                    </Text>
-                    <Text style={styles.totalLabel}>
-                      {t("pricePerMonth", { price: currentTotalText })}
-                    </Text>
-                  </View>
+                  ) : null}
+                  {totalRowText || showPriceDropRows ? (
+                    <View style={styles.breakdownDivider} />
+                  ) : null}
+                  {totalRowText ? (
+                    <View style={[styles.addOnRow, styles.totalRow]}>
+                      <Text style={styles.totalLabel}>
+                        {t("currentTotalLabel")}
+                      </Text>
+                      <Text style={styles.totalLabel}>
+                        {t("pricePerMonth", { price: totalRowText })}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {/* Client 11-06: show the lower price right under the total */}
+                  {showPriceDropRows ? (
+                    <View style={[styles.addOnRow, styles.nextTotalRow]}>
+                      <Text style={styles.nextTotalText}>
+                        {t("fromDateLabel", { date: promotionEndShort })}
+                      </Text>
+                      <Text style={styles.nextTotalText}>
+                        {t("pricePerMonth", { price: renewalPriceText })}
+                      </Text>
+                    </View>
+                  ) : null}
                 </View>
-              ) : (
+              ) : bigPriceText ? (
                 <View style={styles.planPriceContainer}>
-                  <Text style={styles.planPrice}>{basePriceText}</Text>
-                  <Text style={styles.pricePeriod}>{t("perMonth")}</Text>
+                  {/* Sample: small "$", big "60", then "/month" */}
+                  <Text style={styles.currencySymbol}>
+                    {bigPriceText.match(/^[^\d]*/)?.[0]?.trim()}
+                  </Text>
+                  <Text style={styles.planPrice}>
+                    {bigPriceText.replace(/^[^\d]*/, "")}
+                  </Text>
+                  <Text style={styles.pricePeriod}>{t("perMonthCompact")}</Text>
                 </View>
-              )}
+              ) : null}
+
+              {/* Client 11-05: what the plan includes, inside the plan card */}
+              {/* Closed by default; tap the heading row to open (client 11-05) */}
+              {planInfo.intro || planInfo.items.length > 0 ? (
+                <View style={styles.includesBlock}>
+                  <TouchableOpacity
+                    onPress={() => setIncludesExpanded((v) => !v)}
+                    style={styles.includesHeader}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: includesExpanded }}
+                  >
+                    <Text style={styles.includesTitle}>
+                      {t("whatsIncluded")}
+                    </Text>
+                    <Feather
+                      name={includesExpanded ? "chevron-up" : "chevron-down"}
+                      size={iconScale(20)}
+                      color={theme.goldenBuy}
+                    />
+                  </TouchableOpacity>
+                  {includesExpanded ? (
+                    <View style={styles.includesBody}>
+                      {planInfo.intro ? (
+                        <Text style={styles.includesIntro}>
+                          {planInfo.intro}
+                        </Text>
+                      ) : null}
+                      {planInfo.items.map((item, index) => (
+                        <View
+                          key={`${index}-${item}`}
+                          style={styles.includesRow}
+                        >
+                          <View style={styles.includesCheck}>
+                            <Feather
+                              name="check"
+                              size={iconScale(12)}
+                              color={theme.darkGreen}
+                            />
+                          </View>
+                          <Text style={styles.includesText}>{item}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
             </LinearGradient>
           </View>
 
@@ -1716,18 +2152,24 @@ export default function SubscriptionScreen() {
           {showPendingNotice && (
             <View style={styles.noticeCard}>
               <View style={styles.noticeTop}>
-                <View style={styles.goldIconTile}>
-                  <Feather
-                    name="calendar"
-                    size={iconScale(20)}
-                    color={theme.orangeBrownText}
+                <View style={[styles.goldIconTile, styles.goldIconTileNotice]}>
+                  <MaterialCommunityIcons
+                    name="calendar-month-outline"
+                    size={iconScale(22)}
+                    color={theme.apptGoldAccent}
                   />
                 </View>
                 <View style={styles.flexCopy}>
                   <Text style={styles.noticeTitle}>
                     {subscription.pendingPlanName
                       ? t("planChangeScheduledTitle")
-                      : t("promotionEndsCardTitle", { date: promotionEndDate })}
+                      : promotionStartsPending
+                        ? t("promotionStartsCardTitle", {
+                            date: formatShortDate(subscription.nextPaymentDate),
+                          })
+                        : t("promotionEndsCardTitle", {
+                            date: promotionEndShort,
+                          })}
                   </Text>
                   {subscription.pendingPlanName ? (
                     pendingChangeLines.map((line) => (
@@ -1735,10 +2177,14 @@ export default function SubscriptionScreen() {
                         {line}
                       </Text>
                     ))
+                  ) : promotionStartsPending ? (
+                    <Text style={styles.noticeText}>
+                      {t("promotionStartsCardBody")}
+                    </Text>
                   ) : (
                     <Text style={styles.noticeText}>
                       {t("promotionEndsCardBody", {
-                        plan: subscription.subscriptionPlan,
+                        plan: planShortName,
                         price: renewalPriceText ?? basePriceText,
                       })}
                     </Text>
@@ -1750,7 +2196,7 @@ export default function SubscriptionScreen() {
                   <View style={styles.noticeDivider} />
                   <Text style={styles.noticeFooter}>
                     {t("nextRenewalLine", {
-                      date: formatTrialEndDate(subscription.nextPaymentDate),
+                      date: formatShortDate(subscription.nextPaymentDate),
                       price: renewalPriceText,
                     })}
                   </Text>
@@ -1768,11 +2214,19 @@ export default function SubscriptionScreen() {
             >
               <View style={styles.noticeTop}>
                 <View style={styles.goldIconTile}>
-                  <Feather
-                    name={promoCardMode === "keep" ? "volume-2" : "tag"}
-                    size={iconScale(20)}
-                    color={theme.orangeBrownText}
-                  />
+                  {promoCardMode === "keep" ? (
+                    <Ionicons
+                      name="megaphone-outline"
+                      size={iconScale(22)}
+                      color={theme.darkGreen}
+                    />
+                  ) : (
+                    <Feather
+                      name="tag"
+                      size={iconScale(20)}
+                      color={theme.darkGreen}
+                    />
+                  )}
                 </View>
                 <View style={styles.flexCopy}>
                   <Text style={styles.promoTitle}>
@@ -1806,6 +2260,7 @@ export default function SubscriptionScreen() {
                 backgroundColor={theme.bookNowButton}
                 textColor={theme.darkGreen}
                 containerStyle={styles.promoButton}
+                textStyle={styles.promoButtonText}
               />
               {isApplePayment ? (
                 <Text style={styles.promoFootnote}>
@@ -1843,8 +2298,8 @@ export default function SubscriptionScreen() {
                 <View style={styles.manageRowIcon}>
                   <Feather
                     name={row.icon}
-                    size={moderateWidthScale(18)}
-                    color={theme.darkGreenLight}
+                    size={moderateWidthScale(20)}
+                    color={theme.darkGreen}
                   />
                 </View>
                 <View style={styles.manageRowCopy}>
@@ -1856,8 +2311,8 @@ export default function SubscriptionScreen() {
                 {row.onPress ? (
                   <Feather
                     name="chevron-right"
-                    size={moderateWidthScale(18)}
-                    color={theme.lightGreen}
+                    size={moderateWidthScale(20)}
+                    color={theme.darkGreen}
                   />
                 ) : null}
               </>
@@ -1883,114 +2338,118 @@ export default function SubscriptionScreen() {
           {/* Subscription Details */}
           <View style={styles.infoSection}>
             <Text style={styles.sectionTitle}>{t("subscriptionDetails")}</Text>
-            <View style={styles.infoCard}>
-              <View style={styles.infoRow}>
-                <View style={styles.infoIconContainer}>
-                  <Feather
-                    name="calendar"
-                    size={moderateWidthScale(20)}
-                    color={theme.darkGreenLight}
-                  />
+            <View style={styles.detailsCard}>
+              {/* Current billing period (client 11-05): last payment ●━━━○
+                  renews on. Status + payment method already show above. */}
+              <View style={styles.periodHeader}>
+                <Text style={styles.periodTitle}>
+                  {isTrialing
+                    ? t("trialPeriodTitle")
+                    : t("currentBillingPeriod")}
+                </Text>
+                {remainingDays != null ? (
+                  <View style={styles.daysChip}>
+                    <Text style={styles.daysChipText}>
+                      {t("daysLeftCount", { count: remainingDays })}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+              {periodProgress != null ? (
+                <View
+                  style={styles.timelineBar}
+                  accessibilityRole="progressbar"
+                  accessibilityValue={{
+                    min: 0,
+                    max: 100,
+                    now: Math.round(periodProgress * 100),
+                  }}
+                >
+                  <View style={styles.timelineDotStart} />
+                  <View style={styles.progressTrack}>
+                    <View
+                      style={[
+                        styles.progressFill,
+                        { width: `${Math.round(periodProgress * 100)}%` },
+                      ]}
+                    />
+                  </View>
+                  <View style={styles.timelineDotEnd} />
                 </View>
-                <View style={styles.infoContent}>
-                  <Text style={styles.infoLabel}>{t("daysRemaining")}</Text>
-                  <Text style={styles.infoValue}>
-                    {remainingDays ?? t("notAvailable")}
+              ) : null}
+              <View style={styles.timelineDates}>
+                <View style={styles.flexCopy}>
+                  <Text style={styles.detailLabel}>{periodStartLabel}</Text>
+                  <Text style={styles.timelineDate}>
+                    {periodStart
+                      ? formatShortDate(periodStart.format("YYYY-MM-DD"))
+                      : t("notAvailable")}
+                  </Text>
+                </View>
+                <View style={styles.flexCopy}>
+                  <Text style={[styles.detailLabel, styles.textEnd]}>
+                    {periodEndLabel}
+                  </Text>
+                  <Text style={[styles.timelineDate, styles.textEnd]}>
+                    {dateDisplay?.date
+                      ? formatShortDate(dateDisplay.date)
+                      : t("notAvailable")}
                   </Text>
                 </View>
               </View>
-              <View style={styles.divider} />
-              <View style={styles.infoRow}>
-                <View style={styles.infoIconContainer}>
-                  <Feather
-                    name="clock"
-                    size={moderateWidthScale(20)}
-                    color={theme.darkGreenLight}
-                  />
-                </View>
-                <View style={styles.infoContent}>
-                  <Text style={styles.infoLabel}>
-                    {isTrialing ? t("trialStarted") : t("subscriptionStarted")}
-                  </Text>
-                  <Text style={styles.infoValue}>
-                    {formatTrialEndDate(
-                      (isTrialing
-                        ? subscription.trialStartsAt
-                        : subscription.createdAt) || subscription.createdAt,
-                    ) || t("notAvailable")}
-                  </Text>
-                </View>
-              </View>
-              <View style={styles.divider} />
-              <View style={styles.infoRow}>
-                <View style={styles.infoIconContainer}>
-                  <Feather
-                    name="calendar"
-                    size={moderateWidthScale(20)}
-                    color={theme.darkGreenLight}
-                  />
-                </View>
-                <View style={styles.infoContent}>
-                  <Text style={styles.infoLabel}>{dateLabel}</Text>
-                  <Text style={styles.infoValue}>{formattedScheduleDate}</Text>
-                </View>
-              </View>
-            </View>
-            <View style={styles.paymentProviderRow}>
-              <View style={styles.infoIconContainer}>
-                <Feather
-                  name="check-circle"
-                  size={moderateWidthScale(20)}
-                  color={theme.darkGreenLight}
-                />
-              </View>
-              <View style={styles.paymentProviderContent}>
-                <Text style={styles.paymentProviderLabel}>
-                  {isTrialing ? t("trialStatus") : t("subscriptionStatus")}
-                </Text>
-                <Text style={styles.paymentProviderValue}>
-                  {getDisplayStatus(subscription.stripeStatus) ||
-                    t("notAvailable")}
-                </Text>
-              </View>
-            </View>
-            <View style={styles.paymentProviderRow}>
-              <View style={styles.infoIconContainer}>
-                <Feather
-                  name={isApplePayment ? "smartphone" : "credit-card"}
-                  size={moderateWidthScale(20)}
-                  color={theme.darkGreenLight}
-                />
-              </View>
-              <View style={styles.paymentProviderContent}>
-                <Text style={styles.paymentProviderLabel}>
-                  {t("paymentProvider")}
-                </Text>
-                <Text style={styles.paymentProviderValue}>
-                  {getPaymentProviderLabel(subscription.paymentProvider)}
-                  {!isApplePayment && cardLabel ? ` · ${cardLabel}` : ""}
-                </Text>
-              </View>
-            </View>
-            {subscription.subscriptionPlanDescription ? (
-              <View style={styles.paymentProviderRow}>
-                <View style={styles.infoIconContainer}>
+              {/* Trial: no charge yet, and how to avoid it (11-06). The start
+                  date is already on the timeline, so no "Subscribed since" here. */}
+              {isTrialing ? (
+                <View style={styles.trialNote}>
                   <Feather
                     name="info"
-                    size={moderateWidthScale(20)}
-                    color={theme.darkGreenLight}
+                    size={iconScale(18)}
+                    color={theme.darkGreen}
                   />
+                  <View style={styles.flexCopy}>
+                    <Text style={styles.trialNoteTitle}>
+                      {trialDays
+                        ? t("trialActiveTitleDays", { days: trialDays })
+                        : t("trialActiveTitle")}
+                    </Text>
+                    <Text style={styles.trialNoteText}>
+                      {renewalPriceText
+                        ? t("trialFirstPayment", {
+                            price: renewalPriceText,
+                            date: formatShortDate(subscription.trialEndsAt),
+                          })
+                        : t("trialFirstPaymentNoPrice", {
+                            date: formatShortDate(subscription.trialEndsAt),
+                          })}
+                    </Text>
+                    <Text style={styles.trialNoteText}>
+                      {isApplePayment
+                        ? t("trialCancelBeforeApple")
+                        : t("trialCancelBefore")}
+                    </Text>
+                  </View>
                 </View>
-                <View style={styles.paymentProviderContent}>
-                  <Text style={styles.paymentProviderLabel}>
-                    {subscription.subscriptionPlan}
-                  </Text>
-                  <Text style={styles.manageRowText}>
-                    {capitalizeFirstLetter(
-                      subscription.subscriptionPlanDescription,
-                    )}
+              ) : subscribedSinceText ? (
+                <View style={styles.sinceRow}>
+                  <Feather
+                    name="calendar"
+                    size={iconScale(15)}
+                    color={theme.textMuted}
+                  />
+                  <Text style={styles.sinceText}>
+                    {t("subscribedSince", { date: subscribedSinceText })}
                   </Text>
                 </View>
+              ) : null}
+            </View>
+            {showPromoteIosNote ? (
+              <View style={styles.promoteIosNote}>
+                <Feather
+                  name="info"
+                  size={iconScale(15)}
+                  color={theme.textMuted}
+                />
+                <Text style={styles.sinceText}>{t("promoteIosNote")}</Text>
               </View>
             ) : null}
           </View>
@@ -2119,6 +2578,7 @@ export default function SubscriptionScreen() {
       />
       <RemovePromotionConfirmModal
         visible={removePromotionVisible}
+        notStarted={promotionStartsPending}
         endDate={formatTrialEndDate(subscription?.nextPaymentDate ?? null)}
         basePrice={
           formatMoney(subscription?.subscriptionPlanPrice, "USD") ??
@@ -2133,7 +2593,12 @@ export default function SubscriptionScreen() {
         endDate=""
         basePrice={basePriceText}
         promotionPrice={promotionPriceText}
-        totalWithPromotion={totalWithPromotionText}
+        isTrial={isTrialing}
+        startDate={formatTrialEndDate(
+          (isTrialing
+            ? subscription?.trialEndsAt
+            : subscription?.nextPaymentDate) ?? null,
+        )}
         onClose={() => setPromoteVisible(false)}
         onConfirm={handleConfirmPromote}
       />

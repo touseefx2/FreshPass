@@ -36,6 +36,13 @@ export const themes = {
     darkGreen15: "rgba(40, 54, 24, 0.15)",
     goldenBuy: "#E5C872",
     orangeBrown: "#DDA15E",
+    // Gold frame reminders: neon ring measured from the client sample (11-06).
+    // Outside → in: bloom, shine line, gold rim, amber core, peach inner line.
+    goldGlow: "rgba(255, 184, 48, 0.9)",
+    goldGlowShine: "rgba(255, 252, 236, 1)",
+    goldGlowRim: "#F5C35C",
+    goldGlowBorder: "#E27F1E",
+    goldGlowInner: "#F8C792",
     orangeBrown30: "rgba(221, 161, 94, 0.3)",
     orangeBrown015: "rgba(175, 138, 37, 0.15)",
     orangeBrown01: "rgba(188, 108, 37, 0.1)",
@@ -105,6 +112,20 @@ export const themes = {
     // Staff Overview card: soft photo panel + avatar disc
     staffPhotoPanel: "#EEEEE7",
     staffAvatarDisc: "#DFDFD7",
+    // Manage Subscription (client sample 11-05): body text, gold outline,
+    // cream notice + tile, card-updated success card
+    textMuted: "rgba(40, 54, 24, 0.85)",
+    goldBorder: "#C9A548",
+    noticeCream: "#FCF5DE",
+    tileGoldCream: "#F9EDCC",
+    successCardBg: "#F4F7E6",
+    successCardBorder: "#BAC6A6",
+    successCheck: "#789C38",
+    // Gold text on tileGoldCream (≈5.5:1) and solid pale red pill on the green card
+    goldTextDark: "#6E5810",
+    lightRedSolid: "#F8DEDB",
+    // Stripe brand word in "Secure payment powered by Stripe" (Master Classes publish)
+    stripePurple: "#635BFF",
   },
   dark: {},
   blue: {},

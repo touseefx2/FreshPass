@@ -19,6 +19,7 @@ import {
 } from "@/src/theme/dimensions";
 import BuyBusinessPlanModal from "@/src/components/BuyBusinessPlanModal";
 import { useHiringPlanGate } from "@/src/hooks/useHiringPlanGate";
+import { useDealsPlanGate } from "@/src/hooks/useDealsPlanGate";
 import DashboardHeader from "@/src/components/DashboardHeader";
 import { MaterialIcons, MaterialCommunityIcons, Entypo } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
@@ -33,9 +34,13 @@ import {
 } from "@/src/state/slices/generalSlice";
 import {
   isBusinessSubscriptionActive,
+  isSoloSubscription,
   usesSoloProfileLayout,
 } from "@/src/state/slices/userSlice";
 import SoloProfileView from "@/src/components/SoloProfileView";
+import BusinessManagementGrid from "@/src/components/BusinessManagementGrid";
+import AppImage from "@/src/components/AppImage";
+import { resolveApiImageUrl } from "@/src/utils/media";
 
 const CARD_WIDTH_PERCENT = "48%";
 
@@ -49,7 +54,6 @@ const SOLO_BUSINESS_ROUTES: Record<string, string> = {
   orders: "orders",
   hiring: "jobPosts",
   socialMedia: "socialMedia",
-  cancellationPolicy: "cancellationPolicy",
   team: "team",
 };
 
@@ -198,6 +202,7 @@ function ProfileNavCard({
   iconName,
   iconFamily = "material",
   iconVariant,
+  avatarUri,
   onPress,
   theme,
   styles,
@@ -205,6 +210,8 @@ function ProfileNavCard({
   title: string;
   subtitle: string;
   badgeText?: string;
+  /** Profile photo instead of the icon tile, when the user has one */
+  avatarUri?: string | null;
   iconName: string;
   iconFamily?: IconFamily;
   iconVariant: IconVariant;
@@ -256,48 +263,52 @@ function ProfileNavCard({
           ]}
         >
           <View style={[styles.navCardFace, { borderRadius: radius }]}>
-            <View
-              style={[
-                styles.iconWrap,
-                { backgroundColor: iconBg },
-                iconVariant === "cream" && styles.iconWrapCream,
-              ]}
-            >
-              {iconFamily === "community" ? (
-                <MaterialCommunityIcons
-                  name={
-                    iconName as React.ComponentProps<
-                      typeof MaterialCommunityIcons
-                    >["name"]
-                  }
-                  size={iconSize}
-                  color={iconColor}
-                />
-              ) : (
-                <MaterialIcons
-                  name={
-                    iconName as React.ComponentProps<
-                      typeof MaterialIcons
-                    >["name"]
-                  }
-                  size={iconSize}
-                  color={iconColor}
-                />
-              )}
-            </View>
+            {avatarUri ? (
+              <AppImage uri={avatarUri} style={styles.navCardAvatar} />
+            ) : (
+              <View
+                style={[
+                  styles.iconWrap,
+                  { backgroundColor: iconBg },
+                  iconVariant === "cream" && styles.iconWrapCream,
+                ]}
+              >
+                {iconFamily === "community" ? (
+                  <MaterialCommunityIcons
+                    name={
+                      iconName as React.ComponentProps<
+                        typeof MaterialCommunityIcons
+                      >["name"]
+                    }
+                    size={iconSize}
+                    color={iconColor}
+                  />
+                ) : (
+                  <MaterialIcons
+                    name={
+                      iconName as React.ComponentProps<
+                        typeof MaterialIcons
+                      >["name"]
+                    }
+                    size={iconSize}
+                    color={iconColor}
+                  />
+                )}
+              </View>
+            )}
 
             <View style={styles.navCardTextBlock}>
               <Text style={styles.navCardTitle} numberOfLines={1}>
                 {title}
+              </Text>
+              <Text style={styles.navCardSubtitle} numberOfLines={2}>
+                {subtitle}
               </Text>
               {badgeText ? (
                 <View style={styles.ownerBadge}>
                   <Text style={styles.ownerBadgeText}>{badgeText}</Text>
                 </View>
               ) : null}
-              <Text style={styles.navCardSubtitle} numberOfLines={2}>
-                {subtitle}
-              </Text>
             </View>
 
             <Entypo
@@ -608,6 +619,18 @@ const createStyles = (theme: Theme) =>
       fontFamily: fonts.fontBold,
       color: theme.darkGreen,
     },
+    sectionHeaderSubtitle: {
+      marginTop: moderateHeightScale(2),
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontRegular,
+      color: theme.lightGreen5,
+    },
+    navCardAvatar: {
+      width: moderateWidthScale(60),
+      height: moderateWidthScale(60),
+      borderRadius: moderateWidthScale(30),
+      overflow: "hidden",
+    },
     settingsListBlock: {
       gap: moderateHeightScale(8),
     },
@@ -672,6 +695,7 @@ export default function AccountScreen() {
   const { showBanner } = useNotificationContext();
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [buyPlanModalVisible, setBuyPlanModalVisible] = useState(false);
+  const [affiliationPlanVisible, setAffiliationPlanVisible] = useState(false);
 
   const user = useAppSelector((state) => state.user);
   const userRole = user.userRole;
@@ -682,6 +706,7 @@ export default function AccountScreen() {
   const businessStatus = useAppSelector((state) => state.user.businessStatus);
 
   const { ensureCanHire, planModals: hiringPlanModals } = useHiringPlanGate();
+  const { ensureCanPostDeals, planModal: dealsPlanModal } = useDealsPlanGate();
 
   const handleViewPlans = useCallback(() => {
     setBuyPlanModalVisible(false);
@@ -803,6 +828,8 @@ export default function AccountScreen() {
       router.push("/(main)/marketplace/saved" as any);
     } else if (key === "myJobApplications") {
       router.push("/(main)/jobs/myApplications" as any);
+    } else if (key === "myClasses") {
+      router.push("/(main)/classes/myClasses" as any);
     } else if (key === "myLooks") {
       router.push("/(main)/myLooks");
     } else if (key === "following") {
@@ -829,6 +856,20 @@ export default function AccountScreen() {
       );
     } else if (key === "hiring" && !ensureCanHire()) {
       return;
+    } else if (key === "affiliation") {
+      // Solo plan links to a shop (Edit Profile). No plan: ask for one first;
+      // a Business plan gets the host side (Affiliation requests) instead.
+      if (!isSoloSubscription(businessStatus)) {
+        setAffiliationPlanVisible(true);
+        return;
+      }
+      router.push({
+        pathname: "/(main)/dashboard/(account)/(profile)/editProfile",
+        params: { focus: "barbershop" },
+      } as any);
+    } else if (key === "myDeals") {
+      // Deals need a plan (user 11-05): the row stays, a tap asks for one
+      if (ensureCanPostDeals()) router.push("/(main)/myDeals" as any);
     } else if (key in SOLO_BUSINESS_ROUTES) {
       router.push(
         `/(main)/dashboard/(account)/(businessProfileSettings)/${SOLO_BUSINESS_ROUTES[key]}` as any,
@@ -888,6 +929,8 @@ export default function AccountScreen() {
         return { name: "favorite-border", family: "material" };
       case "myJobApplications":
         return { name: "work-outline", family: "material" };
+      case "myClasses":
+        return { name: "school-outline", family: "community" };
       case "myLooks":
         return { name: "bookmark", family: "material" };
       case "following":
@@ -928,6 +971,17 @@ export default function AccountScreen() {
           onViewPlans={handleViewPlans}
         />
         {hiringPlanModals}
+        {dealsPlanModal}
+        <BuyBusinessPlanModal
+          visible={affiliationPlanVisible}
+          onClose={() => setAffiliationPlanVisible(false)}
+          onViewPlans={() => {
+            setAffiliationPlanVisible(false);
+            dispatch(setBusinessPlansModalVisible(true));
+          }}
+          subtitle={t("buyPlanAffiliationSubtitle")}
+          message={t("buyPlanBeforeAffiliation")}
+        />
       </View>
     );
   }
@@ -980,28 +1034,33 @@ export default function AccountScreen() {
             <Text style={styles.subtitle}>{t("profilePageSubtitle")}</Text>
           </View>
 
-          {/* Two big nav cards */}
+          {/* Barber profile card */}
           <View style={styles.navCardsBlock}>
             <ProfileNavCard
               title={t("myBarberProfile")}
-              subtitle={t("barberProfileSubtitle")}
+              subtitle={user.business_name || t("barberProfileSubtitle")}
               badgeText={t("owner")}
               iconName="person"
               iconVariant="dark"
+              avatarUri={resolveApiImageUrl(user.profile_image_url)}
               onPress={() => handleRowPress("barberProfile")}
               theme={theme}
               styles={styles}
             />
-            <ProfileNavCard
-              title={t("businessManagement")}
-              subtitle={t("businessManagementSubtitle")}
-              iconName="storefront"
-              iconVariant="accent"
-              onPress={() => handleRowPress("business")}
-              theme={theme}
-              styles={styles}
-            />
           </View>
+
+          {/* Business Management: every item right on this page (client PDF) */}
+          <View style={styles.sectionHeaderBlock}>
+            <Text style={styles.sectionHeaderText} accessibilityRole="header">
+              {t("businessManagement")}
+            </Text>
+            <Text style={styles.sectionHeaderSubtitle}>
+              {t("bmSubtitle")}
+            </Text>
+          </View>
+          <BusinessManagementGrid
+            horizontalPadding={moderateWidthScale(16)}
+          />
 
           {/* Account settings section */}
           <View style={styles.sectionHeaderBlock}>
@@ -1089,6 +1148,10 @@ export default function AccountScreen() {
     ...(isCustomer && !isGuest
       ? [{ key: "myJobApplications", title: t("jobMyApplications") }]
       : []),
+    // Master classes the customer paid a seat for
+    ...(isCustomer && !isGuest
+      ? [{ key: "myClasses", title: t("mcMyClasses") }]
+      : []),
     ...(isCustomer
       ? [{ key: "subscriptions", title: t("memberships") }]
       : []),
@@ -1131,6 +1194,15 @@ export default function AccountScreen() {
           {rows.map((row, index) => {
             const isDelete = row.key === "delete";
             const iconMeta = getIconMeta(row.key);
+            // "My classes" is skipped in the colour cycle so the rows after
+            // it keep the icon colours they had before it was added
+            const classesBefore = rows
+              .slice(0, index)
+              .filter((r) => r.key === "myClasses").length;
+            const variantIndex =
+              row.key === "myClasses"
+                ? index - classesBefore + 1
+                : index - classesBefore;
             return (
               <ProfileSettingCard
                 key={row.key}
@@ -1143,7 +1215,7 @@ export default function AccountScreen() {
                 loading={isDelete && deleteLoading}
                 theme={theme}
                 styles={styles}
-                iconVariant={getIconVariant(index)}
+                iconVariant={getIconVariant(variantIndex)}
               />
             );
           })}

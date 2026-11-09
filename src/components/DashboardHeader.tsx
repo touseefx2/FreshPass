@@ -1,10 +1,19 @@
-import React, { useMemo, useCallback, memo } from "react";
+import React, {
+  useMemo,
+  useCallback,
+  memo,
+  useEffect,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import {
   StyleSheet,
   Text,
   View,
   TouchableOpacity,
   Image,
+  ScrollView,
+  useWindowDimensions,
 } from "react-native";
 import AppImage from "@/src/components/AppImage";
 import { useRouter } from "expo-router";
@@ -23,18 +32,41 @@ import {
   widthScale,
 } from "@/src/theme/dimensions";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Animated, { LinearTransition } from "react-native-reanimated";
 import { IMAGES } from "../constant/images";
 import { Feather } from "@expo/vector-icons";
 import { resolveApiImageUrl } from "@/src/utils/media";
 import ModeSwitchLogo from "@/src/components/ModeSwitchLogo";
+import { openBusinessSettingsScreen } from "@/src/utils/navigation";
 import { useBusinessTrialDaysLeft } from "@/src/hooks/useBusinessTrialDaysLeft";
 import GoldFrame from "@/src/components/GoldFrame";
-import { useGoldFrames, type GoldTarget } from "@/src/hooks/useGoldFrames";
+import { useGoldFrames } from "@/src/hooks/useGoldFrames";
+import { markGoldTapped, type GoldTapKey } from "@/src/utils/goldFrames";
 
 const AVATAR_SIZE = 36;
 /** Gold setup bars sit as rounded cards (client-approved sample 11-03) */
 const GOLD_BAR_RADIUS = moderateWidthScale(12);
 
+/**
+ * Which setup banner is on show. Every tab mounts its own header, so this
+ * lives outside the component to keep Home / Profile / Calendar in step.
+ */
+let selectedSetupBanner: string | null = null;
+const setupBannerListeners = new Set<() => void>();
+const setupBannerStore = {
+  get: () => selectedSetupBanner,
+  set: (key: string) => {
+    if (key === selectedSetupBanner) return;
+    selectedSetupBanner = key;
+    setupBannerListeners.forEach((listener) => listener());
+  },
+  subscribe: (listener: () => void) => {
+    setupBannerListeners.add(listener);
+    return () => {
+      setupBannerListeners.delete(listener);
+    };
+  },
+};
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     headerContainer: {
@@ -121,10 +153,6 @@ const createStyles = (theme: Theme) =>
       paddingVertical: moderateHeightScale(10),
       gap: moderateWidthScale(10),
     },
-    actionBannerDivider: {
-      borderTopWidth: 1,
-      borderTopColor: theme.orangeBrown30,
-    },
     actionIconWrap: {
       width: moderateWidthScale(32),
       height: moderateWidthScale(32),
@@ -158,12 +186,38 @@ const createStyles = (theme: Theme) =>
       height: heightScale(36),
       resizeMode: "contain",
     },
-    goldBarFrame: {
-      marginHorizontal: moderateWidthScale(12),
-      marginTop: moderateHeightScale(8),
+    // Setup banners: one card at a time, swipe + honey dots (user 11-05).
+    // The pager clips, so the padding leaves room for the card's gold glow.
+    slide: {
+      paddingHorizontal: moderateWidthScale(14),
+      paddingVertical: moderateHeightScale(12),
     },
-    actionBannerGold: {
+    slideFill: {
+      flexGrow: 1,
+    },
+    slideBanner: {
+      flexGrow: 1,
       borderRadius: GOLD_BAR_RADIUS,
+    },
+    dots: {
+      flexDirection: "row",
+      justifyContent: "center",
+      alignItems: "center",
+      gap: moderateWidthScale(6),
+      marginBottom: moderateHeightScale(4),
+    },
+    // Matches the banner's honey border: rings, the current one a filled pill
+    dot: {
+      width: moderateWidthScale(8),
+      height: moderateWidthScale(8),
+      borderRadius: moderateWidthScale(4),
+      borderWidth: 1.5,
+      borderColor: theme.orangeBrown,
+    },
+    dotActive: {
+      width: moderateWidthScale(22),
+      borderColor: theme.selectCard,
+      backgroundColor: theme.selectCard,
     },
   });
 
@@ -207,7 +261,8 @@ function DashboardHeader() {
     isOnboardedOwner && businessStatus?.has_subscription === false;
 
   // Trial banner clears once tapped (client 10-30); "Choose a plan" stays.
-  // Membership / cancellation policy bars stay until done (gold frame, 11-03).
+  // Membership / cancellation policy bars stay until done; their glow stops
+  // after the first tap (client 11-06).
   // Stripe / Orders cards live in the home scroll (HomeQuickCards).
   // Persisted in dismissedSetupReminders, reset on logout.
   const dismissedReminders = useAppSelector(
@@ -220,32 +275,12 @@ function DashboardHeader() {
   const gold = useGoldFrames();
 
   const handleMembershipSetup = useCallback(() => {
-    router.push("/(main)/dashboard/(account)" as any);
-    setTimeout(() => {
-      router.push(
-        "/(main)/dashboard/(account)/(businessProfileSettings)" as any,
-      );
-      setTimeout(() => {
-        router.push(
-          "/(main)/dashboard/(account)/(businessProfileSettings)/servicesAndMemberships" as any,
-        );
-      }, 5);
-    }, 5);
-  }, [router]);
+    openBusinessSettingsScreen("servicesAndMemberships");
+  }, []);
 
   const handleCancellationPolicySetup = useCallback(() => {
-    router.push("/(main)/dashboard/(account)" as any);
-    setTimeout(() => {
-      router.push(
-        "/(main)/dashboard/(account)/(businessProfileSettings)" as any,
-      );
-      setTimeout(() => {
-        router.push(
-          "/(main)/dashboard/(account)/(businessProfileSettings)/cancellationPolicy" as any,
-        );
-      }, 5);
-    }, 5);
-  }, [router]);
+    openBusinessSettingsScreen("cancellationPolicy");
+  }, []);
 
   const trialDaysLeft = useBusinessTrialDaysLeft(
     isOnboardedOwner && businessStatus?.has_subscription === true,
@@ -255,7 +290,8 @@ function DashboardHeader() {
   const actionBanners = [
     showBusinessSubscriptipn && {
       key: "plan",
-      gold: null as GoldTarget | null,
+      task: null as GoldTapKey | null,
+      glowing: false,
       icon: "briefcase" as const,
       title: t("pleaseBuyBusinessPlan"),
       cta: t("viewBusinessPlans"),
@@ -264,7 +300,8 @@ function DashboardHeader() {
     trialDaysLeft !== null &&
       !dismissedReminders.includes("banner:trial") && {
       key: "trial",
-      gold: null as GoldTarget | null,
+      task: null as GoldTapKey | null,
+      glowing: false,
       icon: "clock" as const,
       title:
         trialDaysLeft === 0
@@ -274,18 +311,20 @@ function DashboardHeader() {
       onPress: clearOnPress("banner:trial", handleTrialPress),
     },
     isOnboardedOwner &&
-      gold.isFramed("membership") && {
+      gold.isPending("membership") && {
         key: "createMembership",
-        gold: "membershipBar" as GoldTarget | null,
+        task: "membership" as GoldTapKey | null,
+        glowing: gold.isFramed("membership"),
         icon: "gift" as const,
         title: t("setupCreateMembership"),
         cta: t("setupCreateMembershipCta"),
         onPress: handleMembershipSetup,
       },
     isOnboardedOwner &&
-      gold.isFramed("cancellationPolicy") && {
+      gold.isPending("cancellationPolicy") && {
         key: "cancellationPolicy",
-        gold: "policyBar" as GoldTarget | null,
+        task: "cancellationPolicy" as GoldTapKey | null,
+        glowing: gold.isFramed("cancellationPolicy"),
         icon: "shield" as const,
         title: t("setupCancellationPolicy"),
         cta: t("setupCancellationPolicyCta"),
@@ -293,72 +332,130 @@ function DashboardHeader() {
       },
   ].filter(Boolean) as {
     key: string;
-    /** Set on bars that stay (gold frame) until the feature is done */
-    gold: GoldTarget | null;
+    /** Gold task the bar stands for: shown until the task is done */
+    task: GoldTapKey | null;
+    /** Setup bars glow until tapped once; plan / trial cards never glow */
+    glowing: boolean;
     icon: "briefcase" | "clock" | "gift" | "shield";
     title: string;
     cta: string;
     onPress: () => void;
   }[];
 
-  const renderBanner = (
-    banner: (typeof actionBanners)[number],
-    index: number,
-  ) => {
-    const isGold = banner.gold != null;
+  // All setup banners share one slot (user 11-05): one card at a time, the
+  // owner swipes (no auto-slide), honey dots below when there are 2+.
+  // Every card has the same gold ring; only untapped setup bars glow.
+  // The card on show is shared by every tab's header, so coming back from a
+  // banner's screen keeps that banner.
+  const { width: screenWidth } = useWindowDimensions();
+  const carouselRef = useRef<ScrollView>(null);
+  const offsetRef = useRef(0);
+  const selectedKey = useSyncExternalStore(
+    setupBannerStore.subscribe,
+    setupBannerStore.get,
+  );
+  const slideCount = actionBanners.length;
+  // A banner that went away (feature done) falls back to the first one
+  const activeSlide = Math.max(
+    0,
+    actionBanners.findIndex((b) => b.key === selectedKey),
+  );
+  const activeOffset = activeSlide * screenWidth;
 
-    const bannerContent = (
-      <TouchableOpacity
-        onPress={banner.onPress}
-        activeOpacity={0.85}
-        accessibilityRole="button"
-        accessibilityLabel={`${banner.title}. ${banner.cta}`}
-      >
-        <View
-          style={[
-            styles.actionBanner,
-            isGold && styles.actionBannerGold,
-            index > 0 && !isGold && styles.actionBannerDivider,
-          ]}
-        >
-          <View style={styles.actionIconWrap}>
-            <Feather
-              name={banner.icon}
-              size={moderateWidthScale(15)}
-              color={theme.white}
-            />
-          </View>
-          <Text style={styles.actionTitle} numberOfLines={2}>
-            {banner.title}
-          </Text>
-          <View style={styles.actionCta}>
-            <Text style={styles.actionCtaText}>{banner.cta}</Text>
-            <Feather
-              name="chevron-right"
-              size={moderateWidthScale(14)}
-              color={theme.white}
-            />
-          </View>
-        </View>
-      </TouchableOpacity>
-    );
+  const syncCarousel = useCallback(() => {
+    if (Math.abs(offsetRef.current - activeOffset) < 1) return;
+    carouselRef.current?.scrollTo({ x: activeOffset, animated: false });
+    offsetRef.current = activeOffset;
+  }, [activeOffset]);
 
-    return isGold ? (
+  // Another tab's header changed the banner, or one was removed
+  useEffect(() => {
+    syncCarousel();
+  }, [syncCarousel, slideCount]);
+
+  const renderSlide = (banner: (typeof actionBanners)[number]) => (
+    <View key={banner.key} style={[styles.slide, { width: screenWidth }]}>
       <GoldFrame
-        key={banner.key}
         framed
-        pulse={gold.pulseTarget === banner.gold}
+        glowing={banner.glowing}
         radius={GOLD_BAR_RADIUS}
-        style={styles.goldBarFrame}
+        borderWidth={1.5}
+        glow="sm"
+        style={styles.slideFill}
       >
-        {bannerContent}
+        <TouchableOpacity
+          onPress={() => {
+            setupBannerStore.set(banner.key);
+            // Membership / policy bars stop glowing once tapped (client 11-06)
+            markGoldTapped(banner.task ?? undefined);
+            banner.onPress();
+          }}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityLabel={`${banner.title}. ${banner.cta}`}
+          style={styles.slideFill}
+        >
+          <View style={[styles.actionBanner, styles.slideBanner]}>
+            <View style={styles.actionIconWrap}>
+              <Feather
+                name={banner.icon}
+                size={moderateWidthScale(15)}
+                color={theme.white}
+              />
+            </View>
+            <Text style={styles.actionTitle} numberOfLines={2}>
+              {banner.title}
+            </Text>
+            <View style={styles.actionCta}>
+              <Text style={styles.actionCtaText}>{banner.cta}</Text>
+              <Feather
+                name="chevron-right"
+                size={moderateWidthScale(14)}
+                color={theme.white}
+              />
+            </View>
+          </View>
+        </TouchableOpacity>
       </GoldFrame>
-    ) : (
-      <React.Fragment key={banner.key}>
-        {bannerContent}
-      </React.Fragment>
-    );
-  };
+    </View>
+  );
+
+  const bannerCarousel = (
+    <View>
+      <ScrollView
+        ref={carouselRef}
+        horizontal
+        pagingEnabled
+        scrollEnabled={slideCount > 1}
+        showsHorizontalScrollIndicator={false}
+        contentOffset={{ x: activeOffset, y: 0 }}
+        onContentSizeChange={() => {
+          // First layout: a fresh header (other tab) opens on the shared one
+          offsetRef.current = -1;
+          syncCarousel();
+        }}
+        onMomentumScrollEnd={(e) => {
+          const x = e.nativeEvent.contentOffset.x;
+          offsetRef.current = x;
+          const key = actionBanners[Math.round(x / screenWidth)]?.key;
+          if (key) setupBannerStore.set(key);
+        }}
+      >
+        {actionBanners.map(renderSlide)}
+      </ScrollView>
+      {slideCount > 1 && (
+        <View style={styles.dots} pointerEvents="none">
+          {actionBanners.map((banner, i) => (
+            <Animated.View
+              key={banner.key}
+              layout={LinearTransition.duration(250)}
+              style={[styles.dot, i === activeSlide && styles.dotActive]}
+            />
+          ))}
+        </View>
+      )}
+    </View>
+  );
 
   const profileButton = (
     <TouchableOpacity
@@ -430,7 +527,7 @@ function DashboardHeader() {
       </View>
       <View style={styles.line} />
 
-      {userRole === "business" && actionBanners.map(renderBanner)}
+      {userRole === "business" && slideCount > 0 && bannerCarousel}
     </View>
   );
 }
