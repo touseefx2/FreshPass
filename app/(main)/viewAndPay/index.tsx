@@ -86,6 +86,17 @@ import {
 } from "@/src/services/tipService";
 import type { ViewAndPay, VisitReceipt } from "@/src/types/afterVisit";
 import { isPaymentsEnabled } from "@/src/utils/paymentsEnabled";
+import { refreshOwnInviteRewardDetails } from "@/src/services/rewardsService";
+import {
+  dollarsToCents,
+  estimateAppointmentReward,
+} from "@/src/utils/rewardMath";
+import RewardBalanceToggle from "@/src/components/rewards/RewardBalanceToggle";
+import {
+  getRewardHold,
+  setRewardHold,
+  subscribeRewardHold,
+} from "@/src/services/rewardHoldMemory";
 
 /**
  * View & Pay — one step at a time after a completed visit:
@@ -222,6 +233,35 @@ export default function ViewAndPayScreen() {
   const [tipText, setTipText] = useState("");
   const [tipError, setTipError] = useState<string | null>(null);
 
+  // Reward balance: pays part of the service price (never the tip).
+  const [useRewardBalance, setUseRewardBalance] = useState(true);
+  // Real split from the payment-sheet response, for the done screen.
+  const [paidRewardSplit, setPaidRewardSplit] = useState<{
+    reward: number;
+    total: number | null;
+  } | null>(null);
+  // Balance held for this screen's last sheet that was closed unpaid. The
+  // server gives it back on the next call, but user details leave it out.
+  // Kept per appointment in rewardHoldMemory so it outlives this screen and
+  // is shared with Appointment Details (same payment sheet).
+  const holdUserId = user.id ?? null;
+  const [heldRewardCents, setHeldRewardCentsState] = useState(() =>
+    getRewardHold(appointmentId, holdUserId),
+  );
+  // Every value saved here is a new sheet's hold (or 0), so its 24h restarts.
+  const setHeldRewardCents = (cents: number) => {
+    setRewardHold(appointmentId, holdUserId, cents);
+    setHeldRewardCentsState(cents > 0 ? cents : 0);
+  };
+  // A hold saved late by Appointment Details (after its refresh) shows here.
+  useEffect(
+    () =>
+      subscribeRewardHold(() =>
+        setHeldRewardCentsState(getRewardHold(appointmentId, holdUserId)),
+      ),
+    [appointmentId, holdUserId],
+  );
+
   // Review
   const [rating, setRating] = useState(0);
   const [comment, setComment] = useState("");
@@ -325,6 +365,15 @@ export default function ViewAndPayScreen() {
       .catch(() => setSuggestions([]));
   }, []);
 
+  useFocusEffect(
+    useCallback(() => {
+      if (user.isGuest) return;
+      // Held reward may have changed on Appointment Details.
+      setHeldRewardCentsState(getRewardHold(appointmentId, holdUserId));
+      void refreshOwnInviteRewardDetails();
+    }, [user.isGuest, appointmentId, holdUserId]),
+  );
+
   // Back on screen (e.g. paid from another device / chat): refresh quietly.
   const hasLoadedOnce = useRef(false);
   useFocusEffect(
@@ -369,8 +418,30 @@ export default function ViewAndPayScreen() {
 
   const tipAmount = tipFromChoice(tipChoice, tipText);
   const amountDue = data?.payment.amountDue ?? 0;
+
+  // Reward balance on the last online pay step. Estimate over the service
+  // price only (never a tip or an old booking tip); card keeps >= $0.50.
+  const rewardBalanceCents =
+    (Number(user.reward_balance_cents) || 0) + heldRewardCents;
+  const canUseRewardBalance =
+    route === "online" && canOnline && !user.isGuest && rewardBalanceCents > 0;
+  const rewardApplied = canUseRewardBalance && useRewardBalance;
+  const rewardServiceBase =
+    data?.payment.serviceAmount ??
+    Math.max(0, amountDue - (data?.payment.bookingTipAmount ?? 0));
+  const rewardEstimate = rewardApplied
+    ? Math.min(
+        estimateAppointmentReward(rewardBalanceCents, rewardServiceBase),
+        Math.max(0, Math.round((amountDue - 0.5) * 100) / 100),
+      )
+    : 0;
+  const showRewardOnStep = (s: Step) =>
+    canUseRewardBalance && step === s && isLastPayStep;
+
   const totalWithTip =
-    amountDue + (tipWithPayment && route === "online" ? (tipAmount ?? 0) : 0);
+    amountDue -
+    rewardEstimate +
+    (tipWithPayment && route === "online" ? (tipAmount ?? 0) : 0);
 
   // ── Back ───────────────────────────────────────────────────────────────
   const previousStep = (): Step | null => {
@@ -490,6 +561,13 @@ export default function ViewAndPayScreen() {
     if (tipWithPayment && !validateTip(true)) return;
     setActionError(null);
     setBusyState(true);
+    const hadHeldReward = heldRewardCents > 0;
+    // Reward on the sheet just made (null until it is made).
+    let sheetRewardCents: number | null = null;
+    // Reward held by a sheet left unpaid; added after the store refresh.
+    let nextHeldCents = 0;
+    // Set once the sheet charged: its reward is spent, never held again.
+    let paidOk = false;
     try {
       // "included": the old booking tip is already in amountDue — no tip_amount.
       const tip =
@@ -497,12 +575,33 @@ export default function ViewAndPayScreen() {
       const sheet = await fetchAppointmentPaymentSheetParams(
         data.appointmentId,
         tip,
+        rewardApplied ? { useRewardBalance: true } : undefined,
       );
+      sheetRewardCents =
+        rewardApplied && sheet.rewardAmount != null && sheet.rewardAmount > 0
+          ? dollarsToCents(sheet.rewardAmount)
+          : 0;
       const paid = await presentSheet({
         ...sheet,
         merchantName: "Fresh Pass",
       });
-      if (!paid) return;
+      if (!paid) {
+        nextHeldCents = sheetRewardCents;
+        return;
+      }
+      paidOk = true;
+      setHeldRewardCents(0);
+      setPaidRewardSplit(
+        sheet.rewardAmount != null && sheet.rewardAmount > 0
+          ? {
+              reward: sheet.rewardAmount,
+              total:
+                typeof sheet.totalAmount === "number"
+                  ? sheet.totalAmount
+                  : null,
+            }
+          : null,
+      );
 
       setConfirmingPayment(true);
       setProcessing(false);
@@ -511,9 +610,19 @@ export default function ViewAndPayScreen() {
       if (result.data) setData(result.data);
       setProcessing(!result.paid);
     } catch (error) {
+      // The sheet was made but could not open: its reward is held. If the
+      // sheet was never made, drop the earlier hold (the refresh shows it).
+      // A failure after the charge (polling) must not re-hold the spent reward.
+      if (sheetRewardCents != null && !paidOk) nextHeldCents = sheetRewardCents;
       setActionError(getApiErrorMessage(error, t("avPaymentFailed")));
     } finally {
       setConfirmingPayment(false);
+      // Held / spent balance changed: refresh first, then add the hold, so it
+      // is never counted twice. If the refresh fails the store still has it.
+      if (rewardApplied || hadHeldReward) {
+        const fresh = await refreshOwnInviteRewardDetails();
+        setHeldRewardCents(fresh ? nextHeldCents : 0);
+      }
       setBusyState(false);
     }
   };
@@ -722,13 +831,42 @@ export default function ViewAndPayScreen() {
             <MoneyRow
               label={t("avAmountDue")}
               value={money(data.payment.amountDue)}
-              total
+              total={!(showRewardOnStep("visit") && rewardEstimate > 0)}
             />
+            {showRewardOnStep("visit") && rewardEstimate > 0 ? (
+              <>
+                {renderRewardLine()}
+                <RowDivider />
+                <MoneyRow
+                  label={t("rwPayCardTotal")}
+                  value={money(totalWithTip)}
+                  total
+                />
+              </>
+            ) : null}
           </>
         ) : null}
       </FlowCard>
     );
   };
+
+  const renderRewardLine = () => (
+    <MoneyRow
+      label={t("rwPayRewardLine")}
+      value={`\u2212${money(rewardEstimate)}`}
+    />
+  );
+
+  const renderRewardToggle = () => (
+    <RewardBalanceToggle
+      value={useRewardBalance}
+      onValueChange={setUseRewardBalance}
+      balanceCents={rewardBalanceCents}
+      appliedAmount={rewardEstimate}
+      variant="light"
+      disabled={busy}
+    />
+  );
 
   const renderTipChooser = (allowNone: boolean, noTipLabel: string) => {
     if (!data) return null;
@@ -789,6 +927,7 @@ export default function ViewAndPayScreen() {
             />
           ) : null}
           {renderVisitCard(true)}
+          {showRewardOnStep("visit") ? renderRewardToggle() : null}
           {nothingToPayHere ? (
             <InfoNote text={t("avCantPayHere", { business: businessName })} />
           ) : paymentsOff ? (
@@ -856,6 +995,26 @@ export default function ViewAndPayScreen() {
               onPress={() => chooseRoute("salon")}
             />
           </View>
+          {showRewardOnStep("method") ? (
+            <>
+              {renderRewardToggle()}
+              {rewardEstimate > 0 ? (
+                <FlowCard style={styles.card}>
+                  <MoneyRow
+                    label={t("avAmountDue")}
+                    value={money(amountDue)}
+                  />
+                  {renderRewardLine()}
+                  <RowDivider />
+                  <MoneyRow
+                    label={t("rwPayCardTotal")}
+                    value={money(totalWithTip)}
+                    total
+                  />
+                </FlowCard>
+              ) : null}
+            </>
+          ) : null}
           {errorNote}
         </ScrollView>
         <FlowFooter
@@ -900,14 +1059,26 @@ export default function ViewAndPayScreen() {
           />
           {renderTipChooser(true, t("avNoTip"))}
           {tipErrorNote}
+          {showRewardOnStep("tip") ? renderRewardToggle() : null}
           <FlowCard style={styles.card}>
             <MoneyRow label={t("avServiceTotal")} value={money(amountDue)} />
+            {showRewardOnStep("tip") && rewardEstimate > 0
+              ? renderRewardLine()
+              : null}
             <MoneyRow
               label={t("avTipLabel")}
               value={money(tipAmount ?? 0)}
             />
             <RowDivider />
-            <MoneyRow label={t("avTotal")} value={money(totalWithTip)} total />
+            <MoneyRow
+              label={
+                showRewardOnStep("tip") && rewardEstimate > 0
+                  ? t("rwPayCardTotal")
+                  : t("avTotal")
+              }
+              value={money(totalWithTip)}
+              total
+            />
           </FlowCard>
           {errorNote}
         </KeyboardAwareScrollView>
@@ -994,9 +1165,20 @@ export default function ViewAndPayScreen() {
         return (
           <SuccessHero
             title={t("avPaidTitle")}
-            amount={money(data.payment.amountPaid ?? data.payment.amountDue)}
+            amount={money(
+              paidRewardSplit?.total ??
+                data.payment.amountPaid ??
+                data.payment.amountDue,
+            )}
             subtitle={t("avPaidTo", { business: businessName })}
-            lines={[paidAt]}
+            lines={[
+              paidAt,
+              paidRewardSplit && !((data.receipt?.rewardAmount ?? 0) > 0)
+                ? t("rwPayRewardUsed", {
+                    amount: money(paidRewardSplit.reward),
+                  })
+                : null,
+            ]}
           />
         );
       case "paid_in_person": {
@@ -1082,6 +1264,13 @@ export default function ViewAndPayScreen() {
             }
           : null;
     const receiptTip = receipt?.tipAmount ?? 0;
+    // Part of the service paid from the reward balance; card = the rest.
+    const receiptReward =
+      receipt && receipt.status !== "covered" ? Number(receipt.rewardAmount) || 0 : 0;
+    const receiptCard =
+      Math.round(
+        Math.max(0, (receipt?.serviceAmount ?? 0) - receiptReward) * 100,
+      ) / 100;
     const receiptTipVia =
       receiptTip > 0 && receipt?.tipMethod && receipt.tipMethod !== receipt.method
         ? receipt.tipMethod === "online"
@@ -1170,6 +1359,15 @@ export default function ViewAndPayScreen() {
                   : money(receipt.serviceAmount)
               }
             />
+            {receiptReward > 0 ? (
+              <>
+                <MoneyRow
+                  label={t("rwPayRewardLine")}
+                  value={`\u2212${money(receiptReward)}`}
+                />
+                <MoneyRow label={t("rwPayCardPaid")} value={money(receiptCard)} />
+              </>
+            ) : null}
             {receiptTip > 0 ? (
               <MoneyRow
                 label={receiptTipVia ? `${t("ckTip")} · ${receiptTipVia}` : t("ckTip")}

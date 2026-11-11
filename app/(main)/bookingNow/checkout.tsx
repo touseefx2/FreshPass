@@ -35,6 +35,12 @@ import {
   useStripeAccount,
 } from "@/src/services/stripeService";
 import { isPaymentsEnabled } from "@/src/utils/paymentsEnabled";
+import { refreshOwnInviteRewardDetails } from "@/src/services/rewardsService";
+import {
+  dollarsToCents,
+  estimateAppointmentReward,
+} from "@/src/utils/rewardMath";
+import RewardBalanceToggle from "@/src/components/rewards/RewardBalanceToggle";
 import { Theme } from "@/src/theme/colors";
 import { fontSize, fonts } from "@/src/theme/fonts";
 import {
@@ -372,6 +378,10 @@ const createStyles = (theme: Theme) =>
       color: theme.darkGreen,
       fontVariant: ["tabular-nums"],
     },
+    ckRewardValue: {
+      color: theme.successGreen,
+      fontFamily: fonts.fontSemiBold,
+    },
     ckPhotos: {
       flexDirection: "row",
       flexWrap: "wrap",
@@ -516,6 +526,20 @@ const createStyles = (theme: Theme) =>
     },
     // Subscription Card (when from subscription booking)
   });
+
+// Reward held by the last appointment sheet closed / failed without paying.
+// Module level so it outlives this screen (editing a step or a refused time
+// closes checkout and opens a new one). The store balance leaves it out; the
+// next checkout call gives it back first, and the server frees it after 24h.
+const HELD_REWARD_TTL_MS = 24 * 60 * 60 * 1000;
+let heldReward: { userId: unknown; cents: number; at: number } | null = null;
+
+const readHeldReward = (userId: unknown): number =>
+  heldReward &&
+  heldReward.userId === userId &&
+  Date.now() - heldReward.at < HELD_REWARD_TTL_MS
+    ? heldReward.cents
+    : 0;
 
 function CheckoutContent() {
   const { colors } = useTheme();
@@ -791,6 +815,42 @@ function CheckoutContent() {
   );
   const isSubscriptionMode = Boolean(
     subscriptionId != null && subscriptionData,
+  );
+
+  // Reward balance (pay-now service bookings only; never tips or memberships).
+  // Held reward (see heldReward) is added back so the retry offers (and
+  // sends) the same balance again.
+  const userId = user.id ?? null;
+  const [heldRewardCents, setHeldRewardCents] = useState(() =>
+    readHeldReward(userId),
+  );
+  // newHold: a new sheet took it now (its 24h starts again)
+  const saveHeldReward = (cents: number, newHold: boolean) => {
+    const at = newHold || !heldReward ? Date.now() : heldReward.at;
+    heldReward = cents > 0 ? { userId, cents, at } : null;
+    setHeldRewardCents(cents > 0 ? cents : 0);
+  };
+  const rewardBalanceCents =
+    (Number(user.reward_balance_cents) || 0) + heldRewardCents;
+  const [useRewardBalance, setUseRewardBalance] = useState(true);
+  const canUseRewardBalance =
+    !isSubscriptionMode &&
+    paymentMethod === "payNow" &&
+    !isGuest &&
+    rewardBalanceCents > 0;
+  const rewardApplied = canUseRewardBalance && useRewardBalance;
+  // Estimate only; the real split comes back from checkout. Card keeps >= $0.50.
+  const rewardEstimate = rewardApplied
+    ? estimateAppointmentReward(rewardBalanceCents, totalPrice)
+    : 0;
+  const cardTotalEstimate = Math.max(0, estimatedTotal - rewardEstimate);
+
+  useFocusEffect(
+    useCallback(() => {
+      if (isGuest) return;
+      setHeldRewardCents(readHeldReward(userId));
+      void refreshOwnInviteRewardDetails();
+    }, [isGuest, userId]),
   );
 
   // AI Receptionist handoff: auto-open the cancellation policy sheet on mount
@@ -1261,6 +1321,7 @@ function CheckoutContent() {
       reel_id?: number;
       saved_look_id?: number;
       slot_offer_id?: number;
+      use_reward_balance?: boolean;
     } = {
       business_id: parseInt(resolvedCheckoutBusinessId, 10),
       appointment_type: "service",
@@ -1298,6 +1359,11 @@ function CheckoutContent() {
       requestBody.slot_offer_id = Number(params.slot_offer_id);
     }
 
+    // Balance pays part of the service price; the card pays the rest + any tip.
+    if (paymentMethod === "payNow" && rewardApplied) {
+      requestBody.use_reward_balance = true;
+    }
+
     Logger.log("requestBody", requestBody);
 
     try {
@@ -1319,6 +1385,7 @@ function CheckoutContent() {
           connectedAccountId,
           serviceAmount,
           totalAmount,
+          rewardAmount,
         } = checkout;
 
         if (!checkoutId) {
@@ -1333,10 +1400,18 @@ function CheckoutContent() {
 
         const chargedService =
           typeof serviceAmount === "number" ? serviceAmount : totalPrice;
+        const chargedReward =
+          typeof rewardAmount === "number" && rewardAmount > 0
+            ? rewardAmount
+            : 0;
+        // totalAmount = what the sheet charges (already minus the reward part)
         const chargedTotal =
           typeof totalAmount === "number"
             ? totalAmount
-            : chargedService + tax;
+            : chargedService - chargedReward + tax;
+
+        // True once the sheet is paid (booked, failed + refunded, or pending)
+        let sheetPaid = false;
 
         try {
           await useStripeAccount(connectedAccountId);
@@ -1397,6 +1472,7 @@ function CheckoutContent() {
             return;
           }
 
+          sheetPaid = true;
           setProcessingPayment(true);
 
           try {
@@ -1452,6 +1528,8 @@ function CheckoutContent() {
                   totalPrice: chargedService.toFixed(2),
                   tax: tax.toFixed(2),
                   estimatedTotal: chargedTotal.toFixed(2),
+                  rewardAmount:
+                    chargedReward > 0 ? chargedReward.toFixed(2) : "",
                   businessId: resolvedCheckoutBusinessId,
                   business_id: resolvedCheckoutBusinessId,
                   note: note || "",
@@ -1485,6 +1563,33 @@ function CheckoutContent() {
           }
         } finally {
           await useStripeAccount(null);
+          // Held / spent balance changed: keep the shown balance current.
+          if (sheetPaid) {
+            saveHeldReward(0, false);
+            if (requestBody.use_reward_balance || heldRewardCents > 0) {
+              void refreshOwnInviteRewardDetails();
+            }
+          } else if (requestBody.use_reward_balance) {
+            // Not paid: this sheet's reward stays held (left out of the
+            // fresh balance) and comes back first on the next try.
+            const heldCents = dollarsToCents(chargedReward);
+            void refreshOwnInviteRewardDetails().then((fresh) => {
+              if (fresh) saveHeldReward(heldCents, true);
+            });
+          } else if (heldRewardCents > 0) {
+            // Sent without the balance: whatever this call gave back is in
+            // the fresh balance now; only the rest is still held.
+            const before = rewardBalanceCents;
+            const prevHeld = heldRewardCents;
+            void refreshOwnInviteRewardDetails().then((fresh) => {
+              if (!fresh) return;
+              const now = Math.max(0, Number(fresh.rewardBalanceCents) || 0);
+              saveHeldReward(
+                Math.min(prevHeld, Math.max(0, before - now)),
+                false,
+              );
+            });
+          }
         }
         return;
       }
@@ -1985,6 +2090,28 @@ function CheckoutContent() {
               <Text style={styles.ckLineLabel}>{t("bkCheckoutTax")}</Text>
               <Text style={styles.ckLineValue}>${tax.toFixed(2)} USD</Text>
             </View>
+            {rewardEstimate > 0 ? (
+              <View
+                style={styles.ckLine}
+                accessible
+                accessibilityLabel={`${t("rwPayRewardLine")}, \u2212$${rewardEstimate.toFixed(2)} USD`}
+              >
+                <Text style={styles.ckLineLabel}>{t("rwPayRewardLine")}</Text>
+                <Text style={[styles.ckLineValue, styles.ckRewardValue]}>
+                  {"\u2212"}${rewardEstimate.toFixed(2)} USD
+                </Text>
+              </View>
+            ) : null}
+            {canUseRewardBalance ? (
+              <RewardBalanceToggle
+                value={useRewardBalance}
+                onValueChange={setUseRewardBalance}
+                balanceCents={rewardBalanceCents}
+                appliedAmount={rewardEstimate}
+                variant="light"
+                disabled={processingPayment || policyConfirming}
+              />
+            ) : null}
           </FlowCard>
         ) : (
           renderPlanCard()
@@ -2030,9 +2157,11 @@ function CheckoutContent() {
 
       {!isSubscriptionMode ? (
         <View style={styles.ckTotalBar}>
-          <Text style={styles.ckTotalLabel}>{t("bkCheckoutTotal")}</Text>
+          <Text style={styles.ckTotalLabel}>
+            {rewardEstimate > 0 ? t("rwPayCardTotal") : t("bkCheckoutTotal")}
+          </Text>
           <Text style={styles.ckTotalValue}>
-            ${estimatedTotal.toFixed(2)} USD
+            ${cardTotalEstimate.toFixed(2)} USD
           </Text>
         </View>
       ) : null}

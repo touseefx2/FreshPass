@@ -1595,6 +1595,7 @@ export default function EditProfileScreen() {
   return (
     <SafeAreaView edges={["bottom"]} style={styles.container}>
       <StackHeader title={t("editProfile")} />
+      <View style={{ flex: 1 }}>
       <KeyboardAwareScrollView
         ref={scrollRef}
         style={styles.content}
@@ -2056,6 +2057,8 @@ export default function EditProfileScreen() {
           </View>
         )}
       </KeyboardAwareScrollView>
+      {isUpdating && <View style={[StyleSheet.absoluteFill, { backgroundColor: 'transparent', zIndex: 10 }]} />}
+      </View>
 
       <View style={styles.updateButtonContainer}>
         <Button

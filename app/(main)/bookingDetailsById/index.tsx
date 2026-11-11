@@ -64,6 +64,15 @@ import PotentialContactsModal, {
 } from "@/src/components/PotentialContactsModal";
 import TipSection from "@/src/components/tipSection";
 import PayAndTipModal from "@/src/components/payAndTipModal";
+import RewardPayConfirmSheet from "@/src/components/rewards/RewardPayConfirmSheet";
+import { refreshOwnInviteRewardDetails } from "@/src/services/rewardsService";
+import { dollarsToCents } from "@/src/utils/rewardMath";
+import {
+  getRewardHold,
+  setRewardHold,
+  subscribeRewardHold,
+} from "@/src/services/rewardHoldMemory";
+import { store } from "@/src/state/store";
 import {
   formatTipAmount,
   formatTipRecipientName,
@@ -92,6 +101,7 @@ import {
 } from "@/src/services/afterVisitService";
 import InPersonPaymentCard from "@/src/components/afterVisit/inPersonPaymentCard";
 import { createStyles } from "./styles";
+import { salonNow } from "@/src/utils/salonTimezone";
 import {
   getDefaultAvatarImage,
   getDefaultBusinessLogo,
@@ -276,9 +286,12 @@ interface BookingItem {
   businessLongitude?: string;
   businessLogoUrl?: string;
   businessAverageRating?: number;
+  businessTimezone?: string | null;
   workingWithBusiness?: AffiliatedBusiness | null;
   paymentMethod?: string;
   paidAmount?: string | null;
+  /** Part of the service paid from the reward balance (dollars, 0 when none) */
+  rewardAmount?: number | null;
   /** Service payment is still outstanding. Keep using for existing pay UI. */
   owesPayment?: boolean;
   /**
@@ -381,6 +394,7 @@ interface ApiBookingResponse {
   businessLongitude: string;
   businessLogoUrl: string | null;
   businessAverageRating: number;
+  businessTimezone?: string | null;
   business?: {
     id: number;
     title: string;
@@ -432,6 +446,8 @@ interface ApiBookingResponse {
   appointmentTime: string;
   status: string;
   paidAmount: string | null;
+  /** Dollars from the reward balance (0 when none) */
+  rewardAmount?: number | string | null;
   owesPayment?: boolean;
   paymentDueNow?: boolean;
   paidAt?: string | null;
@@ -538,6 +554,12 @@ export default function BookingDetailsById() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [payAndTipModalVisible, setPayAndTipModalVisible] = useState(false);
+  // Reward balance confirm before "Pay now" (only when the balance is > 0).
+  // `tip` = tip sent with this payment; `shownTip` = tip shown in the summary.
+  const [rewardConfirm, setRewardConfirm] = useState<{
+    tip: number | null | undefined;
+    shownTip: number;
+  } | null>(null);
   const [policyExpanded, setPolicyExpanded] = useState(false);
 
   const bookingId = params.bookingId as string;
@@ -546,6 +568,39 @@ export default function BookingDetailsById() {
   const shouldOpenPay = params.openPay === "1";
   const shouldOpenReview = params.openReview === "1";
   const hasHandledNotificationAction = useRef(false);
+  // Blocks a second "Pay" tap on the reward confirm sheet from starting a
+  // second payment sheet while the first one is loading.
+  const rewardPayingRef = useRef(false);
+  // Reward of this screen's last payment sheet that was opened with the
+  // balance and not completed. Own details leave a held balance out, but the
+  // next call gives it back first, so the retry offers the same balance.
+  // Kept per appointment in rewardHoldMemory so it outlives this screen and
+  // is shared with View & Pay (same payment sheet).
+  const [heldRewardCents, setHeldRewardCentsState] = useState(() =>
+    getRewardHold(bookingId, user.id ?? null),
+  );
+  const heldRewardCentsRef = useRef(heldRewardCents);
+  // newHold: a new sheet took it now (its 24h starts again)
+  const setHeldRewardCents = (cents: number, newHold = true) => {
+    setRewardHold(bookingId, user.id ?? null, cents, newHold);
+    heldRewardCentsRef.current = cents;
+    setHeldRewardCentsState(cents);
+  };
+  // A hold saved late by View & Pay (after its refresh) shows here.
+  useEffect(
+    () =>
+      subscribeRewardHold(() => {
+        const held = getRewardHold(
+          bookingId,
+          store.getState().user.id ?? null,
+        );
+        heldRewardCentsRef.current = held;
+        setHeldRewardCentsState(held);
+      }),
+    [bookingId],
+  );
+  // Last "Use my reward balance" choice on the confirm sheet (kept on retry).
+  const [lastUseReward, setLastUseReward] = useState(true);
   const userRole = useAppSelector((state) => state.user.userRole);
   let staffClientname = "";
   // No staff on the appointment (Solo plans have no staff list) — the owner
@@ -872,12 +927,14 @@ export default function BookingDetailsById() {
       businessAddress: apiData.businessAddress || "Business address",
       businessLatitude: apiData.businessLatitude || undefined,
       businessLongitude: apiData.businessLongitude || undefined,
+      businessTimezone: apiData.businessTimezone ?? null,
       businessLogoUrl: businessLogo,
       businessAverageRating: apiData.businessAverageRating || 0,
       workingWithBusiness:
         apiData.business?.working_with_business ?? null,
       paymentMethod: apiData.paymentMethod,
       paidAmount: apiData.paidAmount,
+      rewardAmount: Number(apiData.rewardAmount) || 0,
       owesPayment:
         apiData.owesPayment ??
         // Older responses have no owesPayment; settling a pay-later
@@ -1018,6 +1075,13 @@ export default function BookingDetailsById() {
 
   useFocusEffect(
     useCallback(() => {
+      // Held reward may have changed on View & Pay for this appointment.
+      const held = getRewardHold(
+        bookingId,
+        store.getState().user.id ?? null,
+      );
+      heldRewardCentsRef.current = held;
+      setHeldRewardCentsState(held);
       fetchBookingDetails();
     }, []),
   );
@@ -1322,6 +1386,30 @@ export default function BookingDetailsById() {
         : null;
   const isCashPaid = !!booking && !isSubscription && !!shopMethod;
 
+  // Paid online with part of the service from the reward balance (receipt
+  // values first): service, reward −R, card = service − R; tip separate.
+  const rewardPaidBreakdown = (() => {
+    if (!booking || isSubscription || booking.owesPayment) return null;
+    const rewardAmount =
+      Number(receipt?.rewardAmount ?? booking.rewardAmount) || 0;
+    if (rewardAmount <= 0) return null;
+    const receiptService = Number(receipt?.serviceAmount);
+    const serviceAmount =
+      Number.isFinite(receiptService) && receiptService > 0
+        ? receiptService
+        : Number.isFinite(booking.serviceTotal)
+          ? (booking.serviceTotal as number)
+          : Number.parseFloat(String(booking.price)) || 0;
+    const tipAmount = paidTipBreakdown?.tipAmount ?? 0;
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+    return {
+      serviceAmount,
+      rewardAmount,
+      cardAmount: Math.max(0, round2(serviceAmount - rewardAmount)),
+      totalPaid: round2(serviceAmount + tipAmount),
+    };
+  })();
+
   const paymentHeadline = (() => {
     if (!booking) return "";
     if (isSubscription) {
@@ -1456,7 +1544,10 @@ export default function BookingDetailsById() {
     openReschedulePicker(true);
   };
 
-  const getAppointmentStartDate = (): Date | null => {
+  const getAppointmentStartMinutes = (): {
+    day: string;
+    minutes: number;
+  } | null => {
     if (!booking?.appointmentDate || !booking?.appointmentTime) return null;
     try {
       const [month, day, year] = booking.appointmentDate.split("/").map(Number);
@@ -1470,21 +1561,30 @@ export default function BookingDetailsById() {
       ) {
         return null;
       }
-      const dateObj = new Date(year, month - 1, day, hours, minutes);
-      return Number.isNaN(dateObj.getTime()) ? null : dateObj;
+      const dayStr = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      return { day: dayStr, minutes: hours * 60 + minutes };
     } catch {
       return null;
     }
   };
 
-  const appointmentStart = getAppointmentStartDate();
-  const now = new Date();
-  const RESCHEDULE_CUTOFF_MS = 30 * 60 * 1000; // 30 minutes before start
-  const isBeforeAppointmentStart =
-    !appointmentStart || now.getTime() < appointmentStart.getTime();
-  const isBeforeRescheduleCutoff =
-    !appointmentStart ||
-    now.getTime() < appointmentStart.getTime() - RESCHEDULE_CUTOFF_MS;
+  const apptSlot = getAppointmentStartMinutes();
+  const salonWall = salonNow(null, booking?.businessTimezone);
+
+  const isBeforeAppointmentStart = (() => {
+    if (!apptSlot) return true;
+    if (salonWall.day < apptSlot.day) return true;
+    if (salonWall.day > apptSlot.day) return false;
+    return salonWall.minutes < apptSlot.minutes;
+  })();
+
+  const RESCHEDULE_CUTOFF_MINUTES = 30;
+  const isBeforeRescheduleCutoff = (() => {
+    if (!apptSlot) return true;
+    if (salonWall.day < apptSlot.day) return true;
+    if (salonWall.day > apptSlot.day) return false;
+    return salonWall.minutes < apptSlot.minutes - RESCHEDULE_CUTOFF_MINUTES;
+  })();
 
   // Cancel: customer, owner, and assigned staff (MD §6.3). Hidden after
   // appointment start, and after outcome / cancel / complete.
@@ -2022,7 +2122,10 @@ export default function BookingDetailsById() {
     }
   };
 
-  const handlePayOnline = async (tipAmount?: number | null) => {
+  const handlePayOnline = async (
+    tipAmount?: number | null,
+    useRewardBalance = false,
+  ) => {
     if (!booking?.id) {
       showBanner(
         t("error"),
@@ -2039,6 +2142,9 @@ export default function BookingDetailsById() {
       return;
     }
 
+    // Reward held for this sheet (cents); null until the sheet is created.
+    let sheetRewardCents: number | null = null;
+    let paymentCompleted = false;
     dispatch(setActionLoader(true));
     try {
       const {
@@ -2048,10 +2154,15 @@ export default function BookingDetailsById() {
         ephemeralKey,
         customer,
         connectedAccountId,
+        rewardAmount,
       } = await fetchAppointmentPaymentSheetParams(
         appointmentId,
         tipAmount,
+        useRewardBalance ? { useRewardBalance: true } : undefined,
       );
+      sheetRewardCents = useRewardBalance
+        ? dollarsToCents(rewardAmount ?? 0)
+        : 0;
       dispatch(setActionLoader(false));
       await new Promise((resolve) => setTimeout(resolve, 1000));
 
@@ -2108,6 +2219,7 @@ export default function BookingDetailsById() {
           return;
         }
 
+        paymentCompleted = true;
         showBanner(
           t("success"),
           "Payment successful! Your booking is confirmed.",
@@ -2132,7 +2244,81 @@ export default function BookingDetailsById() {
       showBanner("Payment Failed", errorMessage, "error", 4000);
     } finally {
       dispatch(setActionLoader(false));
+      // A new sheet gave back the earlier hold first.
+      const hadHeld = heldRewardCentsRef.current > 0;
+      if (paymentCompleted) setHeldRewardCents(0);
+      // Held / spent balance changed: keep the shown balance current.
+      if (useRewardBalance || hadHeld) {
+        const storeBeforeCents =
+          Number(store.getState().user.reward_balance_cents) || 0;
+        void refreshOwnInviteRewardDetails().then((details) => {
+          if (paymentCompleted || !details) return;
+          if (sheetRewardCents != null) {
+            // Closed / failed sheet: its hold is out of the refreshed balance
+            // but comes back on the next call, so count it for the retry.
+            setHeldRewardCents(sheetRewardCents);
+          } else if (hadHeld) {
+            // No sheet, but the server may still have given the earlier hold
+            // back: don't count what is now in the store twice.
+            const rose =
+              (Number(details.rewardBalanceCents) || 0) - storeBeforeCents;
+            if (rose > 0) {
+              setHeldRewardCents(
+                Math.max(0, heldRewardCentsRef.current - rose),
+                false,
+              );
+            }
+          }
+        });
+      }
     }
+  };
+
+  // Store balance + this screen's held reward (see heldRewardCents).
+  const rewardBalanceCents =
+    (Number(user.reward_balance_cents) || 0) + heldRewardCents;
+  // Read at call time (not render time) so a refresh that just finished is
+  // used, e.g. the notification auto-pay path.
+  const currentRewardBalanceCents = () =>
+    (Number(store.getState().user.reward_balance_cents) || 0) +
+    heldRewardCentsRef.current;
+  const rewardServiceAmount = booking
+    ? Number.isFinite(booking.serviceTotal)
+      ? (booking.serviceTotal as number)
+      : Number.parseFloat(String(booking.price).replace(/[^0-9.]/g, "")) || 0
+    : 0;
+
+  /**
+   * Pay-later "Pay now": with a reward balance, show the split first
+   * (toggle default ON). With no balance the flow stays as before.
+   */
+  const payOnlineWithRewardCheck = (tipAmount?: number | null) => {
+    if (currentRewardBalanceCents() > 0 && userRole === "customer") {
+      // A tip committed at booking is already in the amount due.
+      const bookingTip =
+        booking?.pendingTip?.source === "booking" &&
+        booking.pendingTip.amount > 0
+          ? booking.pendingTip.amount
+          : 0;
+      setRewardConfirm({
+        tip: tipAmount,
+        shownTip:
+          tipAmount != null && tipAmount > 0 ? tipAmount : bookingTip,
+      });
+      return;
+    }
+    void handlePayOnline(tipAmount);
+  };
+
+  const handleRewardConfirm = (useRewardBalance: boolean) => {
+    const pending = rewardConfirm;
+    if (!pending || rewardPayingRef.current) return;
+    rewardPayingRef.current = true;
+    setLastUseReward(useRewardBalance);
+    setRewardConfirm(null);
+    void handlePayOnline(pending.tip, useRewardBalance).finally(() => {
+      rewardPayingRef.current = false;
+    });
   };
 
   /**
@@ -2156,7 +2342,7 @@ export default function BookingDetailsById() {
         booking.pendingTip.amount > 0;
 
       if (hasBookingPendingTip) {
-        void handlePayOnline(null);
+        payOnlineWithRewardCheck(null);
         return;
       }
 
@@ -2164,13 +2350,29 @@ export default function BookingDetailsById() {
       return;
     }
 
-    void handlePayOnline();
+    payOnlineWithRewardCheck();
   };
 
   const handlePayAndTipContinue = (tipAmount: number | null) => {
     setPayAndTipModalVisible(false);
+    if (currentRewardBalanceCents() > 0 && userRole === "customer") {
+      // Let the tip sheet finish closing before the next sheet opens (iOS).
+      setTimeout(() => payOnlineWithRewardCheck(tipAmount), 400);
+      return;
+    }
     void handlePayOnline(tipAmount);
   };
+
+  // Pay-later customer booking that can be paid now: load the current balance.
+  const canPayNowForReward =
+    userRole === "customer" &&
+    !user.isGuest &&
+    !!booking?.owesPayment &&
+    booking?.businessPaymentsEnabled !== false;
+  useEffect(() => {
+    if (!canPayNowForReward) return;
+    void refreshOwnInviteRewardDetails();
+  }, [canPayNowForReward, booking?.id]);
 
   // Act on the notification the customer tapped, once the booking has loaded.
   // The ref keeps a re-render from reopening the Stripe sheet.
@@ -2179,7 +2381,15 @@ export default function BookingDetailsById() {
 
     if (shouldOpenPay && booking.owesPayment) {
       hasHandledNotificationAction.current = true;
-      startPayOnlineFlow();
+      if (canPayNowForReward) {
+        // Load the latest balance first so the reward confirm sheet shows
+        // even when the reward was earned after the last details fetch.
+        void refreshOwnInviteRewardDetails().finally(() =>
+          startPayOnlineFlow(),
+        );
+      } else {
+        startPayOnlineFlow();
+      }
     } else if (shouldOpenReview) {
       hasHandledNotificationAction.current = true;
       void checkAndShowReviewPrompt();
@@ -2983,39 +3193,70 @@ export default function BookingDetailsById() {
                 {isSubscription ? t("remaining") : t("totalAmount")}
               </Text>
               {booking.type === "service" ? (
-                paidTipBreakdown &&
-                (isCashPaid ||
-                  (!booking.owesPayment && booking.paidAmount != null)) ? (
+                rewardPaidBreakdown ||
+                (paidTipBreakdown &&
+                  (isCashPaid ||
+                    (!booking.owesPayment && booking.paidAmount != null))) ? (
                   <View style={styles.paymentBreakdownCard}>
                     <View style={styles.paymentBreakdownRow}>
                       <Text style={styles.paymentBreakdownLabel}>Service</Text>
                       <Text style={styles.paymentBreakdownValue}>
-                        {formatPrice(paidTipBreakdown.serviceAmount)}
-                      </Text>
-                    </View>
-                    <View style={styles.paymentBreakdownRow}>
-                      <Text style={styles.paymentBreakdownLabel}>
-                        Tip for {paidTipBreakdown.recipientName}
-                        {receipt?.tipMethod === "card_terminal"
-                          ? ` · ${t("ckMethodCardShort")}`
-                          : booking.tip?.paymentChannel === "in_person"
-                            ? ` · ${t("avTipCashShort")}`
-                            : ""}
-                      </Text>
-                      <Text style={styles.paymentBreakdownValue}>
-                        {formatTipAmount(
-                          paidTipBreakdown.tipAmount,
-                          paidTipBreakdown.currency,
+                        {formatPrice(
+                          rewardPaidBreakdown?.serviceAmount ??
+                            paidTipBreakdown?.serviceAmount ??
+                            null,
                         )}
                       </Text>
                     </View>
+                    {rewardPaidBreakdown ? (
+                      <>
+                        <View style={styles.paymentBreakdownRow}>
+                          <Text style={styles.paymentBreakdownLabel}>
+                            {t("rwPayRewardLine")}
+                          </Text>
+                          <Text style={styles.paymentBreakdownValue}>
+                            {`\u2212${formatPrice(rewardPaidBreakdown.rewardAmount)}`}
+                          </Text>
+                        </View>
+                        <View style={styles.paymentBreakdownRow}>
+                          <Text style={styles.paymentBreakdownLabel}>
+                            {t("rwPayCardPaid")}
+                          </Text>
+                          <Text style={styles.paymentBreakdownValue}>
+                            {formatPrice(rewardPaidBreakdown.cardAmount)}
+                          </Text>
+                        </View>
+                      </>
+                    ) : null}
+                    {paidTipBreakdown ? (
+                      <View style={styles.paymentBreakdownRow}>
+                        <Text style={styles.paymentBreakdownLabel}>
+                          Tip for {paidTipBreakdown.recipientName}
+                          {receipt?.tipMethod === "card_terminal"
+                            ? ` · ${t("ckMethodCardShort")}`
+                            : booking.tip?.paymentChannel === "in_person"
+                              ? ` · ${t("avTipCashShort")}`
+                              : ""}
+                        </Text>
+                        <Text style={styles.paymentBreakdownValue}>
+                          {formatTipAmount(
+                            paidTipBreakdown.tipAmount,
+                            paidTipBreakdown.currency,
+                          )}
+                        </Text>
+                      </View>
+                    ) : null}
                     <View style={styles.paymentBreakdownDivider} />
                     <View style={styles.paymentBreakdownRow}>
                       <Text style={styles.paymentBreakdownTotalLabel}>
                         Total paid
                       </Text>
                       <Text style={styles.paymentBreakdownTotalValue}>
-                        {formatPrice(paidTipBreakdown.totalPaid)}
+                        {formatPrice(
+                          rewardPaidBreakdown?.totalPaid ??
+                            paidTipBreakdown?.totalPaid ??
+                            null,
+                        )}
                       </Text>
                     </View>
                   </View>
@@ -3425,6 +3666,7 @@ export default function BookingDetailsById() {
           onClose={handleCloseCancelModal}
           onSubmit={handleCancelBooking}
           feeNotice={cancelFeeNotice}
+          userRole={userRole}
         />
 
         <OutcomeConfirmSheet
@@ -3511,6 +3753,16 @@ export default function BookingDetailsById() {
           }
           onClose={() => setPayAndTipModalVisible(false)}
           onContinue={handlePayAndTipContinue}
+        />
+
+        <RewardPayConfirmSheet
+          visible={rewardConfirm != null}
+          serviceAmount={rewardServiceAmount}
+          tipAmount={rewardConfirm?.shownTip ?? 0}
+          balanceCents={rewardBalanceCents}
+          defaultUseReward={lastUseReward}
+          onClose={() => setRewardConfirm(null)}
+          onConfirm={handleRewardConfirm}
         />
       </>
     );

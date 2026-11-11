@@ -34,6 +34,7 @@ import {
 } from "@/src/services/api";
 import { getUserMode } from "@/src/services/userModeService";
 import { requestAwaitingOutcomeScroll } from "@/src/services/homeScrollRequest";
+import { fetchSlotOfferDetail } from "@/src/services/slotOfferService";
 
 export type NotificationSubType =
   | "appointment_scheduled"
@@ -70,6 +71,7 @@ export type NotificationSubType =
   | "follow_new_reel"
   | "follow_new_service"
   | "follow_new_membership"
+  | "follow_last_minute_opening"
   | "business_new_follower"
   | "business_reel_comment"
   | "business_reel_booking"
@@ -114,7 +116,9 @@ export type NotificationSubType =
   | "account_restored"
   | "staff_removed"
   | "staff_paused"
-  | "staff_restored";
+  | "staff_restored"
+  // Invite a Pro reward added (type "reward", mode "customer"; model_id = invite id, data.amount_cents)
+  | "invite_reward_earned";
 
 /** Business moved to Solo (paused) / back to Business (restored): type and sub_type both */
 const STAFF_PAUSE_TYPES: string[] = ["staff_paused", "staff_restored"];
@@ -314,6 +318,7 @@ function openOwnerReelsList(
  * - type "master_class" (pro, business mode; master_class_id / model_id = class) → Master Classes class detail;
  *   subType master_class_listing_ending → renew payment screen
  * - type "class_enrollment" (student, customer mode; model_id = enrollment) → My classes enrollment screen
+ * - type "reward" + sub_type invite_reward_earned (customer mode; model_id = invite id) → Reward balance + history
  * - type "moderation" (push: subType only): warning / posting_suspended + reel_id → reelsFeed (404 → stay);
  *   account_suspended → sign out if still signed in; restored → nothing
  * - type "staff_removed" (removed from a team; model_id = old business, never opened): signed out → sign-in as
@@ -430,6 +435,38 @@ async function openProductForRestock(router: Router, productId: number) {
     // Deleted since the alert (404) or offline — the list reloads itself
     Logger.error("Failed to open product from notification:", error);
     router.push(PRODUCTS_PATH as any);
+  }
+}
+
+async function openLastMinuteDeal(
+  router: Router,
+  slotOfferId: number | null,
+  businessId: number | null,
+) {
+  if (slotOfferId != null) {
+    try {
+      const deal = await fetchSlotOfferDetail(slotOfferId);
+      if (deal) {
+        router.push({
+          pathname: "/(main)/slotOfferDetail",
+          params: { id: String(slotOfferId) },
+        } as any);
+        Logger.log(
+          "------>navigateFromNotificationData (follow_last_minute_opening) -> slotOfferDetail",
+          { slot_offer_id: slotOfferId },
+        );
+        return;
+      }
+    } catch {
+      // deal may have been removed or expired
+    }
+  }
+  if (businessId != null) {
+    openBusinessProfile(router, businessId);
+    Logger.log(
+      "------>navigateFromNotificationData (follow_last_minute_opening) deal gone -> businessDetail",
+      { business_id: businessId },
+    );
   }
 }
 
@@ -1137,6 +1174,12 @@ export function navigateFromNotificationData(
       return;
     }
 
+    if (subType === "follow_last_minute_opening") {
+      const slotOfferId = pickNumber(data, "slot_offer_id");
+      void openLastMinuteDeal(router, slotOfferId, businessId);
+      return;
+    }
+
     if (subType === "follow_new_membership" && businessId != null) {
       openBusinessProfile(router, businessId, { scrollTo: "memberships" });
       Logger.log(
@@ -1256,6 +1299,20 @@ export function navigateFromNotificationData(
       Logger.log("------>navigateFromNotificationData (class_enrollment)", {
         enrollment_id: enrollmentId,
         master_class_id: data.master_class_id,
+        subType,
+      });
+      return;
+    }
+  }
+
+  // Invite a Pro reward added: balance + history, pushed straight on top
+  // (mode "customer" was already switched to by navigateFromPushNotification)
+  if (type === "reward") {
+    const { userRole, isGuest } = store.getState().user;
+    if (userRole === "customer" && !isGuest) {
+      router.push("/(main)/rewards" as any);
+      Logger.log("------>navigateFromNotificationData (reward) -> rewards", {
+        model_id: data.model_id,
         subType,
       });
       return;
