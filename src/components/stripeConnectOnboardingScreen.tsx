@@ -4,13 +4,14 @@ import {
   Image,
   InteractionManager,
   Platform,
+  StatusBar,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
 import {
   ConnectAccountOnboarding,
@@ -203,6 +204,7 @@ export default function StripeConnectOnboardingScreen() {
   /** X-Stripe-Mode from the key resolved once in init — no extra config call per request */
   const modeHeadersRef = useRef<Record<string, string> | undefined>(undefined);
   const connectUiReadyRef = useRef(false);
+  const sentToLocationRef = useRef(false);
   const [phase, setPhase] = useState<ScreenPhase>("loading");
   const [errorMessage, setErrorMessage] = useState("");
   const [errorNeedsProfileFix, setErrorNeedsProfileFix] = useState(false);
@@ -460,8 +462,18 @@ export default function StripeConnectOnboardingScreen() {
     }
   };
 
+  useFocusEffect(
+    useCallback(() => {
+      if (sentToLocationRef.current) {
+        sentToLocationRef.current = false;
+        handleRetry();
+      }
+    }, []),
+  );
+
   return (
     <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
+      <StatusBar barStyle="light-content" />
       <View style={styles.header}>
         <View style={styles.headerSide}>
           {phase !== "checking" ? (
@@ -585,10 +597,11 @@ export default function StripeConnectOnboardingScreen() {
             <View style={styles.buttonWrap}>
               {errorNeedsProfileFix ? (
                 <Button
-                  title={t("stripeConnectUpdateProfile")}
+                  title={t("stripeConnectUpdateLocation")}
                   onPress={() => {
-                    router.replace(
-                      "/(main)/dashboard/(account)/(businessProfileSettings)/editBusinessProfile" as any,
+                    sentToLocationRef.current = true;
+                    router.push(
+                      "/(main)/dashboard/(account)/(businessProfileSettings)/location" as any,
                     );
                   }}
                 />
