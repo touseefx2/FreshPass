@@ -1,4 +1,4 @@
-import React, { useMemo, useCallback } from "react";
+import React, { useMemo, useCallback, useState } from "react";
 import {
   Modal,
   View,
@@ -8,7 +8,6 @@ import {
   TouchableOpacity,
   ScrollView,
   Alert,
-  Linking,
 } from "react-native";
 import { useTranslation } from "react-i18next";
 import { useTheme } from "@/src/hooks/hooks";
@@ -22,6 +21,7 @@ import {
 } from "@/src/theme/dimensions";
 import Button from "@/src/components/button";
 import { Feather } from "@expo/vector-icons";
+import WebViewModal from "@/src/components/webViewModal";
 
 const PRIVACY_POLICY_URL = process.env.EXPO_PUBLIC_PRIVACY_URL || "";
 
@@ -161,22 +161,14 @@ export default function AiThirdPartyConsentModal({
   const styles = useMemo(() => createStyles(colors as Theme), [colors]);
   const theme = colors as Theme;
   const config = VARIANT_KEYS[variant];
+  const [webViewVisible, setWebViewVisible] = useState(false);
 
-  const handlePrivacyPress = useCallback(async () => {
+  const handlePrivacyPress = useCallback(() => {
     if (!PRIVACY_POLICY_URL) {
       Alert.alert(t("error"), t("urlNotConfigured"));
       return;
     }
-    try {
-      const supported = await Linking.canOpenURL(PRIVACY_POLICY_URL);
-      if (supported) {
-        await Linking.openURL(PRIVACY_POLICY_URL);
-      } else {
-        Alert.alert(t("error"), `${t("cannotOpen")} Privacy Policy`);
-      }
-    } catch {
-      Alert.alert(t("error"), t("failedToOpenLink"));
-    }
+    setWebViewVisible(true);
   }, [t]);
 
   return (
@@ -224,7 +216,6 @@ export default function AiThirdPartyConsentModal({
             style={styles.declineContainer}
             onPress={onDecline}
             activeOpacity={0.7}
-            // Agree is 12 above and Privacy 8 below, so keep vertical slop small
             hitSlop={{ top: 6, bottom: 6, left: 16, right: 16 }}
           >
             <Text style={styles.declineText}>{t("aiDataConsentDecline")}</Text>
@@ -237,6 +228,12 @@ export default function AiThirdPartyConsentModal({
           </TouchableOpacity>
         </Pressable>
       </View>
+      <WebViewModal
+        visible={webViewVisible}
+        url={PRIVACY_POLICY_URL}
+        title={t("privacyPolicy")}
+        onClose={() => setWebViewVisible(false)}
+      />
     </Modal>
   );
 }
