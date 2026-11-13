@@ -17,6 +17,7 @@ import { usePreventRemove } from "@react-navigation/native";
 import { useTranslation } from "react-i18next";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useStripe } from "@stripe/stripe-react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { MaterialIcons } from "@expo/vector-icons";
 import { useAppSelector, useTheme } from "@/src/hooks/hooks";
 import { Theme } from "@/src/theme/colors";
@@ -52,6 +53,11 @@ import {
   type TipChoice,
 } from "@/src/components/afterVisit/afterVisitParts";
 import { checkoutMethodLabel } from "@/src/components/afterVisit/checkoutParts";
+import {
+  PromotionSavedLine,
+  PromotionServiceRow,
+  promotionAmounts,
+} from "@/src/components/afterVisit/promotionBreakdown";
 import { useNotificationContext } from "@/src/contexts/NotificationContext";
 import {
   claimPaidInPerson,
@@ -203,6 +209,15 @@ export default function ViewAndPayScreen() {
   const { colors } = useTheme();
   const theme = colors as Theme;
   const styles = useMemo(() => createStyles(theme), [theme]);
+  const insets = useSafeAreaInsets();
+  // Keep the last button (Go Home) above Android's 3-button nav bar.
+  const contentStyle = useMemo(
+    () => [
+      styles.content,
+      { paddingBottom: moderateHeightScale(28) + insets.bottom + moderateHeightScale(16) },
+    ],
+    [styles.content, insets.bottom],
+  );
   const { showBanner } = useNotificationContext();
   const { initPaymentSheet, presentPaymentSheet } = useStripe();
   const user = useAppSelector((state) => state.user);
@@ -791,6 +806,11 @@ export default function ViewAndPayScreen() {
     formatTipRecipientName(data?.tip.recipient?.name) || proName;
   const tipRecipientImage = data?.tip.recipient?.image ?? data?.staff?.image;
 
+  // Profile Promotion as booked (tips are never discounted)
+  const visitPromotion = data
+    ? promotionAmounts(data.promotion, data.payment.inPersonPayment)
+    : null;
+
   const renderVisitCard = (showAmountDue: boolean) => {
     if (!data) return null;
     return (
@@ -801,13 +821,31 @@ export default function ViewAndPayScreen() {
           image={data.staff?.image ?? data.business.logoUrl}
         />
         <RowDivider />
-        {data.services.map((service) => (
-          <MoneyRow
-            key={service.id}
-            label={service.name}
-            value={money(service.price)}
+        {data.services.map((service) => {
+          const off = Number(service.discount) || 0;
+          return off > 0 ? (
+            <PromotionServiceRow
+              key={service.id}
+              name={service.name}
+              price={money(service.price)}
+              originalPrice={money(
+                Number(service.originalPrice) || service.price + off,
+              )}
+            />
+          ) : (
+            <MoneyRow
+              key={service.id}
+              label={service.name}
+              value={money(service.price)}
+            />
+          );
+        })}
+        {visitPromotion && visitPromotion.discount > 0 ? (
+          <PromotionSavedLine
+            title={visitPromotion.title}
+            saved={money(visitPromotion.discount)}
           />
-        ))}
+        ) : null}
         <View style={styles.metaRow}>
           <MaterialIcons
             name="event"
@@ -908,7 +946,7 @@ export default function ViewAndPayScreen() {
     return (
       <>
         <ScrollView
-          contentContainerStyle={styles.content}
+          contentContainerStyle={contentStyle}
           showsVerticalScrollIndicator={false}
         >
           <SuccessHero
@@ -970,7 +1008,7 @@ export default function ViewAndPayScreen() {
     return (
       <>
         <ScrollView
-          contentContainerStyle={styles.content}
+          contentContainerStyle={contentStyle}
           showsVerticalScrollIndicator={false}
         >
           <FlowTitle
@@ -1042,7 +1080,7 @@ export default function ViewAndPayScreen() {
     return (
       <>
         <KeyboardAwareScrollView
-          contentContainerStyle={styles.content}
+          contentContainerStyle={contentStyle}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           bottomOffset={moderateHeightScale(24)}
@@ -1099,7 +1137,7 @@ export default function ViewAndPayScreen() {
     return (
       <>
         <KeyboardAwareScrollView
-          contentContainerStyle={styles.content}
+          contentContainerStyle={contentStyle}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           bottomOffset={moderateHeightScale(24)}
@@ -1339,7 +1377,7 @@ export default function ViewAndPayScreen() {
 
     return (
       <ScrollView
-        contentContainerStyle={styles.content}
+        contentContainerStyle={contentStyle}
         showsVerticalScrollIndicator={false}
       >
         {renderDoneHero()}
@@ -1359,6 +1397,12 @@ export default function ViewAndPayScreen() {
                   : money(receipt.serviceAmount)
               }
             />
+            {visitPromotion && visitPromotion.discount > 0 && receipt.status !== "covered" ? (
+              <PromotionSavedLine
+                title={visitPromotion.title}
+                saved={money(visitPromotion.discount)}
+              />
+            ) : null}
             {receiptReward > 0 ? (
               <>
                 <MoneyRow
@@ -1473,7 +1517,7 @@ export default function ViewAndPayScreen() {
     return (
       <>
         <KeyboardAwareScrollView
-          contentContainerStyle={styles.content}
+          contentContainerStyle={contentStyle}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           bottomOffset={moderateHeightScale(24)}
@@ -1512,7 +1556,7 @@ export default function ViewAndPayScreen() {
     return (
       <>
         <KeyboardAwareScrollView
-          contentContainerStyle={styles.content}
+          contentContainerStyle={contentStyle}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           bottomOffset={moderateHeightScale(24)}
