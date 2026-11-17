@@ -12,6 +12,7 @@ import {
   Keyboard,
   LayoutChangeEvent,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   TouchableOpacity,
@@ -96,7 +97,8 @@ import {
 import {
   EditorDateSheet,
   EditorOptionSheet,
-  EditorTimeSheet,
+  WheelTimePickerSheet,
+  EditSessionSheet,
   type EditorSheetOption,
 } from "@/src/components/masterClasses/editorSheets";
 import {
@@ -113,6 +115,9 @@ import {
   SessionSummaryCard,
   ReviewCourseCard,
   DealPlacementCard,
+  MultiDateCalendar,
+  SelectedDateChips,
+  SessionTimesList,
   calculateWeeklySessions,
   getWeekdaysText,
   getWeekdaysShort,
@@ -168,6 +173,9 @@ type FormState = {
   classType: ClassType;
   scheduleType: ScheduleType;
   meetingDays: Weekday[];
+  specificDates: string[];
+  sameTimeForAll: boolean;
+  sessionOverrides: Record<string, { time: string | null; duration: number | null }>;
 };
 
 type FieldKey =
@@ -180,6 +188,7 @@ type FieldKey =
   | "endDate"
   | "duration"
   | "meetingDays"
+  | "specificDates"
   | "capacity"
   | "price"
   | "discountedPrice"
@@ -196,6 +205,7 @@ const FIELD_ORDER: FieldKey[] = [
   "endDate",
   "duration",
   "meetingDays",
+  "specificDates",
   "media",
   "title",
   "description",
@@ -220,6 +230,7 @@ const FIELD_STEP: Record<FieldKey, EditorStep> = {
   endDate: 1,
   duration: 1,
   meetingDays: 1,
+  specificDates: 1,
   price: 2,
   discountedPrice: 2,
   capacity: 2,
@@ -281,6 +292,9 @@ const BLANK_FORM: FormState = {
   classType: "one_time",
   scheduleType: "weekly",
   meetingDays: [],
+  specificDates: [],
+  sameTimeForAll: true,
+  sessionOverrides: {},
 };
 
 // Keeps "12." while typing; one decimal point, two decimals max.
@@ -333,6 +347,9 @@ function formFromClass(cls: MasterClass): FormState {
     classType: cls.end_date && cls.end_date !== cls.date ? "multi_session" : "one_time",
     scheduleType: cls.schedule_type === "specific_dates" ? "specific_dates" : "weekly",
     meetingDays: Array.isArray(cls.meeting_days) ? cls.meeting_days as Weekday[] : [],
+    specificDates: Array.isArray(cls.specific_dates) ? [...cls.specific_dates].sort() : [],
+    sameTimeForAll: true,
+    sessionOverrides: {},
   };
 }
 
@@ -366,6 +383,9 @@ function payloadFromForm(f: FormState): MasterClassPayload {
     schedule_type: f.classType === "multi_session" ? f.scheduleType : null,
     meeting_days: f.classType === "multi_session" && f.scheduleType === "weekly" && f.meetingDays.length
       ? f.meetingDays
+      : null,
+    specific_dates: f.classType === "multi_session" && f.scheduleType === "specific_dates" && f.specificDates.length
+      ? f.specificDates
       : null,
   };
   // Date and time travel together: both or neither
@@ -497,6 +517,9 @@ function validate(
   if (f.classType === "multi_session" && f.scheduleType === "weekly" && !f.meetingDays.length) {
     e.meetingDays = t("mcErrorMeetingDaysRequired");
   }
+  if (f.classType === "multi_session" && f.scheduleType === "specific_dates" && f.specificDates.length < 2) {
+    e.specificDates = "Select at least 2 dates";
+  }
 
   if (kind === "publish" || kind === "reschedule") {
     if (!f.date) e.date = t("mcErrorDateRequired");
@@ -518,7 +541,7 @@ function validate(
 const hasErrors = (e: Errors) => Object.keys(e).length > 0;
 
 type Busy = null | "publish" | "draft" | "autosave" | "reschedule";
-type SheetName = null | "duration" | "date" | "time" | "endDate" | "address";
+type SheetName = null | "duration" | "date" | "time" | "endDate" | "address" | "editSession" | "editSessionTime" | "editSessionDuration";
 
 export default function MasterClassEditorScreen() {
   const { t } = useTranslation();
@@ -559,6 +582,8 @@ export default function MasterClassEditorScreen() {
   const busyRef = useRef<Busy>(null);
   busyRef.current = busy;
   const [sheet, setSheet] = useState<SheetName>(null);
+  const [editSessionDate, setEditSessionDate] = useState<string | null>(null);
+  const editSessionSnapshot = useRef<{ time: string | null; duration: number | null } | null>(null);
   const sheetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
     () => () => {
@@ -1105,16 +1130,32 @@ export default function MasterClassEditorScreen() {
   ];
 
   const sessionCount = useMemo(() => {
-    if (form.classType !== "multi_session" || form.scheduleType !== "weekly") return 0;
+    if (form.classType !== "multi_session") return 0;
+    if (form.scheduleType === "specific_dates") return form.specificDates.length;
     return calculateWeeklySessions(form.date, form.endDate, form.meetingDays);
-  }, [form.classType, form.scheduleType, form.date, form.endDate, form.meetingDays]);
+  }, [form.classType, form.scheduleType, form.date, form.endDate, form.meetingDays, form.specificDates]);
 
   const sessionTimeRange = useMemo(() => {
     if (!form.time) return "";
+    if (form.scheduleType === "specific_dates" && form.specificDates.length > 0) {
+      const timeRanges = new Set<string>();
+      const globalRange = `${formatClassTime(form.time)}–${endTimeText(form.time, form.duration)}`;
+      timeRanges.add(globalRange);
+      for (const date of form.specificDates) {
+        const ov = form.sessionOverrides[date];
+        if (!ov) continue;
+        const ovTime = ov.time ?? form.time;
+        const ovDur = ov.duration ?? form.duration;
+        timeRanges.add(`${formatClassTime(ovTime)}–${endTimeText(ovTime, ovDur)}`);
+      }
+      if (timeRanges.size > 1) {
+        return `${globalRange} (varies)`;
+      }
+    }
     const start = formatClassTime(form.time);
     const end = endTimeText(form.time, form.duration);
     return end ? `${start} – ${end}` : start;
-  }, [form.time, form.duration]);
+  }, [form.time, form.duration, form.sessionOverrides, form.scheduleType, form.specificDates]);
 
   const reviewMeta = useMemo(() => {
     const meta: { icon: string; text: string }[] = [];
@@ -1125,9 +1166,12 @@ export default function MasterClassEditorScreen() {
       meta.push({ icon: "calendar-outline", text: dateRange });
     }
     if (form.classType === "multi_session" && sessionCount > 0) {
+      const scheduleLabel = form.scheduleType === "specific_dates"
+        ? "Specific dates"
+        : getWeekdaysShort(form.meetingDays);
       meta.push({
         icon: "calendar-outline",
-        text: `${sessionCount} session${sessionCount !== 1 ? "s" : ""} · ${getWeekdaysShort(form.meetingDays)}`,
+        text: `${sessionCount} session${sessionCount !== 1 ? "s" : ""} · ${scheduleLabel}`,
       });
     }
     if (form.time) {
@@ -1555,45 +1599,45 @@ export default function MasterClassEditorScreen() {
                   </>
                 ) : (
                   <>
-                    {/* Multi-session: Course start + Course end side-by-side */}
-                    <View onLayout={recordY(["date", "endDate"])}>
-                      <EditorRow
-                        labels={[
-                          { label: t("mcFieldStartDate"), required: true },
-                          { label: t("mcFieldEndDate"), required: true },
-                        ]}
-                      >
-                        <EditorPickerBox
-                          icon="calendar-outline"
-                          value={form.date ? formatClassDate(form.date) : null}
-                          placeholder={t("mcSelectDate")}
-                          onPress={() => {
-                            Keyboard.dismiss();
-                            setSheet("date");
-                          }}
-                          invalid={!!errors.date}
-                          trailingIcon={null}
-                        />
-                        <EditorPickerBox
-                          icon="calendar-outline"
-                          value={form.endDate ? formatClassDate(form.endDate) : null}
-                          placeholder={t("mcSelectEndDate")}
-                          onPress={() => {
-                            Keyboard.dismiss();
-                            setSheet("endDate");
-                          }}
-                          invalid={!!errors.endDate}
-                          trailingIcon={null}
-                        />
-                      </EditorRow>
-                      {(errors.date || errors.endDate) ? (
-                        <View style={styles.rowError}>
-                          <EditorFieldError message={errors.date || errors.endDate} />
-                        </View>
-                      ) : null}
-                    </View>
+                    {/* Course start + Course end — only for weekly (specific_dates derives from calendar) */}
+                    {form.scheduleType !== "specific_dates" ? (
+                      <View onLayout={recordY(["date", "endDate"])}>
+                        <EditorRow
+                          labels={[
+                            { label: t("mcFieldStartDate"), required: true },
+                            { label: t("mcFieldEndDate"), required: true },
+                          ]}
+                        >
+                          <EditorPickerBox
+                            icon="calendar-outline"
+                            value={form.date ? formatClassDate(form.date) : null}
+                            placeholder={t("mcSelectDate")}
+                            onPress={() => {
+                              Keyboard.dismiss();
+                              setSheet("date");
+                            }}
+                            invalid={!!errors.date}
+                          />
+                          <EditorPickerBox
+                            icon="calendar-outline"
+                            value={form.endDate ? formatClassDate(form.endDate) : null}
+                            placeholder={t("mcSelectEndDate")}
+                            onPress={() => {
+                              Keyboard.dismiss();
+                              setSheet("endDate");
+                            }}
+                            invalid={!!errors.endDate}
+                          />
+                        </EditorRow>
+                        {(errors.date || errors.endDate) ? (
+                          <View style={styles.rowError}>
+                            <EditorFieldError message={errors.date || errors.endDate} />
+                          </View>
+                        ) : null}
+                      </View>
+                    ) : null}
 
-                    {/* Schedule type */}
+                    {/* Schedule type toggle */}
                     <View style={styles.section}>
                       <EditorLabel label="Schedule" required />
                       <EditorSegmented
@@ -1613,76 +1657,217 @@ export default function MasterClassEditorScreen() {
                       />
                     </View>
 
-                    {/* Meeting days (weekly only) */}
                     {form.scheduleType === "weekly" ? (
-                      <View style={styles.section} onLayout={recordY(["meetingDays"])}>
-                        <EditorLabel label="Meeting days" required />
-                        <WeekdayChips
-                          selected={form.meetingDays}
-                          onChange={(days) => {
-                            setForm((prev) => ({ ...prev, meetingDays: days }));
-                            clearError("meetingDays");
-                          }}
-                        />
-                        <EditorFieldError message={errors.meetingDays} />
-                      </View>
-                    ) : null}
-
-                    {/* Start time + Session duration side-by-side */}
-                    <View onLayout={recordY(["time", "duration"])}>
-                      <EditorRow
-                        labels={[
-                          { label: t("mcFieldStartTime"), required: true },
-                          { label: t("mcFieldClassDuration"), required: true },
-                        ]}
-                      >
-                        <EditorPickerBox
-                          icon="time-outline"
-                          value={form.time ? formatClassTime(form.time) : null}
-                          placeholder={t("mcSelectTime")}
-                          onPress={() => {
-                            Keyboard.dismiss();
-                            setSheet("time");
-                          }}
-                          invalid={!!errors.time}
-                          trailingIcon={null}
-                        />
-                        <EditorPickerBox
-                          value={form.duration ? formatDuration(form.duration) : null}
-                          placeholder={t("mcSelectDuration")}
-                          onPress={() => {
-                            Keyboard.dismiss();
-                            setSheet("duration");
-                          }}
-                          invalid={!!errors.duration}
-                        />
-                      </EditorRow>
-                      {(errors.time || errors.duration) ? (
-                        <View style={styles.rowError}>
-                          <EditorFieldError message={errors.time || errors.duration} />
+                      <>
+                        {/* Meeting days */}
+                        <View style={styles.section} onLayout={recordY(["meetingDays"])}>
+                          <EditorLabel label="Meeting days" required />
+                          <WeekdayChips
+                            selected={form.meetingDays}
+                            onChange={(days) => {
+                              setForm((prev) => ({ ...prev, meetingDays: days }));
+                              clearError("meetingDays");
+                            }}
+                          />
+                          <EditorFieldError message={errors.meetingDays} />
                         </View>
-                      ) : null}
-                    </View>
 
-                    {/* Timezone display */}
-                    {serverClass?.timezone ? (
-                      <View style={styles.section}>
-                        <EditorLabel label="Time zone" />
-                        <EditorPickerBox
-                          icon="globe-outline"
-                          value={getTimezoneLabel(serverClass.timezone)}
-                          placeholder="Detecting..."
-                          onPress={() => {}}
+                        {/* Start time + Session duration */}
+                        <View onLayout={recordY(["time", "duration"])}>
+                          <EditorRow
+                            labels={[
+                              { label: t("mcFieldStartTime"), required: true },
+                              { label: t("mcSessionDuration"), required: true },
+                            ]}
+                          >
+                            <EditorPickerBox
+                              icon="time-outline"
+                              value={form.time ? formatClassTime(form.time) : null}
+                              placeholder={t("mcSelectTime")}
+                              onPress={() => {
+                                Keyboard.dismiss();
+                                setSheet("time");
+                              }}
+                              invalid={!!errors.time}
+                              trailingIcon={null}
+                            />
+                            <EditorPickerBox
+                              value={form.duration ? formatDuration(form.duration) : null}
+                              placeholder={t("mcSelectDuration")}
+                              onPress={() => {
+                                Keyboard.dismiss();
+                                setSheet("duration");
+                              }}
+                              invalid={!!errors.duration}
+                            />
+                          </EditorRow>
+                          {(errors.time || errors.duration) ? (
+                            <View style={styles.rowError}>
+                              <EditorFieldError message={errors.time || errors.duration} />
+                            </View>
+                          ) : null}
+                        </View>
+
+                        {/* Timezone */}
+                        {serverClass?.timezone ? (
+                          <View style={styles.section}>
+                            <EditorLabel label="Time zone" />
+                            <EditorPickerBox
+                              icon="globe-outline"
+                              value={getTimezoneLabel(serverClass.timezone)}
+                              placeholder="Detecting..."
+                              onPress={() => {}}
+                            />
+                          </View>
+                        ) : null}
+
+                        {/* Session summary */}
+                        <SessionSummaryCard
+                          sessions={sessionCount}
+                          daysText={getWeekdaysText(form.meetingDays)}
+                          timeText={sessionTimeRange}
                         />
-                      </View>
-                    ) : null}
+                      </>
+                    ) : (
+                      <>
+                        {/* Specific dates: multi-select calendar */}
+                        <View style={styles.section} onLayout={recordY(["specificDates"])}>
+                          <EditorLabel label={t("mcSelectSessionDates")} required />
+                          <Text style={styles.fieldHint}>{t("mcTapDates")}</Text>
+                          <MultiDateCalendar
+                            selected={form.specificDates}
+                            onChange={(dates) => {
+                              const sorted = [...dates].sort();
+                              setForm((prev) => ({
+                                ...prev,
+                                specificDates: sorted,
+                                date: sorted[0] ?? null,
+                                endDate: sorted[sorted.length - 1] ?? null,
+                              }));
+                              clearError(["specificDates", "date", "endDate"]);
+                            }}
+                            timeZone={serverClass?.timezone}
+                          />
+                          <SelectedDateChips
+                            dates={form.specificDates}
+                            onRemove={(date) => {
+                              setForm((prev) => {
+                                const next = prev.specificDates.filter((d) => d !== date);
+                                const overrides = { ...prev.sessionOverrides };
+                                delete overrides[date];
+                                return {
+                                  ...prev,
+                                  specificDates: next,
+                                  date: next[0] ?? null,
+                                  endDate: next[next.length - 1] ?? null,
+                                  sessionOverrides: overrides,
+                                };
+                              });
+                            }}
+                          />
+                          <EditorFieldError message={errors.specificDates} />
+                        </View>
 
-                    {/* Session summary */}
-                    <SessionSummaryCard
-                      sessions={sessionCount}
-                      daysText={getWeekdaysText(form.meetingDays)}
-                      timeText={sessionTimeRange}
-                    />
+                        {/* Same time for all sessions toggle */}
+                        {form.specificDates.length > 0 ? (
+                          <View style={styles.toggleRow}>
+                            <Text style={styles.toggleLabel}>{t("mcSameTimeForAll")}</Text>
+                            <Switch
+                              value={form.sameTimeForAll}
+                              onValueChange={(val) =>
+                                setForm((prev) => ({
+                                  ...prev,
+                                  sameTimeForAll: val,
+                                  sessionOverrides: val ? {} : prev.sessionOverrides,
+                                }))
+                              }
+                              trackColor={{ false: theme.borderNormal, true: theme.darkGreen }}
+                              thumbColor={theme.white}
+                            />
+                          </View>
+                        ) : null}
+
+                        {/* Start time + Session duration */}
+                        <View onLayout={recordY(["time", "duration"])}>
+                          <EditorRow
+                            labels={[
+                              { label: t("mcFieldStartTime"), required: true },
+                              { label: t("mcSessionDuration"), required: true },
+                            ]}
+                          >
+                            <EditorPickerBox
+                              icon="time-outline"
+                              value={form.time ? formatClassTime(form.time) : null}
+                              placeholder={t("mcSelectTime")}
+                              onPress={() => {
+                                Keyboard.dismiss();
+                                setSheet("time");
+                              }}
+                              invalid={!!errors.time}
+                              trailingIcon={null}
+                            />
+                            <EditorPickerBox
+                              value={form.duration ? formatDuration(form.duration) : null}
+                              placeholder={t("mcSelectDuration")}
+                              onPress={() => {
+                                Keyboard.dismiss();
+                                setSheet("duration");
+                              }}
+                              invalid={!!errors.duration}
+                            />
+                          </EditorRow>
+                          {(errors.time || errors.duration) ? (
+                            <View style={styles.rowError}>
+                              <EditorFieldError message={errors.time || errors.duration} />
+                            </View>
+                          ) : null}
+                        </View>
+
+                        {/* Timezone */}
+                        {serverClass?.timezone ? (
+                          <View style={styles.section}>
+                            <EditorLabel label="Time zone" />
+                            <EditorPickerBox
+                              icon="globe-outline"
+                              value={getTimezoneLabel(serverClass.timezone)}
+                              placeholder="Detecting..."
+                              onPress={() => {}}
+                            />
+                          </View>
+                        ) : null}
+
+                        {/* Session times list with per-session edit */}
+                        {form.specificDates.length > 0 ? (
+                          <SessionTimesList
+                            dates={form.specificDates}
+                            globalTime={form.time}
+                            globalDuration={form.duration}
+                            overrides={form.sessionOverrides}
+                            onEdit={(date) => {
+                              Keyboard.dismiss();
+                              const existing = form.sessionOverrides[date];
+                              editSessionSnapshot.current = existing
+                                ? { time: existing.time, duration: existing.duration }
+                                : null;
+                              setEditSessionDate(date);
+                              setSheet("editSession");
+                            }}
+                            onAddRemoveDates={() => {
+                              scrollToFirst({ specificDates: "scroll" });
+                            }}
+                          />
+                        ) : null}
+
+                        {/* Session summary for specific dates */}
+                        {form.specificDates.length > 0 ? (
+                          <SessionSummaryCard
+                            sessions={form.specificDates.length}
+                            daysText={`${formatClassDate(form.specificDates[0])}–${formatClassDate(form.specificDates[form.specificDates.length - 1])}`}
+                            timeText={sessionTimeRange}
+                          />
+                        ) : null}
+                      </>
+                    )}
                   </>
                 )}
 
@@ -2058,16 +2243,118 @@ export default function MasterClassEditorScreen() {
         }}
         onClose={() => setSheet(null)}
       />
-      <EditorTimeSheet
+      <WheelTimePickerSheet
         visible={sheet === "time"}
         value={form.time}
-        date={form.date}
-        timeZone={serverClass?.timezone}
         onConfirm={(time) => {
+          if (form.date && !isClassDateTimeInFuture(form.date, time, serverClass?.timezone)) {
+            Alert.alert(t("mcErrorFutureDateTime"), t("mcPastTimeMessage"));
+            return;
+          }
           setField("time", time, ["date", "time"]);
           setSheet(null);
         }}
         onClose={() => setSheet(null)}
+      />
+      <EditSessionSheet
+        visible={sheet === "editSession" && !!editSessionDate}
+        date={editSessionDate ?? ""}
+        time={form.sessionOverrides[editSessionDate ?? ""]?.time ?? form.time}
+        duration={form.sessionOverrides[editSessionDate ?? ""]?.duration ?? form.duration}
+        timeZone={serverClass?.timezone}
+        onPickTime={() => setSheet("editSessionTime")}
+        onPickDuration={() => setSheet("editSessionDuration")}
+        onSave={(time, duration) => {
+          if (editSessionDate) {
+            const isDefault =
+              time === form.time && duration === form.duration;
+            setForm((prev) => {
+              const overrides = { ...prev.sessionOverrides };
+              if (isDefault) {
+                delete overrides[editSessionDate];
+              } else {
+                overrides[editSessionDate] = { time, duration };
+              }
+              return { ...prev, sessionOverrides: overrides };
+            });
+          }
+          editSessionSnapshot.current = null;
+          setSheet(null);
+          setEditSessionDate(null);
+        }}
+        onRemove={() => {
+          if (editSessionDate) {
+            setForm((prev) => {
+              const next = prev.specificDates.filter((d) => d !== editSessionDate);
+              const overrides = { ...prev.sessionOverrides };
+              delete overrides[editSessionDate];
+              return {
+                ...prev,
+                specificDates: next,
+                date: next[0] ?? null,
+                endDate: next[next.length - 1] ?? null,
+                sessionOverrides: overrides,
+              };
+            });
+          }
+          editSessionSnapshot.current = null;
+          setSheet(null);
+          setEditSessionDate(null);
+        }}
+        onClose={() => {
+          if (editSessionDate) {
+            setForm((prev) => {
+              const overrides = { ...prev.sessionOverrides };
+              if (editSessionSnapshot.current) {
+                overrides[editSessionDate] = editSessionSnapshot.current;
+              } else {
+                delete overrides[editSessionDate];
+              }
+              return { ...prev, sessionOverrides: overrides };
+            });
+          }
+          editSessionSnapshot.current = null;
+          setSheet(null);
+          setEditSessionDate(null);
+        }}
+      />
+      <WheelTimePickerSheet
+        visible={sheet === "editSessionTime"}
+        value={form.sessionOverrides[editSessionDate ?? ""]?.time ?? form.time}
+        onConfirm={(time) => {
+          if (editSessionDate) {
+            setForm((prev) => {
+              const overrides = { ...prev.sessionOverrides };
+              overrides[editSessionDate] = {
+                time,
+                duration: overrides[editSessionDate]?.duration ?? prev.duration,
+              };
+              return { ...prev, sessionOverrides: overrides };
+            });
+          }
+          setSheet("editSession");
+        }}
+        onClose={() => setSheet("editSession")}
+      />
+      <EditorOptionSheet
+        visible={sheet === "editSessionDuration"}
+        title={t("mcSessionDuration")}
+        options={DURATION_OPTIONS.map((m) => ({ value: m, label: formatDuration(m) }))}
+        selected={form.sessionOverrides[editSessionDate ?? ""]?.duration ?? form.duration}
+        onSelect={(v) => {
+          if (editSessionDate) {
+            setForm((prev) => {
+              const overrides = { ...prev.sessionOverrides };
+              overrides[editSessionDate] = {
+                time: overrides[editSessionDate]?.time ?? prev.time,
+                duration: v as number,
+              };
+              return { ...prev, sessionOverrides: overrides };
+            });
+          }
+          setSheet("editSession");
+        }}
+        onClose={() => setSheet("editSession")}
       />
       <EditorAddressSheet
         visible={sheet === "address"}
@@ -2192,8 +2479,31 @@ const createStyles = (theme: Theme) =>
     section: {
       gap: moderateHeightScale(8),
     },
+    fieldHint: {
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontRegular,
+      color: theme.lightGreen,
+      marginTop: moderateHeightScale(-4),
+    },
     rowError: {
       marginTop: moderateHeightScale(7),
+    },
+    toggleRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingHorizontal: moderateWidthScale(14),
+      paddingVertical: moderateHeightScale(12),
+      borderRadius: moderateWidthScale(12),
+      borderWidth: 1,
+      borderColor: theme.borderNormal,
+      backgroundColor: theme.white,
+    },
+    toggleLabel: {
+      flex: 1,
+      fontSize: fontSize.size15,
+      fontFamily: fonts.fontMedium,
+      color: theme.darkGreen,
     },
     radioList: {
       gap: moderateHeightScale(8),

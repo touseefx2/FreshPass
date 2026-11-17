@@ -153,12 +153,15 @@ export default function ModalizeBottomSheet({
 
   useEffect(() => {
     if (visible) {
-      // Picker sheets never open over a live keyboard (on Android the sheet
-      // would otherwise sit partly behind it).
-      Keyboard.dismiss();
+      const isKeyboardUp = Keyboard.isVisible?.() ?? false;
+      const delay = isKeyboardUp ? 100 : 0;
+      if (isKeyboardUp) Keyboard.dismiss();
+      // On first mount the Portal hasn't rendered the Modalize yet, so
+      // modalizeRef.current is null.  A 0 ms timeout defers to the next
+      // frame when the ref is attached; with a keyboard the 100 ms covers it.
       const timer = setTimeout(() => {
         modalizeRef.current?.open();
-      }, 100);
+      }, delay);
       return () => clearTimeout(timer);
     }
     // Not rendered yet (first mount: the portal renders it after this effect)
