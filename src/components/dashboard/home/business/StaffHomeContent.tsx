@@ -56,6 +56,8 @@ type Props = {
   refreshKey: number;
   awaitingOutcomeData: AwaitingOutcomeAppointment[] | null;
   awaitingOutcomeLoading: boolean;
+  awaitingOutcomeCount?: number;
+  awaitingOutcomeError?: boolean;
   onRefreshAwaitingOutcome: () => void;
   /** Home scrolls here when an appointment_outcomes push is tapped */
   awaitingOutcomeRef?: RefObject<View | null>;
@@ -73,6 +75,8 @@ export default function StaffHomeContent({
   refreshKey,
   awaitingOutcomeData,
   awaitingOutcomeLoading,
+  awaitingOutcomeCount,
+  awaitingOutcomeError,
   onRefreshAwaitingOutcome,
   awaitingOutcomeRef,
   paymentsRefreshKey,
@@ -212,7 +216,7 @@ export default function StaffHomeContent({
           title={appointmentsTitle}
           actionLabel={t("seeAll")}
           onAction={() =>
-            router.push("/(main)/dashboard/(account)/myAppointments" as any)
+            router.push("/(main)/homeMyAppointments" as any)
           }
         />
         <PeriodAppointmentsCard
@@ -225,6 +229,8 @@ export default function StaffHomeContent({
           <AwaitingOutcomeSection
             data={awaitingOutcomeData}
             loading={awaitingOutcomeLoading}
+            totalCount={awaitingOutcomeCount}
+            error={awaitingOutcomeError}
             onRefresh={onRefreshAwaitingOutcome}
           />
           <PaymentsToConfirmSection refreshKey={paymentsRefreshKey} />
