@@ -31,6 +31,7 @@ import {
 } from "./HomeStatCards";
 import BookingProfileCard from "./BookingProfileCard";
 import HomeQuickCards from "./HomeQuickCards";
+import GivesBackBanner from "@/src/components/givesBack/GivesBackBanner";
 import { PeriodAppointmentsCard } from "./AppointmentRows";
 import StaffOverview, { type StaffPeriodStats } from "./StaffOverview";
 import {
@@ -59,6 +60,11 @@ const styles = StyleSheet.create({
   },
   periodTabs: {
     marginTop: moderateHeightScale(18),
+  },
+  // Margin on the card itself: no empty gap when the banner is turned off
+  givesBack: {
+    marginTop: moderateHeightScale(24),
+    marginHorizontal: GUTTER,
   },
 });
 
@@ -282,6 +288,10 @@ export default function BusinessHomeContent({
           />
         </View>
       ) : null}
+
+      {/* FreshPass Gives Back, below Staff Overview (client 11-19); at the
+          end for owners without a team. Renders nothing when turned off */}
+      <GivesBackBanner refreshKey={refreshKey} style={styles.givesBack} />
 
       <DateRangeSheet
         visible={rangeVisible}
