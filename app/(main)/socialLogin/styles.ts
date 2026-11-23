@@ -93,6 +93,16 @@ export const createStyles = (theme: Theme) =>
       width: "100%",
       alignSelf: "center",
     },
+    backButton: {
+      position: "absolute",
+      left: moderateWidthScale(16),
+      width: moderateWidthScale(36),
+      height: moderateWidthScale(36),
+      borderRadius: moderateWidthScale(18),
+      backgroundColor: "rgba(255, 255, 255, 0.7)",
+      alignItems: "center",
+      justifyContent: "center",
+    },
     legalText: {
       fontSize: fontSize.size12,
       fontFamily: fonts.fontRegular,
