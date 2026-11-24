@@ -87,6 +87,15 @@ export const themes = {
     menuTileNeutral: "#F5F5F5",
     // Raised card on the cream background (solo profile rows)
     surfaceRaised: "#FFFDF3",
+    // Feedback screen: colours measured from the client sample (11-23)
+    feedbackPage: "#FCF7E8",
+    feedbackInput: "#FEFBF4",
+    feedbackInputBorder: "#C8C7C2",
+    feedbackCardBorder: "#E6E2D3",
+    feedbackDivider: "#E4E0D2",
+    feedbackPlaceholder: "#6E706B",
+    feedbackBody: "#202413",
+    sendTan: "#D3AA70",
     apptMintAccent: "#606C38",
     apptPeachBg: "rgba(221, 161, 94, 0.22)",
     apptPeachAccent: "#BC6C25",
@@ -118,6 +127,11 @@ export const themes = {
     goldBorder: "#C9A548",
     noticeCream: "#FCF5DE",
     tileGoldCream: "#F9EDCC",
+    // Promotion Add-on box (client 11-24 sample, colors read from the image)
+    addOnCream: "#FCF8E1",
+    addOnBorder: "#D9C373",
+    addOnBodyText: "#32312B",
+    addOnPointText: "#55554E",
     successCardBg: "#F4F7E6",
     successCardBorder: "#BAC6A6",
     successCheck: "#789C38",

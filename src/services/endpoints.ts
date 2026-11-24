@@ -72,6 +72,8 @@ export const customerEndpoints = {
  */
 export const businessEndpoints = {
   register: `/api/register`,
+  /** One referral code check at business signup (public): 4 digits = sales rep, else customer invite → { type, code, name } */
+  signupCode: (code: string) => `/api/signup-codes/${encodeURIComponent(code)}`,
   /** Sales rep code check at business signup (public) */
   agentCode: (code: string) => `/api/agent-codes/${encodeURIComponent(code)}`,
   /** Invite a Pro code check at business signup (public): { invite_code, inviter_first_name } */
@@ -998,6 +1000,24 @@ export const reelsEndpoints = {
     const query = queryParams.toString();
     return `/api/reels/feed${query ? `?${query}` : ""}`;
   },
+  /** Freshy section: admin's reels (ads / news), newest first. Never in `feed`. */
+  freshyFeed: (params?: {
+    per_page?: number;
+    cursor?: string;
+    latitude?: number;
+    longitude?: number;
+  }) => {
+    const queryParams = new URLSearchParams();
+    if (params?.per_page != null)
+      queryParams.append("per_page", String(params.per_page));
+    if (params?.cursor) queryParams.append("cursor", params.cursor);
+    if (params?.latitude != null)
+      queryParams.append("latitude", String(params.latitude));
+    if (params?.longitude != null)
+      queryParams.append("longitude", String(params.longitude));
+    const query = queryParams.toString();
+    return `/api/reels/feed/freshy${query ? `?${query}` : ""}`;
+  },
   getById: (
     id: number | string,
     params?: { latitude?: number; longitude?: number },
@@ -1149,6 +1169,14 @@ export const reportsEndpoints = {
   reasonsFor: (type: string) =>
     `/api/reports/reasons?type=${encodeURIComponent(type)}`,
   submit: `/api/reports`,
+};
+
+/**
+ * App feedback (Account settings → Feedback), emailed to the admin
+ */
+export const feedbackEndpoints = {
+  list: `/api/feedback`,
+  submit: `/api/feedback`,
 };
 
 /**
