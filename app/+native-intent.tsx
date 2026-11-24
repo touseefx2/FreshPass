@@ -7,6 +7,16 @@ import {
   setPendingBookingLink,
 } from "@/src/services/pendingBookingLink";
 import {
+  isSiteHomeLink,
+  isSiteReelLink,
+  openPendingBusinessLink,
+  parseBusinessSlug,
+  safeSitePageUrl,
+  setPendingBusinessSlug,
+  setPendingSitePage,
+  sitePageHref,
+} from "@/src/services/pendingBusinessLink";
+import {
   holdInviteFromLink,
   isInviteLink,
   isInviteNoticeUserSignedIn,
@@ -101,18 +111,46 @@ export function redirectSystemPath({
       return "";
     }
 
-    if (!isBookingLink(path)) return path;
+    if (isBookingLink(path)) {
+      // Bad / missing businessId → just open the app
+      setPendingBookingLink(parseBookingLink(path));
 
-    // Bad / missing businessId → just open the app
-    setPendingBookingLink(parseBookingLink(path));
+      // Cold start: run the splash; it opens home and then booking
+      if (initial) return "/";
 
-    // Cold start: run the splash; it opens home and then booking
-    if (initial) return "/";
+      // App already running: open now if home is up, otherwise it waits for
+      // the splash / login. "" = stay on the current screen.
+      if (isAppShellReady()) openPendingBookingLink();
+      return "";
+    }
 
-    // App already running: open now if home is up, otherwise it waits for
-    // the splash / login. "" = stay on the current screen.
-    if (isAppShellReady()) openPendingBookingLink();
-    return "";
+    // Business page link (getfreshpass.com/{slug} or /businesses/{slug}):
+    // held until home is up, then the slug is resolved and Business Detail opens
+    const businessSlug = parseBusinessSlug(path);
+    if (businessSlug) {
+      setPendingBusinessSlug(businessSlug, path);
+      if (initial) return "/";
+      if (isAppShellReady()) openPendingBusinessLink();
+      return "";
+    }
+
+    // getfreshpass.com/ itself → just open the app
+    if (isSiteHomeLink(path)) return initial ? "/" : "";
+
+    // Reel share link (/r/{id}) → its own route, unchanged
+    if (isSiteReelLink(path)) return path;
+
+    // Any other getfreshpass.com page (Android / iOS send most site links
+    // here now): shown in the app's WebView, since the browser would loop
+    // back. Cold start: after the splash, once home is up.
+    const sitePageUrl = safeSitePageUrl(path);
+    if (sitePageUrl) {
+      if (!initial) return sitePageHref(sitePageUrl);
+      setPendingSitePage(sitePageUrl);
+      return "/";
+    }
+
+    return path;
   } catch (error) {
     Logger.warn("redirectSystemPath failed:", error);
     return initial ? "/" : path;
