@@ -6,12 +6,16 @@ import {
   readRemoteConfigEntry,
 } from "@/src/services/remoteConfigService";
 import Logger from "@/src/services/logger";
+import i18n from "i18next";
 
 /** Firebase Remote Config parameter keys — set these in Firebase Console */
 export const FORCE_UPDATE_RC_KEYS = {
   forceUpdateAndroid: "force_update_android",
   forceUpdateIos: "force_update_ios",
   minVersionAndroid: "min_version_android",
+  // Dev builds (dev API) never get the force update screen. Set this to true
+  // in Firebase to SEE the screen on a dev build (Android + iOS) for testing.
+  devTest: "force_update_dev_test",
   minVersionIos: "min_version_ios",
   message: "force_update_message",
   androidStoreUrl: "android_store_url",
@@ -31,11 +35,16 @@ const DEFAULTS = {
   forceUpdateIos: false,
   minVersionAndroid: "0.0.0",
   minVersionIos: "0.0.0",
-  message:
-    "A new version of FreshPass is required to continue. Please update from the store.",
+  // i18n key, translated when read
+  messageKey: "forceUpdateSvcDefaultMessage",
   androidStoreUrl: "",
   iosStoreUrl: "",
 };
+
+/** Build talks to the dev API (test APK / dev build) — not a store build. */
+export const IS_DEV_API_BUILD = (
+  process.env.EXPO_PUBLIC_API_BASE_URL || ""
+).includes("//dev.getfreshpass.com");
 
 export function getCurrentAppVersion(): string {
   return (
@@ -83,6 +92,14 @@ export function isVersionBelowMinimum(
   return false;
 }
 
+/** "1.1.2" → "1.1.3" (dev test: always one version above this build). */
+function bumpPatch(version: string): string {
+  const parts = version.replace(/[^0-9.]/g, "").split(".").map((p) => parseInt(p, 10) || 0);
+  while (parts.length < 3) parts.push(0);
+  parts[2] += 1;
+  return parts.join(".");
+}
+
 function parseBoolean(value: string | undefined, fallback: boolean): boolean {
   if (value == null || value === "") return fallback;
   const normalized = value.trim().toLowerCase();
@@ -119,7 +136,7 @@ export async function fetchForceUpdateConfig(): Promise<ForceUpdateConfig> {
     Platform.OS === "ios" ? minVersionIos : minVersionAndroid;
   const message =
     readRemoteConfigEntry(entries, FORCE_UPDATE_RC_KEYS.message)?.trim() ||
-    DEFAULTS.message;
+    i18n.t(DEFAULTS.messageKey);
   const androidStoreUrl =
     readRemoteConfigEntry(
       entries,
@@ -131,8 +148,19 @@ export async function fetchForceUpdateConfig(): Promise<ForceUpdateConfig> {
       FORCE_UPDATE_RC_KEYS.iosStoreUrl,
     )?.trim() || DEFAULTS.iosStoreUrl;
   const storeUrl = Platform.OS === "ios" ? iosStoreUrl : androidStoreUrl;
+  const devTest = parseBoolean(
+    readRemoteConfigEntry(entries, FORCE_UPDATE_RC_KEYS.devTest),
+    false,
+  );
+  // Live builds: the normal store rule. Dev builds: only the test switch,
+  // shown whatever the version (min version = this build's version + 1).
+  const effectiveForceUpdate = IS_DEV_API_BUILD ? devTest : forceUpdate;
+  const effectiveMinVersion = IS_DEV_API_BUILD
+    ? bumpPatch(currentVersion)
+    : minVersion;
   const willForceUpdate =
-    forceUpdate && isVersionBelowMinimum(currentVersion, minVersion);
+    effectiveForceUpdate &&
+    isVersionBelowMinimum(currentVersion, effectiveMinVersion);
 
   Logger.log("[ForceUpdate] Remote Config (all):", {
     force_update_android: forceUpdateAndroid,
@@ -142,10 +170,12 @@ export async function fetchForceUpdateConfig(): Promise<ForceUpdateConfig> {
     android_store_url: androidStoreUrl,
     ios_store_url: iosStoreUrl,
     force_update_message: message,
+    force_update_dev_test: devTest,
   });
 
   Logger.log("[ForceUpdate] Active for this device:", {
     platform: Platform.OS,
+    devApiBuild: IS_DEV_API_BUILD,
     ...getVersionDebugInfo(),
     force_update: forceUpdate,
     min_version: minVersion,
@@ -154,8 +184,8 @@ export async function fetchForceUpdateConfig(): Promise<ForceUpdateConfig> {
   });
 
   return {
-    forceUpdate,
-    minVersion,
+    forceUpdate: effectiveForceUpdate,
+    minVersion: effectiveMinVersion,
     message,
     storeUrl,
     currentVersion,

@@ -34,6 +34,7 @@ import AppImage from "@/src/components/AppImage";
 import { useDownloadMedia } from "@/src/hooks/useDownloadMedia";
 import { useNotificationContext } from "@/src/contexts/NotificationContext";
 import { useTranslation } from "react-i18next";
+import dayjs from "dayjs";
 import { Theme } from "@/src/theme/colors";
 import { fontSize, fonts } from "@/src/theme/fonts";
 import {
@@ -183,36 +184,11 @@ function getMessageImageUrl(url: string | null | undefined): string {
 }
 
 function formatMessageTime(isoString: string): string {
-  const date = new Date(isoString);
-  const hours = date.getHours();
-  const mins = date.getMinutes();
-  const ampm = hours >= 12 ? "PM" : "AM";
-  const h = hours % 12 || 12;
-  const m = `${mins}`.padStart(2, "0");
-  return `${h}:${m} ${ampm}`;
+  return dayjs(new Date(isoString)).format("h:mm A");
 }
 
 function formatMessageDateTime(isoString: string): string {
-  const date = new Date(isoString);
-  const day = date.getDate();
-  const months = [
-    "Jan",
-    "Feb",
-    "Mar",
-    "Apr",
-    "May",
-    "Jun",
-    "Jul",
-    "Aug",
-    "Sep",
-    "Oct",
-    "Nov",
-    "Dec",
-  ];
-  const month = months[date.getMonth()];
-  const year = date.getFullYear();
-  const time = formatMessageTime(isoString);
-  return `${day} ${month} ${year}, ${time}`;
+  return dayjs(new Date(isoString)).format("D MMM YYYY, h:mm A");
 }
 
 const URL_REGEX = /(https?:\/\/[^\s]+)/g;
@@ -1627,6 +1603,7 @@ const ChatContent = ({
   onMessageCopied,
   onVideoPress,
 }: ChatContentProps) => {
+  const { t } = useTranslation();
   const canSend = hasInputValue || selectedAttachments.length > 0;
   const sendDisabled = !canSend || sending;
   return (
@@ -1940,7 +1917,7 @@ const ChatContent = ({
             <TextInput
               ref={inputRef}
               style={styles.textInput}
-              placeholder="Enter message"
+              placeholder={t("enterMessage")}
               placeholderTextColor={theme.lightGreen4}
               onChangeText={onInputChange}
             />
@@ -2010,7 +1987,7 @@ export default function ChatBoxScreen() {
   const actingSide = useAppSelector((state) => getActingSide(state.user));
   const actingSideRef = useRef(actingSide);
   actingSideRef.current = actingSide;
-  const currentUserName = user?.name ?? "Me";
+  const currentUserName = user?.name ?? t("chatBoxMe");
   const accessToken = user?.accessToken ?? null;
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [messages, setMessages] = useState<MessageItem[]>([]);
@@ -2559,7 +2536,7 @@ export default function ChatBoxScreen() {
               setSelectedAttachments((prev) => prev.filter((_, i) => i !== idx))
             }
             onMessageCopied={() =>
-              showBanner(t("copied") || "Copied", "", "success", 1500)
+              showBanner(t("chatBoxCopied"), "", "success", 1500)
             }
             inputRef={inputRef}
             hasInputValue={hasInputText}
@@ -2610,7 +2587,7 @@ export default function ChatBoxScreen() {
               setSelectedAttachments((prev) => prev.filter((_, i) => i !== idx))
             }
             onMessageCopied={() =>
-              showBanner(t("copied") || "Copied", "", "success", 1500)
+              showBanner(t("chatBoxCopied"), "", "success", 1500)
             }
             inputRef={inputRef}
             hasInputValue={hasInputText}
