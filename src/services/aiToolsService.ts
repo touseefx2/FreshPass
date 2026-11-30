@@ -1,6 +1,10 @@
 import axios, { AxiosInstance, AxiosRequestConfig, AxiosResponse } from "axios";
 import { Platform } from "react-native";
-import { checkInternetConnection } from "./api";
+import {
+  API_BASE_URL,
+  checkInternetConnection,
+  getApiBearerToken,
+} from "./api";
 import {
   hairTryonEndpoints,
   socialMediaEndpoints,
@@ -292,8 +296,7 @@ export const normalizeGenerateSubscriptionResponse = (
   raw: any,
 ): GenerateSubscriptionResponse => ({
   status: String(raw?.status ?? ""),
-  business_id:
-    raw?.business_id != null ? Number(raw.business_id) : undefined,
+  business_id: raw?.business_id != null ? Number(raw.business_id) : undefined,
   generated_plans: Array.isArray(raw?.generated_plans)
     ? raw.generated_plans.map(normalizeGeneratedPlan)
     : [],
@@ -651,10 +654,10 @@ export class AiToolsService {
         fileExtension === "mp3"
           ? "audio/mpeg"
           : fileExtension === "wav"
-          ? "audio/wav"
-          : fileExtension === "m4a"
-          ? "audio/mp4"
-          : "audio/mpeg";
+            ? "audio/wav"
+            : fileExtension === "m4a"
+              ? "audio/mp4"
+              : "audio/mpeg";
 
       formData.append("background_music", {
         uri: backgroundMusicUri,
@@ -740,6 +743,8 @@ export class AiToolsService {
     sessionId: string,
     message: string,
     businessId: string | null,
+    latitude: number | null,
+    longitude: number | null,
     onToken: (token: string) => void,
     onComplete: (fullResponse: string, newSessionId: string) => void,
     onError: (error: Error) => void,
@@ -755,9 +760,9 @@ export class AiToolsService {
 
     const endpoint = clientChatEndpoints.chatStream;
     // Fix double slash in URL
-    const baseUrl = AI_TOOL_BASE_URL.endsWith("/")
-      ? AI_TOOL_BASE_URL.slice(0, -1)
-      : AI_TOOL_BASE_URL;
+    // Goes through the Laravel proxy (not the AI API) so the server fills
+    // user_id/user_name from the user's own token — they can't be faked.
+    const baseUrl = API_BASE_URL;
     const cleanEndpoint = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
     const fullUrl = `${baseUrl}${cleanEndpoint}`;
 
@@ -771,6 +776,13 @@ export class AiToolsService {
       formData.append("business_id", businessId);
     }
 
+    // Saved app location (same as Home/Deals) — never asks permission here
+    const hasLocation = latitude != null && longitude != null;
+    if (hasLocation) {
+      formData.append("latitude", String(latitude));
+      formData.append("longitude", String(longitude));
+    }
+
     if (__DEV__) {
       const bodyObj: any = {
         session_id: sessionId,
@@ -778,6 +790,10 @@ export class AiToolsService {
       };
       if (businessId && businessId.trim() !== "") {
         bodyObj.business_id = businessId;
+      }
+      if (hasLocation) {
+        bodyObj.latitude = latitude;
+        bodyObj.longitude = longitude;
       }
       Logger.log(
         `🚀 AI Stream Chat Request:`,
@@ -804,7 +820,7 @@ export class AiToolsService {
           "application/x-www-form-urlencoded",
         );
         xhr.setRequestHeader("Accept", "text/event-stream");
-        xhr.setRequestHeader("Authorization", `Bearer ${AI_API_BEARER_TOKEN}`);
+        xhr.setRequestHeader("Authorization", `Bearer ${getApiBearerToken()}`);
         xhr.responseType = "text";
 
         // Polling interval to check for new data (React Native doesn't support streaming events)
