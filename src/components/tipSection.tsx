@@ -8,7 +8,7 @@ import {
   View,
 } from "react-native";
 import AppImage from "@/src/components/AppImage";
-import { useStripe } from "@stripe/stripe-react-native";
+import { PaymentSheet, useStripe } from "@stripe/stripe-react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme, useAppDispatch, useAppSelector } from "@/src/hooks/hooks";
 import { useNotificationContext } from "@/src/contexts/NotificationContext";
@@ -538,9 +538,10 @@ export default function TipSection({
 
         const paymentConfig: Record<string, unknown> = {
           merchantDisplayName: sheetData.recipient.name,
+          link: { display: PaymentSheet.LinkDisplay.NEVER },
           customerId: sheetData.customer,
           paymentIntentClientSecret: sheetData.paymentIntent,
-          allowsDelayedPaymentMethods: true,
+          allowsDelayedPaymentMethods: false,
           defaultBillingDetails: {
             name: user.name || undefined,
             email: user.email || undefined,

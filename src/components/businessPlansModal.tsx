@@ -28,7 +28,7 @@ import { ApiService } from "@/src/services/api";
 import { businessEndpoints } from "@/src/services/endpoints";
 import { useNotificationContext } from "@/src/contexts/NotificationContext";
 import Button from "@/src/components/button";
-import { useStripe } from "@stripe/stripe-react-native";
+import { PaymentSheet, useStripe } from "@stripe/stripe-react-native";
 import {
   ensureStripeReady,
   fetchPaymentSheetParams,
@@ -928,8 +928,9 @@ function BusinessPlansModalContent({
 
     const paymentConfig: any = {
       merchantDisplayName: "Fresh Pass",
+      link: { display: PaymentSheet.LinkDisplay.NEVER },
       customerId: customer,
-      allowsDelayedPaymentMethods: true,
+      allowsDelayedPaymentMethods: false,
       defaultBillingDetails: {
         name: user.name || undefined,
         email: user.email || undefined,
