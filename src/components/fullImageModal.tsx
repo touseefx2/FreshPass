@@ -6,13 +6,18 @@ import {
   StyleSheet,
   Dimensions,
   StatusBar,
-  FlatList,
   NativeSyntheticEvent,
   NativeScrollEvent,
+  LayoutChangeEvent,
 } from "react-native";
 import AppImage from "@/src/components/AppImage";
 import { useDispatch, useSelector } from "react-redux";
 import Zoom from "react-native-zoom-reanimated";
+// Gesture-handler FlatList + root view: on Android the plain RN list sits
+// outside the gesture system and steals a pinch as a page swipe (cancelling
+// it half-way, leaving the photo stuck zoomed/shifted). Inside RNGH the
+// pinch wins and the list stops scrolling.
+import { FlatList, GestureHandlerRootView } from "react-native-gesture-handler";
 import { useTheme } from "@/src/hooks/hooks";
 import { Theme } from "@/src/theme/colors";
 import {
@@ -22,7 +27,6 @@ import {
   heightScale,
 } from "@/src/theme/dimensions";
 import { CloseIcon } from "@/assets/icons";
-import { SafeAreaView } from "react-native-safe-area-context";
 import { closeFullImageModal } from "@/src/state/slices/generalSlice";
 import type { RootState } from "@/src/state/store";
 
@@ -47,10 +51,6 @@ const createStyles = (theme: Theme) =>
       backgroundColor: "rgba(255, 255, 255, 0.2)",
       alignItems: "center",
       justifyContent: "center",
-    },
-    modalImage: {
-      width: SCREEN_WIDTH,
-      height: SCREEN_HEIGHT,
     },
     imagePage: {
       width: SCREEN_WIDTH,
@@ -101,6 +101,32 @@ export default function FullImageModal() {
 
   const flatListRef = useRef<FlatList<string> | null>(null);
   const [currentIndex, setCurrentIndex] = React.useState(0);
+  // While a photo is zoomed the list itself must not scroll: one-finger pans
+  // move the photo, and Zoom scrolls the list via the ref at the edges.
+  const [zoomed, setZoomed] = React.useState(false);
+  useEffect(() => {
+    if (!visible) setZoomed(false);
+  }, [visible]);
+  // Real size of the full-screen modal. Dimensions "window" height is wrong on
+  // edge-to-edge Android (Android 15+), which pushed photos below center.
+  const [size, setSize] = React.useState({
+    width: SCREEN_WIDTH,
+    height: SCREEN_HEIGHT,
+  });
+  const onRootLayout = useCallback((e: LayoutChangeEvent) => {
+    const { width, height } = e.nativeEvent.layout;
+    setSize((prev) =>
+      prev.width === width && prev.height === height ? prev : { width, height },
+    );
+  }, []);
+  const pageStyle = useMemo(
+    () => [styles.imagePage, { width: size.width, height: size.height }],
+    [styles, size],
+  );
+  const imageStyle = useMemo(
+    () => ({ width: size.width, height: size.height }),
+    [size],
+  );
 
   const onClose = useCallback(() => {
     dispatch(closeFullImageModal());
@@ -117,31 +143,32 @@ export default function FullImageModal() {
         });
       }, 50);
     }
-  }, [visible, images.length, initialIndex]);
+  }, [visible, images.length, initialIndex, size.width]);
 
   const onMomentumScrollEnd = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {
       const offset = e.nativeEvent.contentOffset.x;
-      const index = Math.round(offset / SCREEN_WIDTH);
+      const index = Math.round(offset / size.width);
       setCurrentIndex(Math.min(index, images.length - 1));
     },
-    [images.length],
+    [images.length, size.width],
   );
 
   const renderItem = useCallback(
     ({ item, index }: { item: string; index: number }) => (
-      <View style={styles.imagePage}>
+      <View style={pageStyle}>
         <Zoom
           enableGallerySwipe
           parentScrollRef={flatListRef}
           currentIndex={index}
-          itemWidth={SCREEN_WIDTH}
+          itemWidth={size.width}
           minScale={1}
           maxScale={4}
+          onZoomStateChange={setZoomed}
         >
           <AppImage
             uri={item}
-            style={styles.modalImage}
+            style={imageStyle}
             resizeMode="contain"
             iconSize={48}
             iconColor="#999"
@@ -149,7 +176,7 @@ export default function FullImageModal() {
         </Zoom>
       </View>
     ),
-    [styles],
+    [pageStyle, imageStyle, size.width],
   );
 
   const keyExtractor = useCallback(
@@ -172,7 +199,7 @@ export default function FullImageModal() {
       statusBarTranslucent
       onRequestClose={onClose}
     >
-      <SafeAreaView style={styles.imageModal}>
+      <GestureHandlerRootView style={styles.imageModal} onLayout={onRootLayout}>
         <StatusBar barStyle="light-content" />
         <Pressable style={styles.modalCloseButton} onPress={onClose}>
           <CloseIcon
@@ -183,11 +210,11 @@ export default function FullImageModal() {
         </Pressable>
 
         {displayImages.length === 1 && (
-          <View style={styles.imagePage}>
+          <View style={pageStyle}>
             <Zoom minScale={1} maxScale={4}>
               <AppImage
                 uri={displayImages[0]}
-                style={styles.modalImage}
+                style={imageStyle}
                 resizeMode="contain"
                 iconSize={48}
                 iconColor="#999"
@@ -205,17 +232,18 @@ export default function FullImageModal() {
               keyExtractor={keyExtractor}
               horizontal
               pagingEnabled
+              scrollEnabled={!zoomed}
               showsHorizontalScrollIndicator={false}
               onMomentumScrollEnd={onMomentumScrollEnd}
               getItemLayout={(_, index) => ({
-                length: SCREEN_WIDTH,
-                offset: SCREEN_WIDTH * index,
+                length: size.width,
+                offset: size.width * index,
                 index,
               })}
               onScrollToIndexFailed={(info) => {
                 setTimeout(() => {
                   flatListRef.current?.scrollToOffset({
-                    offset: info.index * SCREEN_WIDTH,
+                    offset: info.index * size.width,
                     animated: false,
                   });
                 }, 100);
@@ -237,7 +265,7 @@ export default function FullImageModal() {
             </View>
           </>
         )}
-      </SafeAreaView>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
