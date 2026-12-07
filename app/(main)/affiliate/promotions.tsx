@@ -16,6 +16,7 @@ import {
   moderateWidthScale,
 } from "@/src/theme/dimensions";
 import StackHeader from "@/src/components/StackHeader";
+import { AffiliateSectionTabs } from "@/src/components/affiliate/trackingParts";
 import { ClassStateView } from "@/src/components/masterClasses/parts";
 import { SegmentTabs } from "@/src/components/ambassador/parts";
 import PromotionCard from "@/src/components/affiliate/PromotionCard";
@@ -33,6 +34,7 @@ import {
   subscribeToAffiliateSignals,
 } from "@/src/services/affiliateService";
 import type { AffiliateApplication } from "@/src/types/affiliateProgram";
+import AffiliateCommerceGate from "@/src/components/affiliate/AffiliateCommerceGate";
 
 const PER_PAGE = 20;
 
@@ -45,7 +47,7 @@ function toTab(value: string | undefined): ApplicationTabKey {
 }
 
 /** A3: my affiliate requests and tracking links, by status. */
-export default function AffiliatePromotionsScreen() {
+function AffiliatePromotionsScreen() {
   const { t } = useTranslation();
   const router = useRouter();
   const { colors } = useTheme();
@@ -171,6 +173,9 @@ export default function AffiliatePromotionsScreen() {
     <View style={styles.container}>
       <StackHeader title={t("afpPromotionsTitle")} />
       {signedIn ? (
+        <AffiliateSectionTabs active="history" style={styles.sectionTabs} />
+      ) : null}
+      {signedIn ? (
         <SegmentTabs
           tabs={tabs}
           value={tab}
@@ -185,6 +190,16 @@ export default function AffiliatePromotionsScreen() {
         renderItem={({ item }) => (
           <PromotionCard
             application={item}
+            // Approved: open its Tracking Link screen (sample p36 chevron)
+            onPress={
+              item.status === "approved"
+                ? (app) =>
+                    router.push({
+                      pathname: "/(main)/affiliate/promotion",
+                      params: { applicationId: String(app.id) },
+                    } as any)
+                : undefined
+            }
             onCreateReel={(app) => openPostReel(app, false)}
             onUseProReel={(app) => openPostReel(app, true)}
           />
@@ -227,6 +242,10 @@ const createStyles = (theme: Theme) =>
       flex: 1,
       backgroundColor: theme.background,
     },
+    sectionTabs: {
+      marginTop: moderateHeightScale(12),
+      marginHorizontal: moderateWidthScale(16),
+    },
     tabs: {
       marginTop: moderateHeightScale(12),
       marginHorizontal: moderateWidthScale(16),
@@ -243,3 +262,13 @@ const createStyles = (theme: Theme) =>
       paddingVertical: moderateHeightScale(16),
     },
   });
+
+/** QA Fix 07: opens only while live affiliate commerce is on. */
+export default function AffiliatePromotionsScreenGated() {
+  const { t } = useTranslation();
+  return (
+    <AffiliateCommerceGate title={t("afpPromotionsTitle")}>
+      <AffiliatePromotionsScreen />
+    </AffiliateCommerceGate>
+  );
+}

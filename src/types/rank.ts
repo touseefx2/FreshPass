@@ -21,6 +21,8 @@ export type RankProfile = {
   is_stripe_connected: boolean;
   demoted_at: string | null;
   demotion_reason: string | null;
+  /** Points earned but not confirmed yet (never fill the bar); null = not sent */
+  pending_points: number | null;
 };
 
 export type RankThresholds = {
@@ -35,6 +37,9 @@ export type PointsPerActivity = {
   points: number;
   /** Server hint shown under the label (e.g. a monthly limit), when sent */
   note: string | null;
+  /** Monthly cap and how much of it this member used (QA Fix 03), when sent */
+  monthly_limit: number | null;
+  used_this_month: number | null;
 };
 
 export type RankInvitation = {
@@ -51,6 +56,14 @@ export type RankData = {
   can_apply_affiliate: boolean;
   pending_invitations: RankInvitation[];
   points_per_activity: PointsPerActivity[];
+  /** Program Terms & Conditions page, when the server sends one (asked 12-06) */
+  terms_url: string | null;
+  /**
+   * Live affiliate commerce (products, links, commissions, payouts). Off by
+   * default: the client's p26 "Product Promotion – Coming Soon" shows until
+   * the server sends true (asked 12-06, not in the guides yet).
+   */
+  affiliate_commerce_enabled: boolean;
 };
 
 export type RankApplicationStatus = "applied" | "approved" | "declined";

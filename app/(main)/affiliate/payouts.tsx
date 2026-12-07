@@ -23,6 +23,7 @@ import {
   moderateWidthScale,
 } from "@/src/theme/dimensions";
 import StackHeader from "@/src/components/StackHeader";
+import { AffiliateSectionTabs } from "@/src/components/affiliate/trackingParts";
 import FlowButton from "@/src/components/reelFlow/flowButton";
 import { FlowCard } from "@/src/components/reelFlow/flowParts";
 import { ClassStateView } from "@/src/components/masterClasses/parts";
@@ -53,6 +54,7 @@ import type {
   AffiliatePayout,
   AffiliatePayoutAccount,
 } from "@/src/types/affiliateProgram";
+import AffiliateCommerceGate from "@/src/components/affiliate/AffiliateCommerceGate";
 
 const PER_PAGE = 20;
 
@@ -62,7 +64,7 @@ const payoutKey = (p: AffiliatePayout) => p.id;
  * A7 payouts + A8 payout account (Stripe). Payouts are automatic once a day
  * (Phase 9 §6): no Request Payout button, only the account setup link.
  */
-export default function AffiliatePayoutsScreen() {
+function AffiliatePayoutsScreen() {
   const { t } = useTranslation();
   const { colors } = useTheme();
   const theme = colors as Theme;
@@ -208,6 +210,7 @@ export default function AffiliatePayoutsScreen() {
 
   const header = signedIn ? (
     <View style={styles.header}>
+      <AffiliateSectionTabs active="payouts" />
       {/* ── Automatic payouts (no request button) ── */}
       <View style={styles.autoCard}>
         <View style={styles.autoTop}>
@@ -591,3 +594,13 @@ const createStyles = (theme: Theme) =>
       color: theme.orangeBrownText,
     },
   });
+
+/** QA Fix 07: opens only while live affiliate commerce is on. */
+export default function AffiliatePayoutsScreenGated() {
+  const { t } = useTranslation();
+  return (
+    <AffiliateCommerceGate title={t("afpPayoutsTitle")}>
+      <AffiliatePayoutsScreen />
+    </AffiliateCommerceGate>
+  );
+}
