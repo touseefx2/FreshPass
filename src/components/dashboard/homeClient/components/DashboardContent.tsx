@@ -57,6 +57,7 @@ import FreshyTryOnBanner from "@/src/components/FreshyTryOnBanner";
 import MarketplaceBanner from "@/src/components/marketplace/MarketplaceBanner";
 import InviteProBanner from "@/src/components/invitePro/InviteProBanner";
 import GivesBackBanner from "@/src/components/givesBack/GivesBackBanner";
+import FindJobsBanner from "@/src/components/jobs/FindJobsBanner";
 import { fetchFollowing } from "@/src/services/followService";
 import { listPublic as listDealClasses } from "@/src/services/masterClassService";
 import type { MasterClass } from "@/src/types/masterClass";
@@ -580,7 +581,12 @@ export default function DashboardContent({
   onRefreshExtra?: () => Promise<unknown> | void;
 } = {}) {
   const { colors } = useTheme();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  // Pro Tips labels come from the server in English only: use them in English
+  // (admin-editable), otherwise the app's own translation
+  const isEnglish = (i18n.language || "en").startsWith("en");
+  const serverText = (value: string | undefined, key: string) =>
+    isEnglish && value ? value : t(key);
   const theme = colors as Theme;
   const styles = useMemo(() => createStyles(theme), [colors]);
   const dispatch = useAppDispatch();
@@ -1369,14 +1375,8 @@ export default function DashboardContent({
         <HomeReelsSection inView={reelsInView} refreshKey={refreshKey} />
       </View>
 
-      {/* FreshPass Gives Back, below the reels (client 11-19). Signed-in
-          customers only; renders nothing when turned off */}
-      {userRole === "customer" && !isGuest && (
-        <GivesBackBanner
-          refreshKey={refreshKey}
-          style={styles.givesBack}
-        />
-      )}
+      {/* Find Jobs banner under the reels (client 12-07); tap = coming soon */}
+      <FindJobsBanner style={styles.givesBack} />
 
       <HomeAvailableNowSection refreshKey={refreshKey} />
 
@@ -1391,15 +1391,31 @@ export default function DashboardContent({
         </View>
       )}
 
+      {/* FreshPass Gives Back, right above Pro Tips (moved 12-07; was below
+          the reels). Signed-in customers only; renders nothing when off */}
+      {userRole === "customer" && !isGuest && (
+        <GivesBackBanner
+          refreshKey={refreshKey}
+          style={styles.givesBack}
+        />
+      )}
+
       <View style={styles.section}>
         <ShowProTips
-          heading={proTipData?.heading ?? t("homeProTipsHeading")}
-          subheading={
-            proTipData?.subheading ?? t("homeProTipsSubheading")
-          }
-          actionLabel={proTipData?.action_label ?? t("tipDetailAction")}
-          benefitLabel={proTipData?.benefit_label ?? t("tipDetailBenefit")}
-          standardLabel={proTipData?.standard_label ?? t("tipDetailStandard")}
+          heading={serverText(proTipData?.heading, "homeProTipsHeading")}
+          subheading={serverText(
+            proTipData?.subheading,
+            "homeProTipsSubheading",
+          )}
+          actionLabel={serverText(proTipData?.action_label, "tipDetailAction")}
+          benefitLabel={serverText(
+            proTipData?.benefit_label,
+            "tipDetailBenefit",
+          )}
+          standardLabel={serverText(
+            proTipData?.standard_label,
+            "tipDetailStandard",
+          )}
           cards={proTipData?.cards ?? []}
           loading={proTipLoading}
           error={proTipError}

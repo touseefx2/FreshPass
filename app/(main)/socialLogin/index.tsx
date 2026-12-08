@@ -30,6 +30,8 @@ import { MAIN_ROUTES } from "@/src/constant/routes";
 import SocialAuthOptions from "@/src/components/socialAuthOptions";
 import SectionSeparator from "@/src/components/sectionSeparator";
 import WebViewModal from "@/src/components/webViewModal";
+import { rtlMirror } from "@/src/constant/rtl";
+import LanguageMenuButton from "@/src/components/LanguageMenuButton";
 
 const TERMS_AND_CONDITIONS_URL = process.env.EXPO_PUBLIC_TERMS_URL || "";
 const PRIVACY_POLICY_URL = process.env.EXPO_PUBLIC_PRIVACY_URL || "";
@@ -179,9 +181,17 @@ export default function SocialLogin() {
           name="chevron-back"
           size={moderateWidthScale(22)}
           color={(colors as Theme).darkGreen}
-          style={{ marginLeft: -moderateWidthScale(2) }}
+          style={[{ marginLeft: -moderateWidthScale(2) }, rtlMirror()]}
         />
       </TouchableOpacity>
+      {/* Language menu, opposite corner from the back button */}
+      <LanguageMenuButton
+        color={(colors as Theme).white80}
+        style={[
+          styles.languageButton,
+          { top: insets.top + moderateHeightScale(8) },
+        ]}
+      />
       <WebViewModal
         visible={webViewVisible}
         url={webViewUrl}

@@ -16,6 +16,7 @@ import { useTranslation } from "react-i18next";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
+import { launchImageLibraryAsync, launchCameraAsync } from "@/src/utils/mediaPicker";
 import * as Haptics from "expo-haptics";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useTheme } from "@/src/hooks/hooks";
@@ -340,7 +341,8 @@ export default function ReportProblemScreen() {
     subtitle?: string;
     image?: string;
   }>();
-  const type: ReportTargetType = params.type === "staff" ? "staff" : "business";
+  const type: ReportTargetType =
+    params.type === "staff" || params.type === "member" ? params.type : "business";
   const targetId = params.id ?? "";
 
   const [step, setStep] = useState<Step>("reason");
@@ -427,8 +429,8 @@ export default function ReportProblemScreen() {
       };
       const result =
         source === "camera"
-          ? await ImagePicker.launchCameraAsync(options)
-          : await ImagePicker.launchImageLibraryAsync(options);
+          ? await launchCameraAsync(options)
+          : await launchImageLibraryAsync(options);
       if (result.canceled) return;
       const uris = (result.assets ?? [])
         .map((asset) => asset.uri)
@@ -568,7 +570,8 @@ export default function ReportProblemScreen() {
       />
       <View style={styles.targetText}>
         <Text style={styles.targetName} numberOfLines={1}>
-          {params.name || t(type === "staff" ? "staff" : "business")}
+          {params.name ||
+            t(type === "staff" ? "staff" : type === "member" ? "fanMemberFallback" : "business")}
         </Text>
         {params.subtitle ? (
           <Text style={styles.targetSub} numberOfLines={1}>
@@ -656,9 +659,9 @@ export default function ReportProblemScreen() {
         <FlowFooter
           primary={{
             label:
-              type === "staff"
-                ? t("reportBackToProfile")
-                : t("reportBackToBusiness"),
+              type === "business"
+                ? t("reportBackToBusiness")
+                : t("reportBackToProfile"),
             onPress: () => router.back(),
           }}
           secondary={{
@@ -924,13 +927,16 @@ export default function ReportProblemScreen() {
           ) : null}
         </View>
 
-        {renderYesNo(
-          type === "staff"
-            ? t("reportVisitedQuestionStaff")
-            : t("reportVisitedQuestion"),
-          visited,
-          setVisited,
-        )}
+        {/* A member is not a place you visit: no visit question */}
+        {type !== "member"
+          ? renderYesNo(
+              type === "staff"
+                ? t("reportVisitedQuestionStaff")
+                : t("reportVisitedQuestion"),
+              visited,
+              setVisited,
+            )
+          : null}
         {renderYesNo(t("reportContactQuestion"), mayContact, setMayContact)}
 
         {submitError ? (

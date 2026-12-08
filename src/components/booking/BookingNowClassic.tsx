@@ -106,6 +106,7 @@ import {
   getDefaultAvatarImage,
 } from "@/src/services/remoteConfigService";
 import WebViewModal from "@/src/components/webViewModal";
+import { rtlMirror } from "@/src/constant/rtl";
 
 dayjs.extend(weekOfYear);
 dayjs.extend(isoWeek);
@@ -309,7 +310,7 @@ const BackArrowIcon = ({ width = 24, height = 24, color = "#FFFFFF" }) => {
     .replace(/{{WIDTH}}/g, width.toString())
     .replace(/{{HEIGHT}}/g, height.toString())
     .replace(/{{COLOR}}/g, color);
-  return <SvgXml xml={svgXml} />;
+  return <SvgXml xml={svgXml} style={rtlMirror()} />;
 };
 
 interface Service {
@@ -3026,6 +3027,7 @@ export default function BookingNow() {
             >
               <Feather
                 name="chevron-left"
+                style={rtlMirror()}
                 size={moderateWidthScale(17)}
                 color={theme.darkGreen}
               />
@@ -3038,6 +3040,7 @@ export default function BookingNow() {
             >
               <Feather
                 name="chevron-right"
+                style={rtlMirror()}
                 size={moderateWidthScale(17)}
                 color={theme.darkGreen}
               />

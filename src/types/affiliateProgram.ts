@@ -80,6 +80,10 @@ export type AffiliateReelPreview = {
   id: number;
   caption: string | null;
   thumbnail_url: string | null;
+  /** Playable MP4 (same as feed `video.playback_url`), for Download Reel */
+  video_url: string | null;
+  /** null while the video is still processing */
+  duration_seconds: number | null;
 };
 
 export type AffiliateApplication = {
@@ -326,4 +330,66 @@ export type PostMemberReelResult = {
   reel: MemberReel | null;
   /** Server message ("Reel posted." / "Reel saved. It goes live …") */
   message: string | null;
+};
+
+// ── Pro: Affiliate Sales & Commissions (QA guide Part 4 §3) ──
+
+export type BusinessAffiliateSalesPeriod = "this_month" | "all";
+
+export type BusinessAffiliateSalesSummary = {
+  orders: number;
+  revenue: number;
+  commissions: number;
+  commissions_due: number;
+  commissions_paid: number;
+  platform_fees: number;
+  seller_net: number;
+};
+
+export type BusinessAffiliateSalesProduct = {
+  id: number | null;
+  name: string;
+  image_url: string | null;
+  orders: number;
+  revenue: number;
+  commission: number;
+};
+
+export type BusinessTopAffiliate = {
+  id: number;
+  name: string;
+  /** null for a private profile */
+  username: string | null;
+  photo_url: string | null;
+  orders: number;
+  revenue: number;
+  commission: number;
+};
+
+export type BusinessAffiliateSale = {
+  id: number;
+  order_id: number | null;
+  sold_at: string | null;
+  /** null if the product was deleted */
+  product: { id: number; name: string; image_url: string | null } | null;
+  affiliate: { id: number; name: string; username: string | null } | null;
+  sale_amount: number;
+  refunded_amount: number;
+  commission_rate: number;
+  commission_amount: number;
+  platform_fee: number;
+  seller_net: number;
+  status: string;
+  status_label: string;
+};
+
+export type BusinessAffiliateSales = {
+  currency: string;
+  summary: BusinessAffiliateSalesSummary;
+  /** First daily payout that could include a waiting commission; null = none delivered yet */
+  next_payout_at: string | null;
+  products: BusinessAffiliateSalesProduct[];
+  top_affiliates: BusinessTopAffiliate[];
+  sales: BusinessAffiliateSale[];
+  pagination: AffiliatePagination;
 };
