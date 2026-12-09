@@ -158,6 +158,24 @@ function printStoreVersion(v, platform) {
   } catch {}
 }
 
+/** OTA runtime app.json wants now: pinned expo.runtimeVersion, else expo.version. */
+function expectedRuntime() {
+  const expo = JSON.parse(fs.readFileSync(path.join(ROOT, "app.json"), "utf8")).expo;
+  return typeof expo.runtimeVersion === "string" ? expo.runtimeVersion : expo.version;
+}
+
+/**
+ * OTA runtime written into a prebuilt native folder (ios Expo.plist or
+ * android strings.xml). Prebuild writes it once; changing app.json later does
+ * not update it, so a mismatch means prebuild --clean is needed.
+ */
+function nativeRuntime(file) {
+  if (!fs.existsSync(file)) return null;
+  if (file.endsWith(".plist")) return iosRuntimeVersion(file);
+  const m = fs.readFileSync(file, "utf8").match(/name="expo_runtime_version"[^>]*>([^<]+)</);
+  return m ? m[1].trim() : null;
+}
+
 function androidRuntimeVersion(file, isAab) {
   if (isAab) {
     const pb = (spawnSync("unzip", ["-p", file, "base/resources.pb"], { maxBuffer: 256 * 1024 * 1024 }).stdout || Buffer.alloc(0)).toString("latin1");
@@ -340,7 +358,7 @@ function verifyAndroidFile(file) {
   return true;
 }
 
-module.exports = { readBuildEnv, printBuildEnv, nativeChannel, checkBundleText, clearMetroCache, liveUrlInDevBundle, run, fail };
+module.exports = { readBuildEnv, printBuildEnv, nativeChannel, expectedRuntime, nativeRuntime, checkBundleText, clearMetroCache, liveUrlInDevBundle, run, fail };
 
 if (require.main === module) {
   if (process.argv[2] === "ios") verifyLatestIosArchive();

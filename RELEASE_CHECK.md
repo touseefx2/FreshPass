@@ -9,13 +9,82 @@ Build DEV ho ya LIVE, ye aapki marzi hai. Bas upload ya share karne se pehle **v
 
 ---
 
+## 🆕 PostHog analytics (9 Dec 2026): agla store build is tarah banayein
+
+**Kya add hua:** app ab PostHog ko analytics bhejti hai: screen views, app open/background, taps, aur login par user ID + role (customer / business / staff). Website wala hi PostHog project hai.
+- Sirf **LIVE release build** bhejti hai. DEV build (dev API) ya debug run (`npx expo run:*`) kuch nahi bhejta.
+- Keys sirf `.env.prod` mein hain (`EXPO_PUBLIC_POSTHOG_KEY`, `EXPO_PUBLIC_POSTHOG_HOST`). `.env.dev` mein **na daalein**.
+- Code: `src/services/posthog.ts`, `src/components/PostHogHandler.tsx`, `app/_layout.tsx` (PostHogProvider).
+
+**Naya store build zaroori hai, OTA se nahi jayega.** Naye native modules aaye hain (`expo-file-system`, `expo-localization`), is liye `app.json` mein `runtimeVersion` **1.1.2 → 1.1.4** kiya gaya hai. Purane 1.1.2 builds ko PostHog wala code OTA se kabhi na bhejein, app crash ho sakti hai.
+
+### Steps
+
+1. **Env LIVE karein:** `cp .env.prod .env`
+2. **`app.json` mein version badlein:**
+   - `"version"`: `1.1.4` (ya upar)
+   - `android.versionCode` aur `ios.buildNumber`: +1
+   - `"runtimeVersion": "1.1.4"` ko **na chhedein** (ye pehle hi set hai).
+3. **Android:** pichla AAB/APK chahiye to pehle Desktop par copy kar lein, phir:
+   ```bash
+   npm run android:release:aab
+   ```
+   Script dekhta hai ke `android/` abhi runtime `1.1.2` ka bana hai aur `app.json` `1.1.4` maangta hai, aur khud `prebuild --clean` chalata hai. Aisi line aayegi:
+   `📁 android/ was prebuilt for OTA runtime "1.1.2", app.json needs "1.1.4" — running expo prebuild --clean (android)…`
+4. **iOS:**
+   ```bash
+   npm run ios:sync
+   ```
+   Yahan bhi wahi line aayegi aur `prebuild --clean` khud chalega (andar `pod install` bhi). Phir Xcode mein Archive karein (neeche "Prebuild ke baad" dekhein).
+
+### Prebuild ke baad kya karna hai
+
+**iOS:**
+1. Xcode mein **`ios/FreshPass.xcworkspace`** kholein (`.xcodeproj` nahi).
+2. Target **FreshPass → Signing & Capabilities**: Team sahi ho aur koi laal error na ho. `prebuild --clean` naya `ios/` banata hai, is liye haath se kiya hua koi Xcode setting wapas karna pare to yahin karein.
+3. `pod install` ka error aaye (`Unicode Normalization` / `invalid byte sequence`) to:
+   ```bash
+   cd ios && LANG=en_US.UTF-8 pod install && cd ..
+   ```
+4. **Product → Clean Build Folder**, phir **Product → Archive**.
+5. Upload se **pehle** `npm run ios:verify` chalayen. Ye dikhna chahiye:
+   - `🟢 LIVE`, `OTA channel production`
+   - `OTA version 1.1.4`
+   - `app.json now "1.1.4" ✅`
+   - `✅ JS and native config match`
+
+**Android:**
+1. `android:release:aab` prebuild ke baad build bhi khud kar deta hai. Signing bhi script khud lagata hai (`credentials/` folder se).
+2. Aakhir mein script AAB khol kar check karta hai. `❌ Do NOT upload` aaye to upload na karein.
+3. Upload se pehle `npm run android:verify` chalayen. Ye dikhna chahiye: `🟢 LIVE`, channel `production`, `OTA version 1.1.4` ✅.
+4. Testers ke liye APK chahiye ho to `npm run android:release:apk`.
+
+Agar script kahe `OTA runtime is still not "1.1.4" after prebuild`, to build **na karein**. Check karwayen.
+
+### Upload ke baad: PostHog check
+
+1. **TestFlight / Play internal track** wala LIVE build install karein (debug run se kuch nahi jata).
+2. App kholein aur 3–4 screens dekhein. PostHog → **Activity** mein `Application Opened` aur `$screen` aane chahiye.
+3. Login karein: `$identify` aaye, aur person par `role` likha ho.
+4. Business ↔ customer mode badlein: person ka `role` badle.
+5. Logout karke kuch screens dekhein: naye events par koi user na ho.
+6. DEV build se kuch bhi nahi aana chahiye.
+
+### Is ke baad OTA
+
+- `npm run update:prod` ab **sirf 1.1.4 builds** ko jayega. Purane 1.1.2 users ko nahi milega, aur yehi theek hai.
+- Purane 1.1.2 users ko zaroori fix bhejna ho to PostHog **wala code bhejna mana hai**. Is ke liye PostHog se pehle ke code ki alag branch chahiye, aur `runtimeVersion` kuch der ke liye `1.1.2` karna hoga. Ye khud na karein, pehle check karwayen.
+
+---
+
 ## ✅ Har build se pehle (APK / AAB / Xcode Archive): ye 8 baatein
 
 1. **Env choose karein:** LIVE = `cp .env.prod .env`, DEV = `cp .env.dev .env`. Build script shuru mein `🟢 LIVE` / `🧪 DEV` batata hai. Galat ho to **Ctrl+C**.
 2. **Metro cache:** store builds (APK / AAB / Xcode Archive) bundle banate waqt Metro cache khud reset karte hain (`--reset-cache`), to un mein purane cache ka masla nahi aata. Ye masla sirf **OTA** mein aaya tha (1 Dec 2026), aur `update:*` script ab cache saaf karta hai. Phir bhi aadha dev / aadha live bundle bana to `verify` ❌ deta hai.
 3. **Code saaf ho.** Build mein folder ka **poora** maujooda code jata hai, commit na hua kaam bhi. `git status` dekh lein.
 4. **Version sirf `app.json` mein badlein**, kabhi haath se `build.gradle` ya Xcode mein nahi. Scripts wahan khud likhte hain.
-   - `"version"` = phone/store par dikhne wala naam **aur** OTA version (dono ek hi cheez).
+   - `"version"` = phone/store par dikhne wala naam.
+   - OTA version = `"runtimeVersion"` (1 Dec se pinned, abhi `1.1.4`). Ise sirf naye native module par badlein. Badalne par scripts khud `prebuild --clean` chalate hain.
    - `android.versionCode` aur `ios.buildNumber` har upload par **+1** (store purana number dobara nahi leta).
 5. **Version kitna rakhein (abhi ke liye zaroori):**
    - Play par abhi naam **1.1.3** hai (haath se likha gaya tha), lekin `app.json` mein **1.1.2** hai.
@@ -232,6 +301,7 @@ eas update:list --branch development              # dev par bheje gaye updates
 2. **Naya build version badha kar banaya** (jaise 1.1.4): naye OTA sirf 1.1.4 walon ko milenge. Purane 1.1.2 users ke liye: `app.json` kuch der ke liye `1.1.2` karein → `update:prod` → wapas `1.1.4`.
 3. **Store naam aur `app.json` alag:** abhi Play par naam `1.1.3` hai (`build.gradle` mein haath se likha), lekin andar OTA version `1.1.2` hai. `app.json` ko 1.1.3 **na karein**, warna live Android ko OTA nahi milega. Agle release se version sirf `app.json` mein badlein. `android:release:aab` wahi naam `build.gradle` mein daal deta hai.
 4. **Purane 1.1.1 builds** (iPhone + Android 128) galti se `development` channel sunte hain. `app.json` kabhi `1.1.1` karke `update:dev` chalaya to woh live users tak pahunchega. 1.1.2+ par ye khatra nahi.
+5. **9 Dec 2026: `runtimeVersion` 1.1.2 → 1.1.4** (PostHog ke naye native modules: `expo-file-system`, `expo-localization`). Ab OTA sirf un builds ko jayega jo is ke baad bane. Purane 1.1.2 builds ko PostHog wala JS **kabhi na bhejein** (un mein woh native modules nahi, app crash ho sakti hai). `runtimeVersion` sirf native change par badlein.
 
 **Abhi (1 Dec 2026) ki halat:**
 
