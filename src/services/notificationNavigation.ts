@@ -25,7 +25,6 @@ import { resetToDashboardHome } from "@/src/utils/navigation";
 import { fetchUserStatus } from "@/src/state/thunks/businessThunks";
 import { fetchProductById } from "@/src/services/productService";
 import { addProduct, updateProduct } from "@/src/state/slices/inventorySlice";
-import { getPublicReel } from "@/src/services/reelsService";
 import i18n from "i18next";
 import {
   ApiService,
@@ -109,6 +108,10 @@ export type NotificationSubType =
   // FreshPass flagged / removed / restored a Marketplace product (type "business_product", data.action)
   | "product_moderated"
   | "business_job_application"
+  // Applicant (type "job_application", mode customer): owner changed the status
+  | "job_application_shortlisted"
+  | "job_application_hired"
+  | "job_application_not_selected"
   // Master Classes: pro (type "master_class") / student (type "class_enrollment")
   | "master_class_published"
   | "master_class_listing_ending"
@@ -270,10 +273,12 @@ function openReelPlayer(
     pathname: "/(main)/reelsFeed",
     params: {
       first_reel_id: String(reelId),
+      from_notification: "1",
       ...(options?.openComments ? { open_comments: "1" } : {}),
     },
   } as any);
 }
+
 
 function openBusinessProfile(
   router: Router,
@@ -289,19 +294,6 @@ function openBusinessProfile(
   } as any);
 }
 
-/** Moderation alert → that reel; if an admin removed it (404), stay put. */
-async function openModeratedReel(
-  router: Router,
-  reelId: number,
-): Promise<void> {
-  try {
-    await getPublicReel(reelId);
-  } catch (error) {
-    Logger.log("Moderated reel not available, staying put:", reelId, error);
-    return;
-  }
-  openReelPlayer(router, reelId);
-}
 
 function openOwnerReelsList(
   router: Router,
@@ -399,6 +391,7 @@ async function openAwaitingOutcomes(fromInAppList?: boolean): Promise<void> {
  * - type "business_order" (owner: new paid order / refunds / refund requests) → owner order screen
  * - type "business_product" (owner: low / out of stock / product_moderated) → edit product; products list if deleted
  * - type "business_job" (owner: new job application) → that post's manage screen with its applicants
+ * - type "job_application" (applicant, customer mode: shortlisted / hired / not selected) → My job applications
  * - type "master_class" (pro, business mode; master_class_id / model_id = class) → Master Classes class detail;
  *   subType master_class_listing_ending → renew payment screen
  * - type "class_enrollment" (student, customer mode; model_id = enrollment) → My classes enrollment screen
@@ -813,7 +806,7 @@ export function navigateFromNotificationData(
       (subType === "moderation_warning" || subType === "posting_suspended") &&
       reelId != null
     ) {
-      void openModeratedReel(router, reelId);
+      openReelPlayer(router, reelId);
     }
     // posting_restored / account_restored: nothing to open (row is marked read)
     return;
@@ -1443,6 +1436,17 @@ export function navigateFromNotificationData(
       });
       return;
     }
+  }
+
+  // Applicant: the owner shortlisted / hired / didn't select them (guide
+  // 12-09). Their applications list shows the status and has Message.
+  if (type === "job_application") {
+    router.push("/(main)/jobs/myApplications" as any);
+    Logger.log(
+      "------>navigateFromNotificationData (job_application) -> myApplications",
+      { application_id: data.application_id, subType },
+    );
+    return;
   }
 
   // Owner: someone applied. The post's screen lists the applicant with their
