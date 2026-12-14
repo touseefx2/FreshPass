@@ -76,18 +76,14 @@ export default function Role() {
           <LanguageMenuButton />
         </View>
 
-        <View style={styles.titleContainer}>
-          <Text style={styles.titleText}>
-            <Text>{t("manageBookDelight").split("\n")[0]}</Text>
-            {"\n"}&
-            <Text style={styles.titlePart2}>
-              {" "}
-              {t("manageBookDelight").split("\n")[1]?.trim() || ""}
-            </Text>
+        <View style={styles.titleContainer} accessibilityRole="header">
+          <Text style={styles.titleText}>{t("roleHeadlineLine1")}</Text>
+          <Text style={[styles.titleText, styles.titlePart2]}>
+            {t("roleHeadlineLine2")}
           </Text>
         </View>
 
-        <Text style={styles.subtitle}>{t("areYouHereToBook")}</Text>
+        <Text style={styles.subtitle}>{t("roleSubtitle")}</Text>
       </View>
 
       <View style={styles.mainContent2}>
