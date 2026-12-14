@@ -14,8 +14,9 @@ import { ChoiceRow } from "@/src/components/checkIn/checkInParts";
 
 /**
  * + → Appointment: how the customer arrived (client "Final Screens" 02).
- * Walk-In (no booking) or Booked (check in today's booking). Future
- * appointments are still made from the Calendar.
+ * Walk-In (no booking), Booked (check in today's booking) or New Appointment
+ * (client 12-14: the calendar's New appointment flow, no slot picked, so
+ * date/time/barber are chosen in its steps).
  */
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
@@ -59,6 +60,16 @@ export default function CheckInChooserScreen() {
             title={t("ciBooked")}
             subtitle={t("ciBookedSub")}
             onPress={() => router.push("/(main)/checkIn/booked" as any)}
+          />
+          <ChoiceRow
+            title={t("newAppointment")}
+            subtitle={t("ciNewApptSub")}
+            onPress={() =>
+              router.push({
+                pathname: "/(main)/addAppointment" as any,
+                params: { from: "menu" },
+              })
+            }
           />
         </View>
       </ScrollView>

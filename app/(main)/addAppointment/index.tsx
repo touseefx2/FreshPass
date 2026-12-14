@@ -23,7 +23,7 @@ import {
 import FlowHeader from "@/src/components/reelFlow/flowHeader";
 import FlowFooter from "@/src/components/reelFlow/flowFooter";
 import FlowButton from "@/src/components/reelFlow/flowButton";
-import { resetToDashboardHome } from "@/src/utils/navigation";
+import { resetToDashboardHome, resetToRoute } from "@/src/utils/navigation";
 import {
   FlowCard,
   FlowTitle,
@@ -223,6 +223,8 @@ export default function AddAppointmentScreen() {
     customer_image?: string;
     /** Comma-separated service ids */
     service_ids?: string;
+    /** "menu" = opened from + → Appointment (no calendar behind it) */
+    from?: string;
   }>();
 
   // Book Next Visit arrives with customer, services and barber: start at the time.
@@ -324,6 +326,11 @@ export default function AddAppointmentScreen() {
     if (router.canGoBack()) router.back();
     else router.replace("/(main)/dashboard/(calendar)" as any);
   }, [router]);
+  // From + → Appointment the screen behind is the chooser, not the calendar.
+  const backToCalendar = useCallback(() => {
+    if (params.from === "menu") resetToRoute("/(main)/dashboard/(calendar)" as any);
+    else leave();
+  }, [params.from, leave]);
 
   const loadFormData = useCallback(async () => {
     setDataLoading(true);
@@ -1200,7 +1207,7 @@ export default function AddAppointmentScreen() {
             variant={result?.id ? "outline" : "primary"}
             label={t("oaBackToCalendar")}
             icon="calendar-month"
-            onPress={leave}
+            onPress={backToCalendar}
           />
           <FlowButton
             variant="light"
