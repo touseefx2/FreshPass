@@ -25,7 +25,7 @@ import { APP_LANGUAGES, requestAppLanguage } from "@/src/constant/appLanguages";
 
 type Anchor = { x: number; y: number; width: number; height: number };
 
-const MENU_WIDTH = moderateWidthScale(190);
+const MENU_WIDTH = moderateWidthScale(156);
 
 /**
  * Globe icon for screens before login (role, login, sign up): tap opens a
@@ -132,7 +132,7 @@ export default function LanguageMenuButton({
                 activeOpacity={0.7}
                 style={[
                   styles.row,
-                  index > 0 && styles.rowBorder,
+                  index > 0 && styles.rowGap,
                   selected && styles.rowSelected,
                 ]}
                 accessibilityRole="button"
@@ -147,8 +147,8 @@ export default function LanguageMenuButton({
                 {selected ? (
                   <MaterialIcons
                     name="check"
-                    size={iconScale(18)}
-                    color={theme.darkGreen}
+                    size={iconScale(16)}
+                    color={theme.marketGreen}
                   />
                 ) : null}
               </TouchableOpacity>
@@ -169,37 +169,41 @@ const createStyles = (theme: Theme) =>
       alignItems: "center",
       justifyContent: "center",
     },
+    // Compact card: rounded rows inside a small inset, no divider lines
     menu: {
       width: MENU_WIDTH,
       backgroundColor: theme.white,
       borderRadius: moderateWidthScale(12),
-      paddingVertical: moderateHeightScale(4),
+      padding: moderateWidthScale(4),
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: theme.borderLight,
       shadowColor: "#000",
-      shadowOpacity: 0.15,
-      shadowRadius: 12,
+      shadowOpacity: 0.1,
+      shadowRadius: 10,
       shadowOffset: { width: 0, height: 4 },
-      elevation: 8,
+      elevation: 6,
     },
     row: {
       flexDirection: "row",
       alignItems: "center",
       justifyContent: "space-between",
-      paddingHorizontal: moderateWidthScale(14),
-      paddingVertical: moderateHeightScale(11),
+      borderRadius: moderateWidthScale(8),
+      paddingHorizontal: moderateWidthScale(10),
+      paddingVertical: moderateHeightScale(8),
     },
-    rowBorder: {
-      borderTopWidth: StyleSheet.hairlineWidth,
-      borderTopColor: theme.borderLight,
+    rowGap: {
+      marginTop: moderateHeightScale(2),
     },
     rowSelected: {
       backgroundColor: theme.darkGreen15,
     },
     rowText: {
-      fontSize: fontSize.size15,
+      fontSize: fontSize.size14,
       fontFamily: fonts.fontMedium,
       color: theme.darkGreen,
     },
     rowTextSelected: {
       fontFamily: fonts.fontBold,
+      color: theme.marketGreen,
     },
   });
