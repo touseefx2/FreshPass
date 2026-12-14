@@ -115,6 +115,7 @@ export default function Role() {
 
       <Button
         title={t("continue")}
+        ph-label="role_continue"
         onPress={handleContinue}
         disabled={!selectedRole} // Disable button if no role is selected
       />

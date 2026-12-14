@@ -641,6 +641,7 @@ export default function TryOnPurchase() {
             ) : null}
             <Button
               title={t("unlockAiTryOn")}
+              ph-label="tryon_unlock"
               onPress={handleUpgradePress}
               backgroundColor={theme.orangeBrown}
               textColor={theme.darkGreen}

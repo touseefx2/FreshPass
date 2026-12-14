@@ -329,6 +329,7 @@ export default function CartSellerGroupCard({
 
       <FlowButton
         compact
+        ph-label="cart_checkout"
         label={t("checkout")}
         icon="lock"
         onPress={() => onCheckout(group)}

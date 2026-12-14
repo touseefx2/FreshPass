@@ -3390,6 +3390,7 @@ export default function BusinessDetailScreen() {
             </View>
             <TouchableOpacity
               style={styles.mapIconContainer}
+              ph-label="business_directions"
               onPress={handleLocationPress}
             >
               <MapPinIcon
@@ -3431,6 +3432,7 @@ export default function BusinessDetailScreen() {
                           styles.chatIconButton,
                           isChatBlocked && styles.disabledAction,
                         ]}
+                        ph-label="business_chat"
                         onPress={isChatBlocked ? undefined : handleChatPress}
                         disabled={isChatBlocked}
                       >
@@ -4347,6 +4349,7 @@ export default function BusinessDetailScreen() {
                               ]}
                               activeOpacity={0.8}
                               disabled={isBusinessOwnerView}
+                              ph-label="business_book_service"
                               onPress={() => handleBookService(service)}
                             >
                               <Text style={styles.bookNowButtonText}>
@@ -4950,6 +4953,7 @@ export default function BusinessDetailScreen() {
             styles.iconButton,
             !actionsEnabled && styles.disabledAction,
           ]}
+          ph-label="business_share"
           onPress={actionsEnabled ? handleShareBusiness : undefined}
           disabled={!actionsEnabled}
           accessibilityRole="button"
@@ -5254,6 +5258,7 @@ export default function BusinessDetailScreen() {
                   style={[styles.followCta, isFollowing && styles.followCtaActive]}
                   activeOpacity={0.85}
                   disabled={followLoading || (!isGuest && isFollowing === null)}
+                  ph-label="business_follow"
                   onPress={
                     isGuest
                       ? () => dispatch(setGuestModeModalVisible(true))
@@ -5294,6 +5299,7 @@ export default function BusinessDetailScreen() {
                     isChatBlocked && styles.disabledAction,
                   ]}
                   activeOpacity={0.7}
+                  ph-label="business_chat"
                   onPress={isChatBlocked ? undefined : handleChatPress}
                   disabled={isChatBlocked}
                   accessibilityRole="button"
@@ -5314,6 +5320,7 @@ export default function BusinessDetailScreen() {
                     isOwnerPreviewMode && styles.disabledAction,
                   ]}
                   activeOpacity={0.7}
+                  ph-label="business_call"
                   onPress={isOwnerPreviewMode ? undefined : handleCallNow}
                   disabled={isOwnerPreviewMode}
                   accessibilityRole="button"
@@ -5333,6 +5340,7 @@ export default function BusinessDetailScreen() {
                     isBusinessOwnerView && styles.actionIconButtonWide,
                   ]}
                   activeOpacity={0.7}
+                  ph-label="business_directions"
                   onPress={handleLocationPress}
                   accessibilityRole="button"
                   accessibilityLabel={t("getDirections")}
@@ -5350,6 +5358,7 @@ export default function BusinessDetailScreen() {
               <TouchableOpacity
                 style={styles.infoRow}
                 activeOpacity={0.7}
+                ph-label="business_directions"
                 onPress={handleLocationPress}
                 accessibilityRole="button"
               >
@@ -5720,6 +5729,7 @@ export default function BusinessDetailScreen() {
                       </View>
                       <Button
                         title={t("bookNow")}
+                        ph-label="business_book_from_details"
                         onPress={bookFromServiceDetails}
                         disabled={isBusinessOwnerView}
                         containerStyle={styles.serviceSheetBookButton}

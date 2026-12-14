@@ -272,6 +272,7 @@ export function BusinessCardType({
                 </Text>
                 <View style={styles.serviceButtonContainer}>
                   <Button
+                    ph-label="explore_book_now"
                     title={t("bookNow")}
                     disabled={isOwnBusiness}
                     onPress={() => {
@@ -390,6 +391,7 @@ export function BusinessCardType({
                   </View>
                   <View style={styles.subscriptionButtonContainer}>
                     <Button
+                      ph-label="explore_book_now"
                       title={t("bookNow")}
                       disabled={isOwnBusiness}
                       onPress={() => {

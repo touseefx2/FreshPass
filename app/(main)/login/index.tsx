@@ -547,6 +547,7 @@ export default function Login() {
 
                 <Button
                   title={t("continue")}
+                  ph-label="login_continue"
                   onPress={handleLogin}
                   disabled={!isFormValid}
                   loading={isLoading}

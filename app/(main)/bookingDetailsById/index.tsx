@@ -2590,6 +2590,7 @@ export default function BookingDetailsById() {
               <TouchableOpacity
                 style={[styles.topActionCard, styles.topActionPrimary]}
                 activeOpacity={0.8}
+                ph-label="appointment_pay_now"
                 onPress={startPayOnlineFlow}
                 accessibilityRole="button"
               >
