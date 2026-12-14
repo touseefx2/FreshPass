@@ -4,6 +4,8 @@ import type { CheckoutMethod } from "@/src/types/afterVisit";
 export type CancellationCutoffOption = "12" | "24" | "48" | "always";
 
 export interface BusinessCancellationPolicy {
+  /** false = "Not required": no policy, card or fee on one-time bookings */
+  policy_required?: boolean;
   cancellation_cutoff: CancellationCutoffOption | string;
   cutoff_hours: number | null;
   always_charge: boolean;
@@ -51,8 +53,10 @@ export interface CancellationPolicyQuote {
   freeCancellationUntil: string | null;
   currency?: string;
   policyText: string;
-  /** false = business has no Stripe Connect: no fees, skip the policy sheet */
+  /** false = no Stripe Connect, or policy "Not required": skip the policy sheet */
   policyActive?: boolean;
+  /** Pay Now offered (can be true while policyActive is false) */
+  paymentsEnabled?: boolean;
 }
 
 export interface CancellationPreview {
