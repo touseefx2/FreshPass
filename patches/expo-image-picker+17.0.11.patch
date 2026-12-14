@@ -124,3 +124,86 @@ index 03dee49..733644c 100644
      permissions.askForPermissions(
        { permissionsResponse ->
          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+diff --git a/node_modules/expo-image-picker/ios/MediaHandler.swift b/node_modules/expo-image-picker/ios/MediaHandler.swift
+index 6e4fbe1..5531c24 100644
+--- a/node_modules/expo-image-picker/ios/MediaHandler.swift
++++ b/node_modules/expo-image-picker/ios/MediaHandler.swift
+@@ -310,19 +310,27 @@ internal struct MediaHandler {
+         let fileExtension = getFileExtension(from: originalFilename)
+         let destinationUrl = try generateUrl(withFileExtension: fileExtension)
+ 
+-        try await PHAssetResourceManager.default().writeData(
+-          for: resource,
+-          toFile: destinationUrl,
+-          options: nil
+-        )
++        // FreshPass patch: allow the iCloud download and fall back to the
++        // regular path when the copy fails (backport of expo-image-picker 58).
++        let resourceOptions = PHAssetResourceRequestOptions()
++        resourceOptions.isNetworkAccessAllowed = true
++        do {
++          try await PHAssetResourceManager.default().writeData(
++            for: resource,
++            toFile: destinationUrl,
++            options: resourceOptions
++          )
+ 
+-        let mimeType = getMimeType(from: destinationUrl.pathExtension)
+-        return try buildVideoResult(
+-          for: destinationUrl,
+-          withName: originalFilename,
+-          mimeType: mimeType,
+-          assetId: asset.localIdentifier
+-        )
++          let mimeType = getMimeType(from: destinationUrl.pathExtension)
++          return try buildVideoResult(
++            for: destinationUrl,
++            withName: originalFilename,
++            mimeType: mimeType,
++            assetId: asset.localIdentifier
++          )
++        } catch {
++          try? FileManager.default.removeItem(at: destinationUrl)
++        }
+       }
+     }
+ 
+@@ -389,16 +397,28 @@ internal struct MediaHandler {
+ 
+           // Stream the resource into our cache directory. This API is asynchronous but doesn't require
+           // a temporary file like `loadFileRepresentation`.
+-          try await PHAssetResourceManager.default().writeData(for: resource, toFile: destinationUrl, options: nil)
+-
+-          // Build and return the result using the helper.
+-          let mimeType = getMimeType(from: destinationUrl.pathExtension)
+-          return try buildVideoResult(
+-            for: destinationUrl,
+-            withName: originalFilename,
+-            mimeType: mimeType,
+-            assetId: assetId
+-          )
++          // FreshPass patch: the original wrote with `options: nil`, so a video
++          // kept only in iCloud ("Optimize iPhone Storage") could not be read and
++          // the error skipped the fallback below ("Failed to select media").
++          // Allow the iCloud download, and on any failure use the regular path
++          // (backport of expo-image-picker 58).
++          let resourceOptions = PHAssetResourceRequestOptions()
++          resourceOptions.isNetworkAccessAllowed = true
++          do {
++            try await PHAssetResourceManager.default().writeData(for: resource, toFile: destinationUrl, options: resourceOptions)
++
++            // Build and return the result using the helper.
++            let mimeType = getMimeType(from: destinationUrl.pathExtension)
++            return try buildVideoResult(
++              for: destinationUrl,
++              withName: originalFilename,
++              mimeType: mimeType,
++              assetId: assetId
++            )
++          } catch {
++            // Remove the partial file; the path below writes to a new URL.
++            try? FileManager.default.removeItem(at: destinationUrl)
++          }
+         }
+       }
+       // If anything above fails we'll gracefully fall back to the existing (slower) path below.

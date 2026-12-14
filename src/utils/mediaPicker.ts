@@ -109,6 +109,15 @@ async function run(
       await wait(IOS_DISMISS_WAIT_MS);
     }
     return result;
+  } catch (error) {
+    // Screens only show "Failed to select media"; keep the real native error
+    // (code + cause, e.g. an iCloud read failure) in Crashlytics.
+    const code = (error as { code?: unknown } | null)?.code;
+    recordFirebaseError(
+      error,
+      `image_picker_failed kind=${kind} os=${Platform.OS} v=${Platform.Version} code=${String(code ?? "none")} ms=${Date.now() - startedAt}`,
+    );
+    throw error;
   } finally {
     // A lost older launch that settles late must not end a newer one.
     if (state.activeId === id) {
