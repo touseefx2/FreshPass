@@ -276,7 +276,8 @@
         }
       ],
       "./plugins/withAndroidMaterialTheme.js",
-      "./plugins/withAndroidActivityConfigChanges.js"
+      "./plugins/withAndroidActivityConfigChanges.js",
+      "./plugins/withAndroidGradleHeap.js"
     ],
     "experiments": {
       "typedRoutes": true,
