@@ -420,8 +420,7 @@ const createStyles = (theme: Theme) =>
 const VARIANT_PATCH_ERRORS: Partial<Record<keyof VariantForm, VariantErrorKey[]>> = {
   name: ["name"],
   stockText: ["stock"],
-  priceText: ["price", "sale"],
-  saleText: ["sale"],
+  priceText: ["price"],
   images: ["photos"],
 };
 
@@ -657,12 +656,6 @@ export default function ProductStepFlow({
         seen.set(lower, 1);
       }
       if (!v.stockText.trim()) e.stock = t("mpPfOptionStockRequired");
-      const own = toMoneyOrNull(v.priceText);
-      const ownSale = toMoneyOrNull(v.saleText);
-      if (ownSale != null) {
-        if (own == null) e.sale = t("mpPfOptionSaleNeedsPrice");
-        else if (ownSale >= own) e.sale = t("mpPfSaleBelowPrice");
-      }
       if (variants.length >= 5 && v.images.length > 1) {
         e.photos = t("mpPfOptionOnePhoto");
       }
@@ -1802,12 +1795,9 @@ export default function ProductStepFlow({
             hasVariants ? (
               <View style={{ gap: moderateHeightScale(2) }}>
                 {variantDrafts.map((v) => {
-                  const own = v.sellingPrice;
                   const pricePart =
-                    own != null
-                      ? v.salePrice != null
-                        ? t("mpPfOnSaleFor", { amount: formatShopPrice(v.salePrice) })
-                        : formatShopPrice(own)
+                    v.sellingPrice != null
+                      ? formatShopPrice(v.sellingPrice)
                       : null;
                   return (
                     <Text key={v.key} style={styles.reviewValue} numberOfLines={2}>
