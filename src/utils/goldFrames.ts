@@ -16,11 +16,23 @@ export type GoldTask =
   | "membership"
   | "cancellationPolicy"
   | "hiring"
-  | "uploadWork";
+  | "uploadWork"
+  | "newAppointment"
+  | "addEmployee";
+
+/**
+ * Tap-only buttons (client QA 12-15): no "done" flag on the server, they glow
+ * until their first tap like the other + menu pills.
+ */
+export type GoldTapOnlyTask = "newAppointment" | "addEmployee";
+export const GOLD_TAP_ONLY_TASKS: readonly GoldTask[] = [
+  "newAppointment",
+  "addEmployee",
+];
 
 /** setup_progress flag (GET /api/user/status) that says the task is done */
 export const GOLD_TASK_FLAG: Record<
-  Exclude<GoldTask, "stripe">,
+  Exclude<GoldTask, "stripe" | GoldTapOnlyTask>,
   keyof SetupProgress
 > = {
   createReel: "has_published_reel",
@@ -44,6 +56,8 @@ export const MENU_ITEM_TASK: Record<string, Exclude<GoldTask, "stripe">> = {
   servicesAndMemberships: "membership",
   hiring: "hiring",
   uploadWork: "uploadWork",
+  newAppointment: "newAppointment",
+  addEmployee: "addEmployee",
 };
 
 /**
@@ -69,6 +83,8 @@ const TAP_API_KEY: Record<GoldTapKey, string> = {
   cancellationPolicy: "cancellation_policy",
   hiring: "hiring",
   uploadWork: "upload_work",
+  newAppointment: "add_appointment",
+  addEmployee: "add_employee",
 };
 const TAP_KEYS = Object.keys(TAP_API_KEY) as GoldTapKey[];
 
@@ -137,7 +153,9 @@ export function syncGoldTaps(progress: SetupProgress | null | undefined): void {
 const markedAt: Partial<Record<keyof SetupProgress, number>> = {};
 
 /** A gold-frame feature was just completed: drop its frame right away. */
-export function markGoldDone(task: Exclude<GoldTask, "stripe">): void {
+export function markGoldDone(
+  task: Exclude<GoldTask, "stripe" | GoldTapOnlyTask>,
+): void {
   const { userRole } = store.getState().user;
   if (userRole !== "business" && userRole !== "staff") return;
   const flag = GOLD_TASK_FLAG[task];
