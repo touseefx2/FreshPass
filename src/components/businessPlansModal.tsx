@@ -1295,6 +1295,7 @@ function BusinessPlansModalContent({
                             trialDays,
                           })
                     }
+                    ph-label="plan_start"
                     onPress={() => handleTrialPress(plan.id)}
                     loading={subscribingPlanId === plan.id}
                     disabled={subscribingPlanId !== null || !trialDays.trim()}

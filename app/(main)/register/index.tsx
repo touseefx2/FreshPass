@@ -294,6 +294,7 @@ export default function Register() {
 
                 <Button
                   title={t("continue")}
+                  ph-label="register_continue"
                   onPress={handleContinue}
                   disabled={!isFormValid}
                   loading={isCheckingEmail}

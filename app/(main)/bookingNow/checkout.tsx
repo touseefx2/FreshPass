@@ -2576,6 +2576,7 @@ function CheckoutContent() {
         </View>
       ) : null}
       <FlowFooter
+        ph-label="booking_confirm"
         primary={{
           label: t("confirmBooking"),
           icon: "event-available",

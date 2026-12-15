@@ -1026,6 +1026,7 @@ export default function MarketplaceProductScreen() {
           />
           <TouchableOpacity
             activeOpacity={0.8}
+            ph-label="product_add_to_cart"
             onPress={onAddToCart}
             disabled={actionsOff || adding}
             style={[styles.addBtn, actionsOff && styles.btnOff]}

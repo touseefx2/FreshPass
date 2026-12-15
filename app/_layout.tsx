@@ -26,6 +26,9 @@ import ForceUpdateHandler from "@/src/components/ForceUpdateHandler";
 import OtaUpdateBanner from "@/src/components/OtaUpdateBanner";
 import MaintenanceModeHandler from "@/src/components/MaintenanceModeHandler";
 import FirebaseMonitoringHandler from "@/src/components/FirebaseMonitoringHandler";
+import PostHogHandler from "@/src/components/PostHogHandler";
+import { PostHogProvider } from "posthog-react-native";
+import { posthog } from "@/src/services/posthog";
 import GuestModeModal from "@/src/components/guestModeModal";
 import FullImageModal from "@/src/components/fullImageModal";
 import { SelfieCameraHost } from "@/src/components/selfieCamera";
@@ -97,81 +100,88 @@ export default function RootLayout() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <KeyboardProvider>
-        <Provider store={store}>
-          <PersistGate
-            persistor={persistor}
-            loading={null}
-            onBeforeLift={async () => {
-              // Wait for rehydration to complete from AsyncStorage
-              await persistor.flush();
+      {/* Taps only; screen views are sent by PostHogHandler (expo-router) */}
+      <PostHogProvider
+        client={posthog}
+        autocapture={{ captureScreens: false, captureTouches: true }}
+      >
+        <KeyboardProvider>
+          <Provider store={store}>
+            <PersistGate
+              persistor={persistor}
+              loading={null}
+              onBeforeLift={async () => {
+                // Wait for rehydration to complete from AsyncStorage
+                await persistor.flush();
 
-              // Sync i18n with Redux persisted language after rehydration
-              if (!i18n || !i18n.isInitialized) {
-                return;
-              }
+                // Sync i18n with Redux persisted language after rehydration
+                if (!i18n || !i18n.isInitialized) {
+                  return;
+                }
 
-              const state = store.getState();
+                const state = store.getState();
 
-              const language = state?.general?.language || "en";
+                const language = state?.general?.language || "en";
 
-              // Sync language from persisted state
-              if (i18n.language !== language) {
+                // Sync language from persisted state
+                if (i18n.language !== language) {
+                  try {
+                    i18n.changeLanguage(language);
+                  } catch (error) {
+                    Logger.warn("Error changing language:", error);
+                  }
+                }
+
+                // Always sync layout direction with the app language. An RTL
+                // phone/app locale flips the layout by default, so a non-Arabic
+                // user could otherwise get a mirrored app.
                 try {
-                  i18n.changeLanguage(language);
+                  if (setupRTL(language)) {
+                    await Updates.reloadAsync();
+                  }
                 } catch (error) {
-                  Logger.warn("Error changing language:", error);
+                  Logger.warn("Error syncing layout direction:", error);
                 }
-              }
-
-              // Always sync layout direction with the app language. An RTL
-              // phone/app locale flips the layout by default, so a non-Arabic
-              // user could otherwise get a mirrored app.
-              try {
-                if (setupRTL(language)) {
-                  await Updates.reloadAsync();
-                }
-              } catch (error) {
-                Logger.warn("Error syncing layout direction:", error);
-              }
-            }}
-          >
-            {/* No `key` here: changing it when the remote key arrived remounted the
+              }}
+            >
+              {/* No `key` here: changing it when the remote key arrived remounted the
                 whole app ~1s after launch (splash logo animation restarted).
                 StripeProvider re-runs initStripe itself when publishableKey changes. */}
-            <StripeProvider publishableKey={stripePublishableKey}>
-              <PortalProvider>
-                <I18nextProvider i18n={i18n}>
-                  <NotificationProvider>
-                    <ThemedStatusBar />
-                    <Slot />
-                    <ActionLoader />
-                    <GuestModeModal />
-                    <FullImageModal />
-                    <SelfieCameraHost />
-                    <PickerProcessingOverlay />
-                    <StripeConnectModalHandler />
-                    <StripeConnectedCongratsModalHandler />
-                    <TryOnPurchaseSuccessModalHandler />
-                    <RankInvitationModalHandler />
-                    <BusinessPlanPurchasedCongratsModalHandler />
-                    <BusinessPlansModalHandler />
-                    <ModeSwitchModalHandler />
-                    <OtaUpdateBanner />
-                    <ForceUpdateHandler />
-                    <MaintenanceModeHandler />
-                    <FirebaseMonitoringHandler />
-                    <OnboardingHandler />
-                    <SessionExpiredHandler />
-                    <ExpoNotificationHandler />
-                    <IapRecoveryHandler />
-                  </NotificationProvider>
-                </I18nextProvider>
-              </PortalProvider>
-            </StripeProvider>
-          </PersistGate>
-        </Provider>
-      </KeyboardProvider>
+              <StripeProvider publishableKey={stripePublishableKey}>
+                <PortalProvider>
+                  <I18nextProvider i18n={i18n}>
+                    <NotificationProvider>
+                      <ThemedStatusBar />
+                      <Slot />
+                      <ActionLoader />
+                      <GuestModeModal />
+                      <FullImageModal />
+                      <SelfieCameraHost />
+                      <PickerProcessingOverlay />
+                      <StripeConnectModalHandler />
+                      <StripeConnectedCongratsModalHandler />
+                      <TryOnPurchaseSuccessModalHandler />
+                      <RankInvitationModalHandler />
+                      <BusinessPlanPurchasedCongratsModalHandler />
+                      <BusinessPlansModalHandler />
+                      <ModeSwitchModalHandler />
+                      <OtaUpdateBanner />
+                      <ForceUpdateHandler />
+                      <MaintenanceModeHandler />
+                      <FirebaseMonitoringHandler />
+                      <PostHogHandler />
+                      <OnboardingHandler />
+                      <SessionExpiredHandler />
+                      <ExpoNotificationHandler />
+                      <IapRecoveryHandler />
+                    </NotificationProvider>
+                  </I18nextProvider>
+                </PortalProvider>
+              </StripeProvider>
+            </PersistGate>
+          </Provider>
+        </KeyboardProvider>
+      </PostHogProvider>
     </GestureHandlerRootView>
   );
 }

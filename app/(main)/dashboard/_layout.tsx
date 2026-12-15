@@ -466,6 +466,7 @@ export default function DashboardLayout() {
             title: t("tabHome"),
             tabBarIcon: ({ color, size, focused }) => (
               <View
+                ph-label="tab_home"
                 style={[styles.iconContainer, focused && styles.iconBackground]}
               >
                 <HomeIcon
@@ -486,6 +487,9 @@ export default function DashboardLayout() {
               isCustomer || isGuest ? t("tabExplore") : t("tabNotification"),
             tabBarIcon: ({ color, size, focused }) => (
               <View
+                ph-label={
+                  isCustomer || isGuest ? "tab_explore" : "tab_notifications"
+                }
                 style={[styles.iconContainer, focused && styles.iconBackground]}
               >
                 {isCustomer || isGuest ? (
@@ -543,7 +547,7 @@ export default function DashboardLayout() {
                 tone="gold"
                 style={styles.createTabFrame}
               >
-                <View style={styles.createTabIcon}>
+                <View ph-label="tab_create" style={styles.createTabIcon}>
                   <MaterialIcons
                     name={createMenuOpen ? "close" : "add"}
                     size={moderateWidthScale(28)}
@@ -571,6 +575,7 @@ export default function DashboardLayout() {
               isCustomer || isGuest ? t("tabAppointments") : t("tabCalendar"),
             tabBarIcon: ({ color, size, focused }) => (
               <View
+                ph-label="tab_calendar"
                 style={[styles.iconContainer, focused && styles.iconBackground]}
               >
                 <CalendarIcon
@@ -590,6 +595,7 @@ export default function DashboardLayout() {
             title: t("tabChat"),
             tabBarIcon: ({ color, size, focused }) => (
               <View
+                ph-label="tab_chat"
                 style={[styles.iconContainer, focused && styles.iconBackground]}
               >
                 <ChatIcon
@@ -617,6 +623,7 @@ export default function DashboardLayout() {
             title: t("tabProfile"),
             tabBarIcon: ({ color, size, focused }) => (
               <View
+                ph-label="tab_profile"
                 style={[styles.iconContainer, focused && styles.iconBackground]}
               >
                 <AccountIcon

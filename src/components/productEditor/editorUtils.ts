@@ -107,14 +107,14 @@ export type VariantForm = {
   key: string;
   id?: number;
   name: string;
+  /** The one price buyers pay for this option; empty = product's price */
   priceText: string;
-  saleText: string;
   stockText: string;
   images: ProductDraftImage[];
   removedImageIds: number[];
 };
 
-export type VariantErrorKey = "name" | "stock" | "price" | "sale" | "photos";
+export type VariantErrorKey = "name" | "stock" | "price" | "photos";
 export type VariantErrors = Partial<Record<VariantErrorKey, string>>;
 
 let variantSeq = 0;
@@ -125,8 +125,11 @@ export function variantToForm(v: ProductDraftVariant): VariantForm {
     key: v.key,
     id: v.id,
     name: v.name,
-    priceText: moneyText(v.sellingPrice),
-    saleText: moneyText(v.salePrice),
+    // QA 12-15: one Price per option. An older option on sale shows the
+    // price buyers pay now; saving turns it into a plain price.
+    priceText: moneyText(
+      v.sellingPrice != null ? (v.salePrice ?? v.sellingPrice) : null,
+    ),
     stockText: String(Math.max(0, v.inventoryCount || 0)),
     images: v.images,
     removedImageIds: v.removedImageIds,
@@ -140,8 +143,8 @@ export function formToVariant(f: VariantForm): ProductDraftVariant {
     key: f.key,
     name: f.name.trim(),
     sellingPrice,
-    // A sale needs the option's own price (otherwise it follows the product's sale)
-    salePrice: sellingPrice != null ? toMoneyOrNull(f.saleText) : null,
+    // Options have no sale of their own any more (sent empty to clear it)
+    salePrice: null,
     inventoryCount: parseInt(f.stockText || "0", 10) || 0,
     images: f.images,
     removedImageIds: f.removedImageIds,
@@ -153,7 +156,6 @@ export function emptyVariantForm(): VariantForm {
     key: newVariantKey(),
     name: "",
     priceText: "",
-    saleText: "",
     stockText: "",
     images: [],
     removedImageIds: [],
@@ -269,7 +271,7 @@ const VARIANT_KEYS: Record<string, VariantErrorKey> = {
   name: "name",
   inventory_count: "stock",
   selling_price: "price",
-  sale_price: "sale",
+  sale_price: "price",
   images: "photos",
   remove_image_ids: "photos",
 };

@@ -23,10 +23,12 @@ export const createStyles = (theme: Theme) =>
     },
     titleContainer: {
       alignItems: "flex-start",
-      marginBottom: moderateHeightScale(7),
+      marginTop: moderateHeightScale(8),
+      marginBottom: moderateHeightScale(16),
     },
     titleText: {
       fontSize: fontSize.size40,
+      lineHeight: fontSize.size40 * 1.15,
       fontFamily: fonts.fontBold,
       color: theme.darkGreen,
     },
@@ -35,6 +37,7 @@ export const createStyles = (theme: Theme) =>
     },
     subtitle: {
       fontSize: fontSize.size16,
+      lineHeight: fontSize.size16 * 1.5,
       fontFamily: fonts.fontRegular,
       color: theme.darkGreen,
     },

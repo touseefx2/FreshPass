@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useAppSelector } from "@/src/hooks/hooks";
 import { isStripeOnboardingCompleted } from "@/src/state/slices/userSlice";
 import {
+  GOLD_TAP_ONLY_TASKS,
   GOLD_TASK_FLAG,
   MENU_ITEM_TASK,
   goldTapOwner,
@@ -23,6 +24,8 @@ const OWNER_TASKS: GoldTask[] = [
   "membership",
   "cancellationPolicy",
   "hiring",
+  "newAppointment",
+  "addEmployee",
 ];
 const STAFF_TASKS: GoldTask[] = ["createReel", "uploadWork"];
 
@@ -60,10 +63,16 @@ export function useGoldFrames(): GoldFrames {
       ...tapKeysFromServer(progress?.tapped),
     ]);
     // A missing flag (not loaded yet, older server) shows nothing
+    // Tap-only buttons wait for the status call too, so they light up
+    // together with the rest
     const pending = tasks.filter((task) =>
       task === "stripe"
         ? !isStripeOnboardingCompleted(businessStatus)
-        : progress?.[GOLD_TASK_FLAG[task]] === false,
+        : GOLD_TAP_ONLY_TASKS.includes(task)
+          ? progress != null
+          : progress?.[
+              GOLD_TASK_FLAG[task as keyof typeof GOLD_TASK_FLAG]
+            ] === false,
     );
     // Stripe has no tap: it glows until connected
     const glowing = pending.filter(

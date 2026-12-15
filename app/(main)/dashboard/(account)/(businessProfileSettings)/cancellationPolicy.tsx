@@ -145,6 +145,27 @@ const createStyles = (theme: Theme) =>
       color: theme.darkGreen,
       flex: 1,
     },
+    choiceTextWrap: {
+      flex: 1,
+      gap: moderateHeightScale(2),
+    },
+    choiceTitle: {
+      fontSize: fontSize.size14,
+      fontFamily: fonts.fontBold,
+      color: theme.darkGreen,
+    },
+    choiceHint: {
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontRegular,
+      color: theme.lightGreen5,
+      lineHeight: fontSize.size16,
+    },
+    requiredSection: {
+      marginBottom: moderateHeightScale(20),
+    },
+    disabledBlock: {
+      opacity: 0.45,
+    },
     inputLabel: {
       fontSize: fontSize.size15,
       fontFamily: fonts.fontBold,
@@ -253,6 +274,8 @@ export default function CancellationPolicyScreen() {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   // false until Stripe Connect is set up: the policy saves but charges nothing
   const [policyActive, setPolicyActive] = useState(true);
+  // false = "Not required": no policy, no card, no fees on one-time bookings
+  const [policyRequired, setPolicyRequired] = useState(false);
 
   const loadPolicy = useCallback(async () => {
     setLoading(true);
@@ -274,6 +297,7 @@ export default function CancellationPolicyScreen() {
         );
         setNoShowUsesVisit(data.membership_no_show_forfeits_visit ?? true);
         setPolicyActive(data.policy_active !== false);
+        setPolicyRequired(data.policy_required === true);
         if (Array.isArray(data.cutoff_options) && data.cutoff_options.length) {
           setCutoffOptions(data.cutoff_options.map(String));
         }
@@ -318,13 +342,25 @@ export default function CancellationPolicyScreen() {
         data?: BusinessCancellationPolicy;
         message?: string;
         errors?: Record<string, string | string[]>;
-      }>(businessEndpoints.cancellationPolicy, {
-        cancellation_cutoff: cutoff,
-        cancellation_fee_percent: parseInt(cancellationFee || "0", 10) || 0,
-        no_show_fee_percent: parseInt(noShowFee || "0", 10) || 0,
-        membership_late_cancel_forfeits_visit: lateCancelUsesVisit,
-        membership_no_show_forfeits_visit: noShowUsesVisit,
-      });
+      }>(
+        businessEndpoints.cancellationPolicy,
+        policyRequired
+          ? {
+              policy_required: true,
+              cancellation_cutoff: cutoff,
+              cancellation_fee_percent:
+                parseInt(cancellationFee || "0", 10) || 0,
+              no_show_fee_percent: parseInt(noShowFee || "0", 10) || 0,
+              membership_late_cancel_forfeits_visit: lateCancelUsesVisit,
+              membership_no_show_forfeits_visit: noShowUsesVisit,
+            }
+          : {
+              // cutoff + fees left out: server keeps the saved values
+              policy_required: false,
+              membership_late_cancel_forfeits_visit: lateCancelUsesVisit,
+              membership_no_show_forfeits_visit: noShowUsesVisit,
+            },
+      );
 
       if (response.success) {
         markGoldDone("cancellationPolicy");
@@ -391,7 +427,58 @@ export default function CancellationPolicyScreen() {
               </Text>
             </View>
 
-            {!policyActive && (
+            <View style={styles.requiredSection}>
+              {[
+                {
+                  value: false,
+                  title: t("policyNotRequired"),
+                  hint: t("policyNotRequiredHint"),
+                },
+                {
+                  value: true,
+                  title: t("policyRequired"),
+                  hint: t("policyRequiredHint"),
+                },
+              ].map((choice) => {
+                const selected = policyRequired === choice.value;
+                return (
+                  <TouchableOpacity
+                    key={String(choice.value)}
+                    style={[
+                      styles.optionRow,
+                      selected && styles.optionRowSelected,
+                    ]}
+                    activeOpacity={0.8}
+                    onPress={() => {
+                      setPolicyRequired(choice.value);
+                      setFieldErrors({});
+                    }}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected }}
+                  >
+                    <View
+                      style={[
+                        styles.radioOuter,
+                        selected && styles.radioOuterSelected,
+                      ]}
+                    >
+                      {selected ? <View style={styles.radioInner} /> : null}
+                    </View>
+                    <View style={styles.choiceTextWrap}>
+                      <Text style={styles.choiceTitle}>{choice.title}</Text>
+                      <Text style={styles.choiceHint}>{choice.hint}</Text>
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
+              {fieldErrors.policy_required ? (
+                <Text style={styles.errorText}>
+                  {fieldErrors.policy_required}
+                </Text>
+              ) : null}
+            </View>
+
+            {policyRequired && !policyActive && (
               <TouchableOpacity
                 style={styles.inactiveCard}
                 activeOpacity={0.85}
@@ -417,88 +504,98 @@ export default function CancellationPolicyScreen() {
               </TouchableOpacity>
             )}
 
-            <Text style={styles.sectionLabel}>
-              {t("freeCancellationCutoff")}
-            </Text>
-            <Text style={styles.sectionHint}>
-              {t("cancellationPolicyCutoffHelp")}
-            </Text>
-            {cutoffOptions.map((option) => {
-              const selected = cutoff === option;
-              const labelKey = CUTOFF_LABEL_KEYS[option];
-              return (
-                <Pressable
-                  key={option}
-                  style={[
-                    styles.optionRow,
-                    selected && styles.optionRowSelected,
-                  ]}
-                  onPress={() => setCutoff(option)}
-                >
-                  <View
+            <View
+              style={!policyRequired && styles.disabledBlock}
+              pointerEvents={policyRequired ? "auto" : "none"}
+            >
+              <Text style={styles.sectionLabel}>
+                {t("freeCancellationCutoff")}
+              </Text>
+              <Text style={styles.sectionHint}>
+                {t("cancellationPolicyCutoffHelp")}
+              </Text>
+              {cutoffOptions.map((option) => {
+                const selected = cutoff === option;
+                const labelKey = CUTOFF_LABEL_KEYS[option];
+                return (
+                  <Pressable
+                    key={option}
                     style={[
-                      styles.radioOuter,
-                      selected && styles.radioOuterSelected,
+                      styles.optionRow,
+                      selected && styles.optionRowSelected,
                     ]}
+                    onPress={() => setCutoff(option)}
+                    disabled={!policyRequired}
                   >
-                    {selected ? <View style={styles.radioInner} /> : null}
-                  </View>
-                  <Text style={styles.optionText}>
-                    {labelKey ? t(labelKey) : option}
-                  </Text>
-                </Pressable>
-              );
-            })}
-            {fieldErrors.cancellation_cutoff ? (
-              <Text style={styles.errorText}>
-                {fieldErrors.cancellation_cutoff}
-              </Text>
-            ) : null}
-
-            <Text style={styles.inputLabel}>{t("cancellationFeePercent")}</Text>
-            <TextInput
-              style={[
-                styles.input,
-                fieldErrors.cancellation_fee_percent && styles.inputError,
-              ]}
-              value={cancellationFee}
-              onChangeText={(v) => setCancellationFee(clampPercent(v))}
-              keyboardType="number-pad"
-              maxLength={3}
-              placeholder="0"
-              placeholderTextColor={theme.lightGreen2}
-            />
-            {fieldErrors.cancellation_fee_percent ? (
-              <Text style={styles.errorText}>
-                {fieldErrors.cancellation_fee_percent}
-              </Text>
-            ) : null}
-
-            <Text style={styles.inputLabel}>{t("noShowFeePercent")}</Text>
-            <TextInput
-              style={[
-                styles.input,
-                fieldErrors.no_show_fee_percent && styles.inputError,
-              ]}
-              value={noShowFee}
-              onChangeText={(v) => setNoShowFee(clampPercent(v))}
-              keyboardType="number-pad"
-              maxLength={3}
-              placeholder="0"
-              placeholderTextColor={theme.lightGreen2}
-            />
-            {fieldErrors.no_show_fee_percent ? (
-              <Text style={styles.errorText}>
-                {fieldErrors.no_show_fee_percent}
-              </Text>
-            ) : null}
-
-            <Text style={styles.exampleText}>
-              {t("cancellationPolicyExample", {
-                cancelAmount,
-                noShowAmount,
+                    <View
+                      style={[
+                        styles.radioOuter,
+                        selected && styles.radioOuterSelected,
+                      ]}
+                    >
+                      {selected ? <View style={styles.radioInner} /> : null}
+                    </View>
+                    <Text style={styles.optionText}>
+                      {labelKey ? t(labelKey) : option}
+                    </Text>
+                  </Pressable>
+                );
               })}
-            </Text>
+              {fieldErrors.cancellation_cutoff ? (
+                <Text style={styles.errorText}>
+                  {fieldErrors.cancellation_cutoff}
+                </Text>
+              ) : null}
+
+              <Text style={styles.inputLabel}>
+                {t("cancellationFeePercent")}
+              </Text>
+              <TextInput
+                style={[
+                  styles.input,
+                  fieldErrors.cancellation_fee_percent && styles.inputError,
+                ]}
+                value={cancellationFee}
+                onChangeText={(v) => setCancellationFee(clampPercent(v))}
+                editable={policyRequired}
+                keyboardType="number-pad"
+                maxLength={3}
+                placeholder="0"
+                placeholderTextColor={theme.lightGreen2}
+              />
+              {fieldErrors.cancellation_fee_percent ? (
+                <Text style={styles.errorText}>
+                  {fieldErrors.cancellation_fee_percent}
+                </Text>
+              ) : null}
+
+              <Text style={styles.inputLabel}>{t("noShowFeePercent")}</Text>
+              <TextInput
+                style={[
+                  styles.input,
+                  fieldErrors.no_show_fee_percent && styles.inputError,
+                ]}
+                value={noShowFee}
+                onChangeText={(v) => setNoShowFee(clampPercent(v))}
+                editable={policyRequired}
+                keyboardType="number-pad"
+                maxLength={3}
+                placeholder="0"
+                placeholderTextColor={theme.lightGreen2}
+              />
+              {fieldErrors.no_show_fee_percent ? (
+                <Text style={styles.errorText}>
+                  {fieldErrors.no_show_fee_percent}
+                </Text>
+              ) : null}
+
+              <Text style={styles.exampleText}>
+                {t("cancellationPolicyExample", {
+                  cancelAmount,
+                  noShowAmount,
+                })}
+              </Text>
+            </View>
 
             <View style={styles.membershipSection}>
               <Text style={styles.sectionLabel}>{t("membershipsSection")}</Text>

@@ -783,6 +783,7 @@ export default function ShopCheckoutScreen() {
         <InfoNote icon="lock-outline" text={t("shopSecurePayment")} />
       </ScrollView>
       <FlowFooter
+        ph-label="shop_place_order"
         primary={{
           label: t("continueToPayment"),
           onPress: () => void placeOrder(),

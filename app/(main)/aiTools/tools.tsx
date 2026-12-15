@@ -1415,6 +1415,7 @@ export default function Tools() {
       {isCustomerOrGuest && (
         <TouchableOpacity
           style={styles.hairTryonBuyCreditsButton}
+          ph-label="tryon_buy_credits"
           onPress={openTryOnPurchase}
           activeOpacity={0.7}
           accessibilityRole="button"
@@ -1709,6 +1710,7 @@ export default function Tools() {
                         ? t("tryOnGenerate")
                         : `Generate ${toolType.replace("Generate ", "")}`
               }
+              ph-label="ai_generate"
               onPress={handleGenerate}
               disabled={
                 isGenerating ||

@@ -15,7 +15,7 @@
 const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
-const { readBuildEnv, printBuildEnv, nativeChannel, clearMetroCache } = require("./release-env");
+const { readBuildEnv, printBuildEnv, nativeChannel, expectedRuntime, nativeRuntime, clearMetroCache } = require("./release-env");
 
 const ROOT = path.resolve(__dirname, "..");
 const APP_JSON_PATH = path.join(ROOT, "app.json");
@@ -185,16 +185,27 @@ function main() {
   // from the LAST prebuild — switching .env alone doesn't change them.
   const expoPlist = path.join(IOS_DIR, "FreshPass", "Supporting", "Expo.plist");
   const channel = nativeChannel(expoPlist);
+  // Same for the OTA runtime: app.json runtimeVersion changed (new native
+  // modules) → old ios/ still says the old one until prebuild --clean.
+  const wantRuntime = expectedRuntime();
+  const runtime = nativeRuntime(expoPlist);
   let prebuilt = false;
-  if (!fs.existsSync(IOS_DIR) || channel !== env.channel) {
+  if (!fs.existsSync(IOS_DIR) || channel !== env.channel || runtime !== wantRuntime) {
     console.log(
-      fs.existsSync(IOS_DIR)
-        ? `\n📁 ios/ was prebuilt for channel "${channel}", .env needs "${env.channel}" — running expo prebuild --clean (ios)…`
-        : "\n📁 ios/ not found — running expo prebuild --clean (ios)…"
+      !fs.existsSync(IOS_DIR)
+        ? "\n📁 ios/ not found — running expo prebuild --clean (ios)…"
+        : channel !== env.channel
+          ? `\n📁 ios/ was prebuilt for channel "${channel}", .env needs "${env.channel}" — running expo prebuild --clean (ios)…`
+          : `\n📁 ios/ was prebuilt for OTA runtime "${runtime}", app.json needs "${wantRuntime}" — running expo prebuild --clean (ios)…`
     );
+    // pod install (inside prebuild) crashes without a UTF-8 locale
+    if (!/UTF-8/i.test(process.env.LANG || "")) process.env.LANG = "en_US.UTF-8";
     run("npx", ["expo", "prebuild", "--clean", "--platform", "ios"]);
     if (nativeChannel(expoPlist) !== env.channel) {
       fail(`Expo.plist OTA channel is still not "${env.channel}" after prebuild`);
+    }
+    if (nativeRuntime(expoPlist) !== wantRuntime) {
+      fail(`Expo.plist OTA runtime is still not "${wantRuntime}" after prebuild`);
     }
     prebuilt = true;
   }

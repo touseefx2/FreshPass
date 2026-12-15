@@ -2104,7 +2104,7 @@ function ReelFeedItemBase({
         style={styles.sideActions}
         pointerEvents={socialLocked ? "none" : "auto"}
       >
-        <TouchableOpacity style={styles.sideBtn} onPress={() => onLike(reel)}>
+        <TouchableOpacity style={styles.sideBtn} ph-label="reel_like" onPress={() => onLike(reel)}>
           <View style={styles.sideIconWrap}>
             <MaterialIcons
               name={reel.viewer?.liked ? "favorite" : "favorite-border"}
@@ -2118,6 +2118,7 @@ function ReelFeedItemBase({
         </TouchableOpacity>
         <TouchableOpacity
           style={styles.sideBtn}
+          ph-label="reel_comment"
           onPress={() => onComment(reel)}
         >
           <View style={styles.sideIconWrap}>
@@ -2132,7 +2133,7 @@ function ReelFeedItemBase({
           </Text>
         </TouchableOpacity>
         {!freshyLook ? (
-        <TouchableOpacity style={styles.sideBtn} onPress={() => onShare(reel)}>
+        <TouchableOpacity style={styles.sideBtn} ph-label="reel_share" onPress={() => onShare(reel)}>
           <View style={styles.sideIconWrap}>
             <MaterialIcons
               name="share"
@@ -2146,7 +2147,7 @@ function ReelFeedItemBase({
         </TouchableOpacity>
         ) : null}
         {showAsCustomer && !freshyLook ? (
-          <TouchableOpacity style={styles.sideBtn} onPress={() => onSave(reel)}>
+          <TouchableOpacity style={styles.sideBtn} ph-label="reel_save" onPress={() => onSave(reel)}>
             <View style={styles.sideIconWrap}>
               <MaterialIcons
                 name={reel.viewer?.saved ? "bookmark" : "bookmark-border"}
@@ -2289,6 +2290,7 @@ function ReelFeedItemBase({
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={styles.followBtn}
+                    ph-label="reel_follow"
                     onPress={() => onFollow(reel)}
                     hitSlop={{ top: 10, bottom: 10, left: 6, right: 10 }}
                   >
@@ -2493,6 +2495,7 @@ function ReelFeedItemBase({
                 <TouchableOpacity
                   style={styles.shopBtn}
                   activeOpacity={0.85}
+                  ph-label="reel_open_product"
                   onPress={() => onOpenProduct(reel)}
                 >
                   <MaterialIcons
@@ -2622,6 +2625,7 @@ function ReelFeedItemBase({
                 (challenge.state === "taken" || challenge.state === "closed") &&
                   styles.wcVoteBtnMuted,
               ]}
+              ph-label="reel_challenge_vote"
               onPress={() => onVote?.(reel)}
               disabled={challenge.state !== "can" || challenge.busy || !onVote}
               activeOpacity={0.85}
@@ -2690,6 +2694,7 @@ function ReelFeedItemBase({
                   styles.ctaPrimary,
                   challenge?.kind === "winner" && styles.wcWinnerPrimary,
                 ]}
+                ph-label="reel_want_this_look"
                 onPress={() => onWantLook(reel)}
                 activeOpacity={0.85}
               >

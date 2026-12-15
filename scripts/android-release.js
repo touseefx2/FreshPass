@@ -26,11 +26,14 @@ const {
   readBuildEnv,
   printBuildEnv,
   nativeChannel,
+  expectedRuntime,
+  nativeRuntime,
   checkBundleText,
 } = require("./release-env");
 
 const ROOT = path.resolve(__dirname, "..");
 const MANIFEST_PATH = path.join(ROOT, "android", "app", "src", "main", "AndroidManifest.xml");
+const STRINGS_PATH = path.join(ROOT, "android", "app", "src", "main", "res", "values", "strings.xml");
 const APP_JSON_PATH = path.join(ROOT, "app.json");
 const BUILD_GRADLE_PATH = path.join(ROOT, "android", "app", "build.gradle");
 const CREDENTIALS_DIR = path.join(ROOT, "credentials");
@@ -130,12 +133,18 @@ function ensureCredentials() {
 
 function ensureAndroidProject(env) {
   const channel = nativeChannel(MANIFEST_PATH);
-  if (fs.existsSync(BUILD_GRADLE_PATH) && channel === env.channel) return;
+  // OTA runtime is written at prebuild too: a new app.json runtimeVersion
+  // (new native modules) needs prebuild --clean, or the build keeps the old one.
+  const wantRuntime = expectedRuntime();
+  const runtime = nativeRuntime(STRINGS_PATH);
+  if (fs.existsSync(BUILD_GRADLE_PATH) && channel === env.channel && runtime === wantRuntime) return;
 
   console.log(
-    fs.existsSync(BUILD_GRADLE_PATH)
-      ? `📁 android/ was prebuilt for channel "${channel}", .env needs "${env.channel}" — running expo prebuild --clean (android)…`
-      : "📁 android/ not found — running expo prebuild --clean (android)…"
+    !fs.existsSync(BUILD_GRADLE_PATH)
+      ? "📁 android/ not found — running expo prebuild --clean (android)…"
+      : channel !== env.channel
+        ? `📁 android/ was prebuilt for channel "${channel}", .env needs "${env.channel}" — running expo prebuild --clean (android)…`
+        : `📁 android/ was prebuilt for OTA runtime "${runtime}", app.json needs "${wantRuntime}" — running expo prebuild --clean (android)…`
   );
   const result = spawnSync(
     "npx",
@@ -148,6 +157,9 @@ function ensureAndroidProject(env) {
   }
   if (nativeChannel(MANIFEST_PATH) !== env.channel) {
     fail(`AndroidManifest OTA channel is still not "${env.channel}" after prebuild`);
+  }
+  if (nativeRuntime(STRINGS_PATH) !== wantRuntime) {
+    fail(`strings.xml OTA runtime is still not "${wantRuntime}" after prebuild`);
   }
 }
 

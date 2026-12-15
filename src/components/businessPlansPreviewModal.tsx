@@ -668,6 +668,7 @@ function BusinessPlansPreviewModalContent({
                     ) : (
                       <TouchableOpacity
                         style={styles.selectPlanButton}
+                        ph-label="plan_select"
                         onPress={() => onSelectPlan(plan.id)}
                         activeOpacity={0.7}
                       >

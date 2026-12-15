@@ -71,8 +71,6 @@ const createStyles = (theme: Theme) =>
       fontFamily: fonts.fontBold,
       color: theme.red,
     },
-    row2: { flexDirection: "row", gap: moderateWidthScale(12) },
-    half: { flex: 1, minWidth: 0 },
     photos: { gap: moderateHeightScale(8) },
   });
 
@@ -93,7 +91,6 @@ export default function VariantCard({
   const styles = useMemo(() => createStyles(theme), [theme]);
   const stockRef = useRef<TextInput>(null);
   const priceRef = useRef<TextInput>(null);
-  const saleRef = useRef<TextInput>(null);
   const number = index + 1;
 
   return (
@@ -149,32 +146,16 @@ export default function VariantCard({
         onSubmitEditing={() => priceRef.current?.focus()}
         error={errors?.stock}
       />
-      <View style={styles.row2}>
-        <TapField
-          ref={priceRef}
-          containerStyle={styles.half}
-          label={t("mpPfOptionOwnPrice")}
-          prefix="$"
-          value={form.priceText}
-          onChangeText={(v) => onChange({ priceText: cleanMoney(v) })}
-          keyboardType="decimal-pad"
-          placeholder={t("optional")}
-          returnKeyType="next"
-          onSubmitEditing={() => saleRef.current?.focus()}
-          error={errors?.price}
-        />
-        <TapField
-          ref={saleRef}
-          containerStyle={styles.half}
-          label={t("mpPfSalePrice")}
-          prefix="$"
-          value={form.saleText}
-          onChangeText={(v) => onChange({ saleText: cleanMoney(v) })}
-          keyboardType="decimal-pad"
-          placeholder={t("optional")}
-          error={errors?.sale}
-        />
-      </View>
+      <TapField
+        ref={priceRef}
+        label={t("mpPfOptionPrice")}
+        prefix="$"
+        value={form.priceText}
+        onChangeText={(v) => onChange({ priceText: cleanMoney(v) })}
+        keyboardType="decimal-pad"
+        placeholder={t("optional")}
+        error={errors?.price}
+      />
       <View style={styles.photos}>
         <SectionLabel
           label={t("photos")}

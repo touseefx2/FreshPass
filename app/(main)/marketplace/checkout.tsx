@@ -925,6 +925,7 @@ export default function MarketplaceCheckoutScreen() {
           <InfoNote icon="lock-outline" text={t("mpCoSecurePayment")} />
         </ScrollView>
         <FlowFooter
+          ph-label="marketplace_pay"
           primary={{
             label: t("avPayAmount", { amount: formatShopPrice(total) }),
             onPress: () => void pay(),

@@ -402,8 +402,10 @@ export function productToFormDraft(product: ShopProduct): ProductFormDraft {
           id: v.id,
           key: `v-${v.id}`,
           name: v.name,
-          sellingPrice: v.sellingPrice,
-          salePrice: v.salePrice,
+          // No own price = follows the product; keep it empty so a save
+          // doesn't pin today's product price on the option
+          sellingPrice: v.hasOwnPrice ? v.sellingPrice : null,
+          salePrice: v.hasOwnPrice ? v.salePrice : null,
           inventoryCount: v.inventoryCount,
           images: v.images.map((img) => ({
             id: img.id,
