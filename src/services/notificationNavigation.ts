@@ -377,9 +377,10 @@ async function openAwaitingOutcomes(fromInAppList?: boolean): Promise<void> {
  * - type "auto_reel" + auto_reel_id (business/staff) → autoReel (ready: preview + publish draft; failed: error + retry;
  *   review: video design — the user checks the AI's picks and builds the reel)
  * - type "manageSubscriptionList" → no navigation (Stripe Connect Setup Complete; informational only)
- * - type "customer_subscription" + model_id (business role) → Profile → Customers → businessCustomerDetail
+ * - type "customer_subscription" | "subscription" + customer_id (business role; a customer's membership) →
+ *   businessCustomerDetail (older customer_subscription rows: model_id = customer id)
  * - type "subscription" (customer role) → Profile → Customer subscriptions
- * - type "subscription" (business role) → Profile → Subscription
+ * - type "subscription" without customer_id (business role; own plan) → Profile → Subscription
  * - type "availability" (staff) → Profile → Staff availability
  * - type "availability" (business) → Profile → Business setup availability
  * - type "affiliation" (host) → Profile → Affiliation requests
@@ -431,7 +432,6 @@ const STAFF_AVAILABILITY_PATH =
   "/(main)/dashboard/(account)/staffAvailability";
 const BUSINESS_AVAILABILITY_PATH =
   "/(main)/dashboard/(account)/(businessProfileSettings)/setupAvailability";
-const CUSTOMERS_PATH = "/(main)/dashboard/(account)/customers";
 const AFFILIATE_APPLICATIONS_PATH =
   "/(main)/dashboard/(account)/(businessProfileSettings)/affiliateApplications";
 const AFFILIATE_PROMOTIONS_PATH = "/(main)/affiliate/promotions";
@@ -448,23 +448,6 @@ function navigateToAiMemoriesViaProfileAndTools(router: Router): void {
     });
     setTimeout(() => {
       router.push("/(main)/aiMemories");
-    }, AI_MEMORY_CHAIN_STEP_MS);
-  }, AI_MEMORY_CHAIN_STEP_MS);
-}
-
-/** Profile → Customers → Customer detail (back stack matches in-app path). */
-function navigateToCustomerDetailViaProfileAndCustomers(
-  router: Router,
-  customerId: number,
-): void {
-  router.push("/(main)/dashboard/(account)");
-  setTimeout(() => {
-    router.push(CUSTOMERS_PATH as any);
-    setTimeout(() => {
-      router.push({
-        pathname: "/(main)/businessCustomerDetail",
-        params: { id: String(customerId) },
-      } as any);
     }, AI_MEMORY_CHAIN_STEP_MS);
   }, AI_MEMORY_CHAIN_STEP_MS);
 }
@@ -1260,26 +1243,26 @@ export function navigateFromNotificationData(
     return;
   }
 
-  if (type === "customer_subscription") {
-    const modelId = data.model_id as number | undefined;
-    const userRole = store.getState().user.userRole;
-    if (userRole === "business" && modelId != null) {
-      if (options?.fromInAppList) {
-        if (router.canGoBack()) {
-          router.back();
-        }
-        setTimeout(() => {
-          navigateToCustomerDetailViaProfileAndCustomers(router, modelId);
-        }, AI_MEMORY_BACK_DELAY_MS);
-      } else {
-        navigateToCustomerDetailViaProfileAndCustomers(router, modelId);
-      }
+  // A customer's membership (new / canceled / ended / refunded / paused) → that
+  // customer. customer_id is only sent for customers' memberships, never for the
+  // owner's own plan. Older "New subscriber" rows (customer_subscription) carry
+  // the customer in model_id; other older rows fall through to Subscription.
+  // Plain push so back returns to the notification list.
+  if (type === "customer_subscription" || type === "subscription") {
+    const customerId =
+      pickNumber(data, "customer_id") ??
+      (type === "customer_subscription" ? pickNumber(data, "model_id") : null);
+    if (
+      customerId != null &&
+      store.getState().user.userRole === "business"
+    ) {
+      router.push({
+        pathname: "/(main)/businessCustomerDetail",
+        params: { id: String(customerId) },
+      } as any);
       Logger.log(
-        "------>navigateFromNotificationData (customer_subscription) -> account -> customers -> businessCustomerDetail",
-        {
-          customer_id: modelId,
-          fromInAppList: options?.fromInAppList ?? false,
-        },
+        `------>navigateFromNotificationData (${type}) -> businessCustomerDetail`,
+        { customer_id: customerId, event: data.event },
       );
       return;
     }
