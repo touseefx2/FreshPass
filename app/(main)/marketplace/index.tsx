@@ -61,6 +61,14 @@ import {
   useMkAffiliateAccess,
 } from "@/src/components/affiliate/mkParts";
 
+import RetailProductCard from "@/src/components/shopEarn/RetailProductCard";
+import {
+  fetchRetailerProducts,
+  retailerFavoriteKey,
+} from "@/src/services/shopEarnService";
+import type { RetailerProduct } from "@/src/types/shopEarn";
+import { SegmentTabs } from "@/src/components/ambassador/parts";
+
 const PER_PAGE = 20;
 const SEARCH_DEBOUNCE_MS = 350;
 const GUTTER = moderateWidthScale(16);
@@ -68,12 +76,19 @@ const GRID_GAP = moderateWidthScale(12);
 
 type LoadStatus = "loading" | "ready" | "error";
 
-/** One grid, two sources: the normal catalog or the affiliate offers (A1). */
+/**
+ * One grid, three sources: the normal catalog, the affiliate offers (A1) or
+ * the retailer products (Shop & Earn).
+ */
 type GridItem =
   | { kind: "shop"; product: ShopProduct }
+  | { kind: "retailer"; product: RetailerProduct }
   | { kind: "affiliate"; product: AffiliateProduct };
 
 const affiliateKey = (p: AffiliateProduct) => p.id;
+const retailerKey = (p: RetailerProduct) => p.id;
+/** The only filter the server supports for retailer products. */
+const RETAILER_FILTERS: MarketplaceFilter[] = ["new"];
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
@@ -100,6 +115,9 @@ const createStyles = (theme: Theme) =>
     },
     rowSeparator: {
       height: GRID_GAP,
+    },
+    sellerTabs: {
+      marginHorizontal: GUTTER,
     },
     skeletonWrap: {
       paddingHorizontal: GUTTER,
@@ -277,12 +295,29 @@ export default function MarketplaceCatalogScreen() {
     [status, hasMore, loadMoreFailed, search, category, filter],
   );
 
+  // The tabs show once the retailer list has something. It is empty while the
+  // feature is switched off, so customers then see the Marketplace as before.
+  const [hasRetailers, setHasRetailers] = useState(false);
+  const checkRetailers = useCallback(async () => {
+    try {
+      const { products: rows } = await fetchRetailerProducts({ perPage: 1 });
+      setHasRetailers(rows.length > 0);
+    } catch (error) {
+      Logger.warn("Retailer products check failed:", error);
+    }
+  }, []);
+
+  useEffect(() => {
+    void checkRetailers();
+  }, [checkRetailers]);
+
   const onRefresh = useCallback(() => {
     setRefreshing(true);
     void loadCategories();
     if (!isGuest) refreshCartBadgeCount(true);
+    void checkRetailers();
     void loadFirstPage("refresh");
-  }, [isGuest, loadCategories, loadFirstPage]);
+  }, [checkRetailers, isGuest, loadCategories, loadFirstPage]);
 
   // Heart toggled here, on the product page or in Saved → keep cards in sync
   useEffect(
@@ -342,6 +377,78 @@ export default function MarketplaceCatalogScreen() {
     if (!isGuest) refreshCartBadgeCount(true);
     void reloadAffiliate("refresh");
   }, [isGuest, loadCategories, reloadAffiliate]);
+
+  // ── Retailer products (Shop & Earn) ────────────────────────────────
+  const [retailerTab, setRetailerTab] = useState(false);
+  const retailerOn = hasRetailers && retailerTab;
+
+  const fetchRetailerPage = useCallback(
+    async (page: number) => {
+      const { products: rows, meta } = await fetchRetailerProducts({
+        search,
+        category: category ?? undefined,
+        filter: filter === "new" ? filter : undefined,
+        page,
+        perPage: PER_PAGE,
+      });
+      return { items: rows, lastPage: meta.last_page, total: meta.total };
+    },
+    [search, category, filter],
+  );
+
+  const retailerList = usePagedList({
+    fetchPage: fetchRetailerPage,
+    getKey: retailerKey,
+    enabled: retailerOn,
+    logLabel: "Marketplace retailer products",
+    onRefreshError: () =>
+      showBanner(t("somethingWentWrong"), t("mpCatLoadError"), "error"),
+  });
+  const retailerLoading = !retailerList.loaded && !retailerList.error;
+
+  const setRetailerItems = retailerList.setItems;
+  useEffect(
+    () =>
+      subscribeToFavoriteChanges((key, isFavorite) => {
+        setRetailerItems((prev) =>
+          prev.some(
+            (p) =>
+              retailerFavoriteKey(p.id) === key && p.isFavorite !== isFavorite,
+          )
+            ? prev.map((p) =>
+                retailerFavoriteKey(p.id) === key ? { ...p, isFavorite } : p,
+              )
+            : prev,
+        );
+      }),
+    [setRetailerItems],
+  );
+
+  const reloadRetailers = retailerList.reload;
+  const onRetailerRefresh = useCallback(() => {
+    void loadCategories();
+    void reloadRetailers("refresh");
+  }, [loadCategories, reloadRetailers]);
+
+  const selectSeller = useCallback((next: "salon" | "retailer") => {
+    setAffiliateSwitch(false);
+    setRetailerTab(next === "retailer");
+    // Retailer products only know "new": drop a filter that would hide them all
+    if (next === "retailer") {
+      setFilter((current) => (current === "new" ? current : null));
+    }
+  }, []);
+
+  const openRetailerProduct = useCallback(
+    (product: RetailerProduct) => {
+      // A Marketplace card belongs to no pro: no promotion is sent
+      router.push({
+        pathname: "/(main)/marketplace/retailerProduct",
+        params: { productId: String(product.id) },
+      } as any);
+    },
+    [router],
+  );
 
   // A1 has no category / filter: picking one goes back to the normal grid
   const selectCategory = useCallback((next: string | null) => {
@@ -471,6 +578,12 @@ export default function MarketplaceCatalogScreen() {
   );
 
   const gridData = useMemo<GridItem[]>(() => {
+    if (retailerOn) {
+      return retailerList.items.map((product) => ({
+        kind: "retailer" as const,
+        product,
+      }));
+    }
     if (affiliateOn) {
       return affiliateList.items.map((product) => ({
         kind: "affiliate" as const,
@@ -479,7 +592,14 @@ export default function MarketplaceCatalogScreen() {
     }
     if (status !== "ready") return [];
     return products.map((product) => ({ kind: "shop" as const, product }));
-  }, [affiliateList.items, affiliateOn, products, status]);
+  }, [
+    affiliateList.items,
+    affiliateOn,
+    products,
+    retailerList.items,
+    retailerOn,
+    status,
+  ]);
 
   const renderItem = useCallback(
     ({ item }: { item: GridItem }) => {
@@ -491,6 +611,22 @@ export default function MarketplaceCatalogScreen() {
             width={cardWidth}
             onOpen={() => openAffiliateProduct(product)}
             onApply={() => openApply(product)}
+          />
+        );
+      }
+      if (item.kind === "retailer") {
+        const product = item.product;
+        return (
+          <RetailProductCard
+            id={product.id}
+            name={product.name}
+            brand={product.retailer.name}
+            image={product.imageUri}
+            price={product.price}
+            priceCheckedAt={product.priceCheckedAt}
+            width={cardWidth}
+            favorite={product.isFavorite}
+            onPress={() => openRetailerProduct(product)}
           />
         );
       }
@@ -512,11 +648,23 @@ export default function MarketplaceCatalogScreen() {
       openAffiliateProduct,
       openApply,
       openProduct,
+      openRetailerProduct,
     ],
   );
 
   const listHeader = (
     <View style={styles.listHeader}>
+      {hasRetailers ? (
+        <SegmentTabs
+          tabs={[
+            { key: "salon", label: t("saeTabSalons") },
+            { key: "retailer", label: t("saeTabRetailers") },
+          ]}
+          value={retailerOn ? "retailer" : "salon"}
+          onChange={selectSeller}
+          style={styles.sellerTabs}
+        />
+      ) : null}
       <CategoryChips
         categories={categories}
         // A1 ignores category / filter: show "All" while the affiliate grid is on
@@ -527,8 +675,9 @@ export default function MarketplaceCatalogScreen() {
       <FilterPills
         selected={affiliateOn ? null : filter}
         onSelect={selectFilter}
+        only={retailerOn ? RETAILER_FILTERS : undefined}
       />
-      {affiliateAccess !== "hidden" ? (
+      {affiliateAccess !== "hidden" && !retailerOn ? (
         <MkAffiliateToggleCard
           value={affiliateSwitch}
           onValueChange={setAffiliateSwitch}
@@ -586,21 +735,25 @@ export default function MarketplaceCatalogScreen() {
 
   const renderEmpty = () => {
     if (affiliateOn) return renderAffiliateEmpty();
-    if (status === "loading") {
+    if (retailerOn ? retailerLoading : status === "loading") {
       return (
         <View style={styles.skeletonWrap}>
           <CatalogSkeletonGrid cardWidth={cardWidth} gap={GRID_GAP} />
         </View>
       );
     }
-    if (status === "error") {
+    if (retailerOn ? retailerList.error != null : status === "error") {
       return (
         <MarketplaceEmptyState
           icon="wifi-off"
           title={t("somethingWentWrong")}
           message={t("mpCatLoadError")}
           actionLabel={t("retry")}
-          onAction={() => void loadFirstPage("initial")}
+          onAction={() =>
+            void (retailerOn
+              ? retailerList.reload("initial")
+              : loadFirstPage("initial"))
+          }
         />
       );
     }
@@ -625,8 +778,8 @@ export default function MarketplaceCatalogScreen() {
   };
 
   const renderFooter = () => {
-    if (affiliateOn) {
-      return affiliateList.loadingMore ? (
+    if (affiliateOn || retailerOn) {
+      return (retailerOn ? retailerList : affiliateList).loadingMore ? (
         <View style={styles.footer}>
           <ActivityIndicator color={theme.darkGreen} />
         </View>
@@ -673,6 +826,7 @@ export default function MarketplaceCatalogScreen() {
         <CatalogSearchBox
           value={searchText}
           onChangeText={setSearchText}
+          placeholder={retailerOn ? t("saeSearchPlaceholder") : undefined}
           onClear={() => {
             setSearchText("");
             setSearch("");
@@ -696,13 +850,29 @@ export default function MarketplaceCatalogScreen() {
           { paddingBottom: moderateHeightScale(32) + insets.bottom },
         ]}
         onEndReached={() =>
-          void (affiliateOn ? affiliateList.loadMore() : loadNextPage())
+          void (retailerOn
+            ? retailerList.loadMore()
+            : affiliateOn
+              ? affiliateList.loadMore()
+              : loadNextPage())
         }
         onEndReachedThreshold={0.5}
         refreshControl={
           <RefreshControl
-            refreshing={affiliateOn ? affiliateList.refreshing : refreshing}
-            onRefresh={affiliateOn ? onAffiliateRefresh : onRefresh}
+            refreshing={
+              retailerOn
+                ? retailerList.refreshing
+                : affiliateOn
+                  ? affiliateList.refreshing
+                  : refreshing
+            }
+            onRefresh={
+              retailerOn
+                ? onRetailerRefresh
+                : affiliateOn
+                  ? onAffiliateRefresh
+                  : onRefresh
+            }
             tintColor={theme.darkGreen}
             colors={[theme.darkGreen]}
           />

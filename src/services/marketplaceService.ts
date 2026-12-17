@@ -93,7 +93,7 @@ export function subscribeToFavoriteChanges(
   };
 }
 
-function publishFavoriteChange(productId: string, isFavorite: boolean): void {
+export function publishFavoriteChange(productId: string, isFavorite: boolean): void {
   favoriteListeners.forEach((listener) => listener(productId, isFavorite));
 }
 

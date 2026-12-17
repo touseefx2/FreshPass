@@ -316,6 +316,13 @@ const createStyles = (theme: Theme) =>
       fontFamily: fonts.fontMedium,
       color: theme.selectCard,
     },
+    reviewNote: {
+      marginTop: moderateHeightScale(4),
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontMedium,
+      color: theme.red,
+      lineHeight: fontSize.size12 * 1.35,
+    },
     iconActions: {
       flexDirection: "row",
       alignItems: "center",
@@ -415,7 +422,7 @@ const createStyles = (theme: Theme) =>
     footerLoader: { paddingVertical: moderateHeightScale(16) },
   });
 
-type StatusFilter = "all" | "draft" | "published" | "removed";
+type StatusFilter = "all" | "draft" | "in_review" | "published" | "removed";
 
 const GEN_POLL_MS = 8000;
 
@@ -671,7 +678,7 @@ export default function MediaLibraryMyReelsTab({
     async (reel: OwnerReel) => {
       try {
         const updated =
-          reel.status === "published"
+          reel.status === "published" || reel.status === "in_review"
             ? await unpublishReel(reel.id)
             : await publishReel(reel.id);
         setReels((prev) =>
@@ -681,7 +688,9 @@ export default function MediaLibraryMyReelsTab({
           t("success"),
           updated.status === "published"
             ? t("reelPublished")
-            : t("reelUnpublished"),
+            : updated.status === "in_review"
+              ? t("saeReelSentForReview")
+              : t("reelUnpublished"),
           "success",
           2500,
         );
@@ -698,7 +707,17 @@ export default function MediaLibraryMyReelsTab({
     [fetchSummary, showBanner, t],
   );
 
-  const filters: StatusFilter[] = ["all", "draft", "published", "removed"];
+  // "In review" only exists for retailer product reels (Shop & Earn): the tab
+  // shows once this pro has one, others keep the four tabs
+  const [hasRetailerReel, setHasRetailerReel] = useState(false);
+  useEffect(() => {
+    if (reels.some((r) => r.retailer_product_id != null)) {
+      setHasRetailerReel(true);
+    }
+  }, [reels]);
+  const filters: StatusFilter[] = hasRetailerReel
+    ? ["all", "draft", "in_review", "published", "removed"]
+    : ["all", "draft", "published", "removed"];
 
   const openReelMoreMenu = useCallback(
     (item: OwnerReel, openPreview: () => void) => {
@@ -706,10 +725,17 @@ export default function MediaLibraryMyReelsTab({
       const canChange = canChangeReel(item, userRole);
       const canEdit = canChange && item.status !== "removed";
       const canToggle =
-        canChange && (item.status === "draft" || item.status === "published");
+        canChange &&
+        (item.status === "draft" ||
+          item.status === "published" ||
+          item.status === "in_review");
       const canStats = item.status === "published";
       const toggleLabel =
-        item.status === "published" ? t("unpublish") : t("publish");
+        item.status === "published"
+          ? t("unpublish")
+          : item.status === "in_review"
+            ? t("saeTakeOutOfReview")
+            : t("publish");
 
       const run = (action: string) => {
         if (action === "view") openPreview();
@@ -848,7 +874,7 @@ export default function MediaLibraryMyReelsTab({
       };
 
       const statusBadgeStyle =
-        item.status === "draft"
+        item.status === "draft" || item.status === "in_review"
           ? styles.statusBadgeDraft
           : item.status === "removed"
             ? styles.statusBadgeRemoved
@@ -904,7 +930,11 @@ export default function MediaLibraryMyReelsTab({
             ) : null}
             {!isGenerating && !isGenFailed ? (
               <View style={[styles.statusBadge, statusBadgeStyle]}>
-                <Text style={styles.statusBadgeText}>{item.status}</Text>
+                <Text style={styles.statusBadgeText}>
+                  {item.status === "in_review"
+                    ? t("saeStatusInReview")
+                    : item.status}
+                </Text>
               </View>
             ) : null}
           </TouchableOpacity>
@@ -936,6 +966,27 @@ export default function MediaLibraryMyReelsTab({
                   </Text>
                 </View>
               )}
+              {!!item.retailer_product && (
+                <View style={styles.promoIndicator}>
+                  <MaterialIcons
+                    name="shopping-bag"
+                    size={moderateWidthScale(11)}
+                    color={theme.selectCard}
+                  />
+                  <Text style={styles.promoIndicatorText} numberOfLines={1}>
+                    {item.retailer_product.name}
+                  </Text>
+                </View>
+              )}
+              {/* FreshPass's note after a review / take-down, or why a live
+                  product reel isn't showing right now */}
+              {item.status === "draft" && item.review?.note ? (
+                <Text style={styles.reviewNote}>{item.review.note}</Text>
+              ) : item.status === "published" && item.review?.hidden_reason ? (
+                <Text style={styles.reviewNote}>
+                  {item.review.hidden_reason}
+                </Text>
+              ) : null}
             </View>
 
             <View style={styles.iconActions}>
@@ -1171,7 +1222,7 @@ export default function MediaLibraryMyReelsTab({
                 style={[styles.filterSegText, active && styles.filterSegTextActive]}
                 numberOfLines={1}
               >
-                {t(key)}
+                {key === "in_review" ? t("saeStatusInReview") : t(key)}
               </Text>
               {active && <View style={styles.filterIndicator} />}
             </TouchableOpacity>

@@ -37,10 +37,28 @@ import {
 import { isRequestCanceled } from "@/src/services/api";
 import Logger from "@/src/services/logger";
 import type { ShopProduct } from "@/src/types/shopProduct";
+import { SegmentTabs } from "@/src/components/ambassador/parts";
+import { usePagedList } from "@/src/components/affiliate/usePagedList";
+import RetailProductCard from "@/src/components/shopEarn/RetailProductCard";
+import {
+  fetchFavoriteRetailerProducts,
+  retailerFavoriteKey,
+} from "@/src/services/shopEarnService";
+import type { RetailerProduct } from "@/src/types/shopEarn";
 
 const PAGE_SIZE = 20;
 const GUTTER = moderateWidthScale(20);
 const GAP = moderateWidthScale(14);
+
+const retailerKey = (p: RetailerProduct) => p.id;
+
+async function fetchSavedRetailerPage(page: number) {
+  const { products, meta } = await fetchFavoriteRetailerProducts({
+    page,
+    perPage: PAGE_SIZE,
+  });
+  return { items: products, lastPage: meta.last_page, total: meta.total };
+}
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
@@ -51,6 +69,10 @@ const createStyles = (theme: Theme) =>
     listContent: {
       paddingHorizontal: GUTTER,
       paddingTop: moderateHeightScale(16),
+    },
+    sellerTabs: {
+      marginHorizontal: GUTTER,
+      marginTop: moderateHeightScale(14),
     },
     emptyContent: {
       flexGrow: 1,
@@ -209,13 +231,130 @@ export default function SavedProductsScreen() {
     [addToCart, addingId, cardWidth, router],
   );
 
-  const header = (
-    <StackHeader
-      title={t("mpSavedTitle")}
-      showLine={false}
-      rightIcon={<CartIconButton color={theme.white} />}
-    />
+  // ── Saved retailer products (Shop & Earn) ───────────────────────
+  // A separate list with its own ids; the tabs show once it has something
+  const retailerList = usePagedList({
+    fetchPage: fetchSavedRetailerPage,
+    getKey: retailerKey,
+    logLabel: "Saved retailer products",
+  });
+  const [retailerTab, setRetailerTab] = useState(false);
+  const showTabs = retailerTab || retailerList.items.length > 0;
+
+  const setRetailerItems = retailerList.setItems;
+  useEffect(
+    () =>
+      subscribeToFavoriteChanges((key, isFavorite) => {
+        if (isFavorite) return;
+        setRetailerItems((prev) =>
+          prev.filter((p) => retailerFavoriteKey(p.id) !== key),
+        );
+      }),
+    [setRetailerItems],
   );
+
+  const renderRetailerItem = useCallback(
+    ({ item }: { item: RetailerProduct }) => (
+      <RetailProductCard
+        id={item.id}
+        name={item.name}
+        brand={item.retailer.name}
+        image={item.imageUri}
+        price={item.price}
+        priceCheckedAt={item.priceCheckedAt}
+        width={cardWidth}
+        favorite={item.isFavorite}
+        onPress={() =>
+          // Saved products belong to no pro: no promotion is sent
+          router.push({
+            pathname: "/(main)/marketplace/retailerProduct",
+            params: { productId: String(item.id) },
+          } as any)
+        }
+      />
+    ),
+    [cardWidth, router],
+  );
+
+  const header = (
+    <View>
+      <StackHeader
+        title={t("mpSavedTitle")}
+        showLine={false}
+        rightIcon={<CartIconButton color={theme.white} />}
+      />
+      {showTabs ? (
+        <SegmentTabs
+          tabs={[
+            { key: "salon", label: t("saeTabSalons") },
+            { key: "retailer", label: t("saeTabRetailers") },
+          ]}
+          value={retailerTab ? "retailer" : "salon"}
+          onChange={(key) => setRetailerTab(key === "retailer")}
+          style={styles.sellerTabs}
+        />
+      ) : null}
+    </View>
+  );
+
+  if (retailerTab) {
+    return (
+      <View style={styles.container}>
+        {header}
+        <FlatList
+          data={retailerList.items}
+          keyExtractor={(item) => String(item.id)}
+          numColumns={2}
+          columnWrapperStyle={styles.row}
+          renderItem={renderRetailerItem}
+          ListEmptyComponent={
+            retailerList.error ? (
+              <MarketplaceEmptyState
+                icon="wifi-off"
+                title={t("mpSavedLoadError")}
+                actionLabel={t("retry")}
+                onAction={() => void retailerList.reload("initial")}
+              />
+            ) : retailerList.loaded ? (
+              <MarketplaceEmptyState
+                icon="heart-outline"
+                title={t("mpSavedEmptyTitle")}
+                message={t("mpSavedEmptyMessage")}
+                actionLabel={t("mpSavedBrowse")}
+                onAction={browse}
+              />
+            ) : (
+              <ActivityIndicator size="large" color={theme.darkGreen} />
+            )
+          }
+          ListFooterComponent={
+            retailerList.loadingMore ? (
+              <ActivityIndicator
+                style={styles.footerLoader}
+                color={theme.darkGreen}
+              />
+            ) : null
+          }
+          contentContainerStyle={[
+            styles.listContent,
+            retailerList.items.length === 0 && styles.emptyContent,
+            { paddingBottom: insets.bottom + moderateHeightScale(24) },
+          ]}
+          onEndReached={() => void retailerList.loadMore()}
+          onEndReachedThreshold={0.4}
+          refreshControl={
+            <RefreshControl
+              refreshing={retailerList.refreshing}
+              onRefresh={() => void retailerList.reload("refresh")}
+              tintColor={theme.darkGreen}
+              colors={[theme.darkGreen]}
+            />
+          }
+          showsVerticalScrollIndicator={false}
+        />
+      </View>
+    );
+  }
 
   if (loading && !loadedOnce.current) {
     return (

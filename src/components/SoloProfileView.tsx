@@ -22,6 +22,7 @@ import AppImage from "@/src/components/AppImage";
 import AppVersionLabel from "@/src/components/AppVersionLabel";
 import {
   ManagementTileGrid,
+  useShopEarnTiles,
   type ManagementTile,
   type ManagementTileKey,
 } from "@/src/components/BusinessManagementGrid";
@@ -198,6 +199,7 @@ export default function SoloProfileView({
   const router = useRouter();
   // Affiliate tools only while the admin switch is on (QA guide Part 1)
   const affiliateCommerceOn = useAffiliateCommerceEnabled();
+  const shopEarnTiles = useShopEarnTiles();
   const { colors } = useTheme();
   const theme = colors as Theme;
   const styles = useMemo(() => createStyles(theme), [theme]);
@@ -276,6 +278,7 @@ export default function SoloProfileView({
     { ...soloTile("mediaLibrary"), title: t("myReels") },
     soloTile("aiTools"),
     soloTile("leaveRequest"),
+    ...shopEarnTiles,
   ];
   const ownerTiles: ManagementTile[] = [
     soloTile("barberProfile"),
@@ -332,6 +335,7 @@ export default function SoloProfileView({
           },
         ]
       : []),
+    ...shopEarnTiles,
     soloTile("mediaLibrary"),
     soloTile("aiTools"),
   ];

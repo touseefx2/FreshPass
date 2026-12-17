@@ -113,6 +113,11 @@ import type {
 } from "@/src/types/reels";
 import { resolveApiImageUrl } from "@/src/utils/media";
 import { isReelClassOpen } from "@/src/utils/masterClassHelpers";
+import {
+  normalizeReelRetailerProduct,
+  ownerReelRetailerProduct,
+} from "@/src/services/shopEarnService";
+import { shopEarnMoney } from "@/src/components/shopEarn/shopEarnParts";
 import { subscribeToClassUnavailable } from "@/src/services/masterClassService";
 import {
   clearPendingReelTryOn,
@@ -208,6 +213,12 @@ function mapOwnerReelToFeedReel(
     featured_member: owner.featured_member ?? null,
     posted_by_member: owner.posted_by_member ?? false,
     affiliate_code: owner.affiliate_code ?? null,
+    retailer_product: ownerReelRetailerProduct(
+      owner.retailer_product,
+      owner.review,
+    ),
+    // Retailer product reels can't be shared outside FreshPass
+    ...(owner.retailer_product_id != null && { share_url: null }),
   };
 }
 
@@ -768,6 +779,16 @@ const createStyles = (theme: Theme) =>
       fontSize: fontSize.size12,
       fontFamily: fonts.fontBold,
       color: theme.white,
+    },
+    retailerDisclosure: {
+      marginBottom: moderateHeightScale(8),
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontMedium,
+      color: theme.white,
+      lineHeight: fontSize.size12 * 1.4,
+      textShadowColor: "rgba(0, 0, 0, 0.6)",
+      textShadowOffset: { width: 0, height: 1 },
+      textShadowRadius: 4,
     },
     productOnReelPill: {
       flexDirection: "row",
@@ -1830,6 +1851,13 @@ function ReelFeedItemBase({
   const featuredMemberName = reel.featured_member?.name?.trim() || "";
   const featuredMemberUsername = reel.featured_member?.username?.trim() || "";
   const shopProduct = reel.product ?? null;
+  // Shop & Earn: a retailer's product, bought on the retailer's own site
+  const retailerItem = useMemo(
+    () => normalizeReelRetailerProduct(reel.retailer_product),
+    [reel.retailer_product],
+  );
+  // The server sends null when a reel can't be shared (retailer products)
+  const canShare = reel.share_url !== null;
   // Closed classes (started / unpublished, or 404 when opened) hide their card
   const showReelClass =
     !classUnavailable && isReelClassOpen(reel.master_class);
@@ -2132,7 +2160,7 @@ function ReelFeedItemBase({
             {formatCount(reel.stats?.comments ?? 0)}
           </Text>
         </TouchableOpacity>
-        {!freshyLook ? (
+        {!freshyLook && canShare ? (
         <TouchableOpacity style={styles.sideBtn} ph-label="reel_share" onPress={() => onShare(reel)}>
           <View style={styles.sideIconWrap}>
             <MaterialIcons
@@ -2521,6 +2549,105 @@ function ReelFeedItemBase({
                   color={theme.black}
                 />
               </TouchableOpacity>
+            ) : null}
+          </View>
+        ) : null}
+
+        {retailerItem ? (
+          <View style={styles.productCardWrap}>
+            {/* Commission notice: on the reel itself, word for word. Stays
+                when the product card is closed. */}
+            {retailerItem.disclosure ? (
+              <Text style={styles.retailerDisclosure}>
+                {retailerItem.disclosure}
+              </Text>
+            ) : null}
+            {showAsOwner || !productDismissed ? (
+              <View>
+                <View style={styles.productCard}>
+                  <View style={styles.productThumb}>
+                    {retailerItem.product.imageUri ? (
+                      <AppImage
+                        uri={retailerItem.product.imageUri}
+                        style={{ width: "100%", height: "100%" }}
+                        resizeMode="cover"
+                      />
+                    ) : (
+                      <MaterialIcons
+                        name="shopping-bag"
+                        size={moderateWidthScale(24)}
+                        color={theme.black}
+                      />
+                    )}
+                  </View>
+                  <View style={styles.productBody}>
+                    {retailerItem.product.retailer.name ? (
+                      <Text style={styles.productDesc} numberOfLines={1}>
+                        {retailerItem.product.retailer.name}
+                      </Text>
+                    ) : null}
+                    <Text style={styles.productTitle} numberOfLines={2}>
+                      {retailerItem.product.name}
+                    </Text>
+                    {retailerItem.product.price != null ? (
+                      <Text style={styles.productPrice}>
+                        {shopEarnMoney(retailerItem.product.price)}
+                      </Text>
+                    ) : null}
+                  </View>
+                  {showAsOwner ? (
+                    <View style={styles.productOnReelPill}>
+                      <MaterialIcons
+                        name="link"
+                        size={moderateWidthScale(14)}
+                        color={theme.white}
+                      />
+                      <Text style={styles.productOnReelText}>
+                        {t("productOnReel")}
+                      </Text>
+                    </View>
+                  ) : (
+                    <TouchableOpacity
+                      style={styles.shopBtn}
+                      activeOpacity={0.85}
+                      ph-label="reel_open_retailer_product"
+                      onPress={() =>
+                        router.push({
+                          pathname: "/(main)/marketplace/retailerProduct",
+                          params: {
+                            productId: String(retailerItem.product.id),
+                            ...(retailerItem.promotion_id != null && {
+                              promotionId: String(retailerItem.promotion_id),
+                            }),
+                          },
+                        } as any)
+                      }
+                    >
+                      <MaterialIcons
+                        name="shopping-bag"
+                        size={moderateWidthScale(14)}
+                        color={theme.white}
+                      />
+                      <Text style={styles.shopBtnText}>{t("shopNow")}</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+                {showAsCustomer ? (
+                  <TouchableOpacity
+                    style={styles.productClose}
+                    activeOpacity={0.8}
+                    hitSlop={10}
+                    onPress={() => onDismissProduct?.(reel.id)}
+                    accessibilityLabel={t("close")}
+                  >
+                    <MaterialIcons
+                      name="close"
+                      size={moderateWidthScale(16)}
+                      color={theme.black}
+                    />
+                  </TouchableOpacity>
+                ) : null}
+              </View>
             ) : null}
           </View>
         ) : null}
@@ -4349,9 +4476,16 @@ export default function ReelsFeedScreen() {
     if (!firstReelId || publishing) return;
     setPublishing(true);
     try {
-      await publishReel(firstReelId);
-      setPreviewStatus("published");
-      showBanner(t("success"), t("reelPublished"), "success", 2500);
+      const published = await publishReel(firstReelId);
+      setPreviewStatus(published.status ?? "published");
+      showBanner(
+        t("success"),
+        published.status === "in_review"
+          ? t("saeReelSentForReview")
+          : t("reelPublished"),
+        "success",
+        2500,
+      );
       router.back();
     } catch (error: any) {
       Logger.error("Failed to publish reel from preview:", error);

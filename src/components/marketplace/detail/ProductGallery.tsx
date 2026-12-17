@@ -27,7 +27,10 @@ type Props = {
   productId: string;
   productName: string;
   isFavorite: boolean;
-  onShare: () => void;
+  /** Left out = no share button (retailer products can't be shared). */
+  onShare?: () => void;
+  /** Retailer product (Shop & Earn): the heart saves to its own list. */
+  retailer?: boolean;
 };
 
 const DISC = widthScale(36);
@@ -102,6 +105,7 @@ export default function ProductGallery({
   productName,
   isFavorite,
   onShare,
+  retailer = false,
 }: Props) {
   const { colors } = useTheme();
   const theme = colors as Theme;
@@ -190,6 +194,7 @@ export default function ProductGallery({
         )}
 
         <View style={styles.actions}>
+          {onShare ? (
           <TouchableOpacity
             activeOpacity={0.7}
             onPress={onShare}
@@ -204,8 +209,10 @@ export default function ProductGallery({
               color={theme.darkGreen}
             />
           </TouchableOpacity>
+          ) : null}
           <FavoriteHeartButton
             productId={productId}
+            retailer={retailer}
             isFavorite={isFavorite}
             variant="overlay"
           />
