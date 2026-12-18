@@ -395,26 +395,6 @@ export async function fetchShopEarnPromotions(params: {
   };
 }
 
-/** Posts a new recommendation, or changes the one given by `promotionId`. */
-export async function saveRecommendation(params: {
-  productId: number | string;
-  promotionId?: number | null;
-  note: string;
-}): Promise<ShopEarnPromotion> {
-  const note = params.note.trim();
-  const response =
-    params.promotionId != null
-      ? await ApiService.put<ApiEnvelope<unknown>>(
-          shopEarnEndpoints.promotion(params.promotionId),
-          { note },
-        )
-      : await ApiService.post<ApiEnvelope<unknown>>(
-          shopEarnEndpoints.promotion(),
-          { product_id: Number(params.productId), note },
-        );
-  return normalizePromotion(unwrap(response).promotion);
-}
-
 export async function withdrawPromotion(
   id: number | string,
 ): Promise<ShopEarnPromotion> {

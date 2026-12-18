@@ -15,6 +15,8 @@ export type NotificationPreferences = {
   biz_reel_likes: boolean;
   biz_reel_comments: boolean;
   biz_reel_bookings: boolean;
+  /** Weekly "post a Reel" reminder: owner, Solo and staff */
+  biz_reel_reminders: boolean;
   biz_orders: boolean;
   biz_low_stock: boolean;
   biz_job_applications: boolean;
@@ -48,6 +50,7 @@ const DEFAULTS: NotificationPreferences = {
   biz_reel_likes: true,
   biz_reel_comments: true,
   biz_reel_bookings: true,
+  biz_reel_reminders: true,
   biz_orders: true,
   biz_low_stock: true,
   biz_job_applications: true,
@@ -79,6 +82,7 @@ function normalize(
     biz_reel_likes: raw?.biz_reel_likes ?? DEFAULTS.biz_reel_likes,
     biz_reel_comments: raw?.biz_reel_comments ?? DEFAULTS.biz_reel_comments,
     biz_reel_bookings: raw?.biz_reel_bookings ?? DEFAULTS.biz_reel_bookings,
+    biz_reel_reminders: raw?.biz_reel_reminders ?? DEFAULTS.biz_reel_reminders,
     biz_orders: raw?.biz_orders ?? DEFAULTS.biz_orders,
     biz_low_stock: raw?.biz_low_stock ?? DEFAULTS.biz_low_stock,
     biz_job_applications:

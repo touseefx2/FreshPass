@@ -232,6 +232,7 @@ const STAFF_MENU_ITEMS: MenuItem[] = [
     labelKey: "createReel",
     icon: "movie-open-outline",
     iconSet: "community",
+    highlighted: true,
   },
 ];
 
@@ -352,12 +353,15 @@ type BusinessCreateMediaMenuProps = {
   onClose: () => void;
   /** Exact tab bar height from dashboard layout — keeps blur flush with tab top. */
   tabBarHeight: number;
+  /** Open straight on "Create a Reel" (weekly reel reminder tap). */
+  startAtReelPicker?: boolean;
 };
 
 export default function BusinessCreateMediaMenu({
   visible,
   onClose,
   tabBarHeight,
+  startAtReelPicker = false,
 }: BusinessCreateMediaMenuProps) {
   const { colors } = useTheme();
   const theme = colors as Theme;
@@ -481,6 +485,10 @@ export default function BusinessCreateMediaMenu({
     setReelPickerVisible(true);
   }, [businessStatus, userRole, closeAll, dispatch]);
 
+  useEffect(() => {
+    if (visible && startAtReelPicker) openReelPicker();
+  }, [visible, startAtReelPicker, openReelPicker]);
+
   /**
    * AI Reels → template gallery on the Video tab. Both reel screens behind
    * it check the monthly limit.
@@ -575,7 +583,7 @@ export default function BusinessCreateMediaMenu({
     return null;
   }
 
-  const showSpeedDial = visible && !reelPickerVisible;
+  const showSpeedDial = visible && !reelPickerVisible && !startAtReelPicker;
 
   return (
     <>

@@ -8,7 +8,6 @@ import {
   Text,
   View,
 } from "react-native";
-import { useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTheme } from "@/src/hooks/hooks";
@@ -106,10 +105,12 @@ const createStyles = (theme: Theme) =>
     },
   });
 
-/** Every recommendation and product Reel of this pro, newest first. */
+/**
+ * Every product Reel of this pro, newest first. Old written recommendations
+ * still show and can be taken down, but no longer edited (client 12-18).
+ */
 export default function MyPromotionsTab() {
   const { t } = useTranslation();
-  const router = useRouter();
   const { colors } = useTheme();
   const theme = colors as Theme;
   const styles = useMemo(() => createStyles(theme), [theme]);
@@ -213,6 +214,7 @@ export default function MyPromotionsTab() {
         </View>
         <ProductRow
           image={item.reel?.thumbnail_url ?? item.product.image}
+          imageFit={item.reel?.thumbnail_url ? "cover" : "contain"}
           brand={item.product.brand}
           name={item.product.name}
         />
@@ -243,39 +245,18 @@ export default function MyPromotionsTab() {
         {posted ? (
           <Text style={styles.date}>{t("saePostedOn", { date: posted })}</Text>
         ) : null}
-        {item.can_edit || item.can_withdraw ? (
+        {item.can_withdraw ? (
           <View style={styles.actions}>
-            {item.can_withdraw ? (
-              <FlowButton
-                variant="outline"
-                compact
-                singleLine
-                label={t("saeWithdraw")}
-                onPress={() => confirmWithdraw(item)}
-                loading={withdrawingId === item.id}
-                disabled={withdrawingId != null && withdrawingId !== item.id}
-                style={styles.action}
-              />
-            ) : null}
-            {item.can_edit ? (
-              <FlowButton
-                compact
-                singleLine
-                icon="edit"
-                label={t("edit")}
-                onPress={() =>
-                  router.push({
-                    pathname: "/(main)/shopEarn/recommend",
-                    params: {
-                      productId: String(item.product.id),
-                      promotionId: String(item.id),
-                    },
-                  } as any)
-                }
-                disabled={withdrawingId === item.id}
-                style={styles.action}
-              />
-            ) : null}
+            <FlowButton
+              variant="outline"
+              compact
+              singleLine
+              label={t("saeWithdraw")}
+              onPress={() => confirmWithdraw(item)}
+              loading={withdrawingId === item.id}
+              disabled={withdrawingId != null && withdrawingId !== item.id}
+              style={styles.action}
+            />
           </View>
         ) : null}
       </ShopEarnCard>

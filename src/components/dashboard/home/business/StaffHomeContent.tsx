@@ -21,6 +21,7 @@ import AwaitingOutcomeSection, {
 import PaymentsToConfirmSection from "../components/PaymentsToConfirmSection";
 import WelcomeSection from "../components/WelcomeSection";
 import StaffPausedCard from "./StaffPausedCard";
+import ShopEarnHomeBanner from "@/src/components/shopEarn/ShopEarnHomeBanner";
 import PeriodTabs from "./PeriodTabs";
 import DateRangeSheet from "./DateRangeSheet";
 import {
@@ -49,6 +50,9 @@ const styles = StyleSheet.create({
   },
   tight: {
     marginTop: moderateHeightScale(14),
+  },
+  banner: {
+    marginBottom: moderateHeightScale(14),
   },
 });
 
@@ -167,6 +171,10 @@ export default function StaffHomeContent({
       <WelcomeSection />
 
       <StaffPausedCard />
+
+      <View style={styles.gutter}>
+        <ShopEarnHomeBanner style={styles.banner} />
+      </View>
 
       <View style={styles.gutter}>
         <PeriodTabs

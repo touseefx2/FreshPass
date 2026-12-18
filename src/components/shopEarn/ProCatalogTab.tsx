@@ -6,6 +6,7 @@ import {
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
@@ -21,15 +22,11 @@ import { usePagedList } from "@/src/components/affiliate/usePagedList";
 import MarketplaceEmptyState from "@/src/components/marketplace/MarketplaceEmptyState";
 import CatalogSearchBox from "@/src/components/marketplace/catalog/CatalogSearchBox";
 import CategoryChips from "@/src/components/marketplace/catalog/CategoryChips";
-import FlowButton from "@/src/components/reelFlow/flowButton";
+import RetailProductCard from "@/src/components/shopEarn/RetailProductCard";
 import {
-  ProductRow,
-  ShopEarnCard,
   ShopEarnScreenState,
-  shopEarnDate,
   shopEarnErrorMessage,
   shopEarnErrorStatus,
-  shopEarnMoney,
 } from "@/src/components/shopEarn/shopEarnParts";
 import { useNotificationContext } from "@/src/contexts/NotificationContext";
 import Logger from "@/src/services/logger";
@@ -41,6 +38,7 @@ import type { ShopEarnProduct } from "@/src/types/shopEarn";
 const PER_PAGE = 20;
 const SEARCH_DEBOUNCE_MS = 350;
 const GUTTER = moderateWidthScale(16);
+const COLUMN_GAP = moderateWidthScale(12);
 
 const productKey = (p: ShopEarnProduct) => p.id;
 
@@ -66,9 +64,10 @@ const createStyles = (theme: Theme) =>
       fontFamily: fonts.fontRegular,
       color: theme.lightGreen,
     },
-    card: {
-      marginHorizontal: GUTTER,
+    row: {
+      paddingHorizontal: GUTTER,
       marginBottom: moderateHeightScale(14),
+      gap: COLUMN_GAP,
     },
     loading: {
       paddingVertical: moderateHeightScale(60),
@@ -86,6 +85,8 @@ export default function ProCatalogTab() {
   const theme = colors as Theme;
   const styles = useMemo(() => createStyles(theme), [theme]);
   const insets = useSafeAreaInsets();
+  const { width: windowWidth } = useWindowDimensions();
+  const cardWidth = Math.floor((windowWidth - GUTTER * 2 - COLUMN_GAP) / 2);
   const { showBanner } = useNotificationContext();
 
   const [searchText, setSearchText] = useState("");
@@ -178,40 +179,25 @@ export default function ProCatalogTab() {
       <FlatList
         data={list.items}
         keyExtractor={(item) => String(item.id)}
-        renderItem={({ item }) => {
-          const checked = shopEarnDate(item.price_checked_at);
-          return (
-            <ShopEarnCard tone="product" style={styles.card}>
-              <ProductRow
-                image={item.images[0]}
-                brand={item.brand}
-                name={item.name}
-                meta={
-                  item.price != null
-                    ? [
-                        shopEarnMoney(item.price),
-                        checked ? t("saePriceChecked", { date: checked }) : null,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")
-                    : null
-                }
-              />
-              <FlowButton
-                compact
-                singleLine
-                label={t("saeViewProduct")}
-                accessibilityHint={item.name}
-                onPress={() =>
-                  router.push({
-                    pathname: "/(main)/shopEarn/product",
-                    params: { id: String(item.id) },
-                  } as any)
-                }
-              />
-            </ShopEarnCard>
-          );
-        }}
+        numColumns={2}
+        columnWrapperStyle={styles.row}
+        renderItem={({ item }) => (
+          <RetailProductCard
+            id={item.id}
+            name={item.name}
+            brand={item.brand}
+            image={item.images[0] ?? null}
+            price={item.price}
+            priceCheckedAt={item.price_checked_at}
+            width={cardWidth}
+            onPress={() =>
+              router.push({
+                pathname: "/(main)/shopEarn/product",
+                params: { id: String(item.id) },
+              } as any)
+            }
+          />
+        )}
         ListHeaderComponent={
           <View style={styles.listHeader}>
             <CategoryChips

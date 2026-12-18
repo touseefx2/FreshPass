@@ -287,6 +287,11 @@ export default function NotificationSettingsScreen() {
     { key: "last_minute_openings", title: t("prefLastMinuteOpenings") },
   ];
 
+  const reelReminderPref: { key: BoolPrefKey; title: string } = {
+    key: "biz_reel_reminders",
+    title: t("prefBizReelReminders"),
+  };
+
   const bizPrefs: { key: BoolPrefKey; title: string }[] = [
     { key: "biz_new_follower", title: t("prefBizNewFollower") },
     { key: "biz_reel_comments", title: t("prefBizReelComments") },
@@ -295,6 +300,7 @@ export default function NotificationSettingsScreen() {
     { key: "biz_low_stock", title: t("prefBizLowStock") },
     { key: "biz_job_applications", title: t("prefBizJobApplications") },
     { key: "biz_reel_likes", title: t("prefBizReelLikes") },
+    reelReminderPref,
     // Ambassador & Affiliate program (pros): requests/commissions + challenge
     { key: "affiliate_updates", title: t("prefAffiliateUpdatesPro") },
     { key: "challenge_updates", title: t("prefChallengeUpdates") },
@@ -481,6 +487,15 @@ export default function NotificationSettingsScreen() {
                 />
               </View>,
             )}
+
+            {/* The only business alert staff can switch */}
+            {userRole === "staff" &&
+              renderSection(
+                t("prefSectionBusiness"),
+                "storefront",
+                theme.darkGreen,
+                renderToggleRows([reelReminderPref]),
+              )}
 
             {isBusiness
               ? renderSection(

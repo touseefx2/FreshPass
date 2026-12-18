@@ -155,6 +155,20 @@ const createStyles = (theme: Theme) =>
       color: theme.darkGreen,
       lineHeight: fontSize.size13 * 1.4,
     },
+    disclosureSubtle: {
+      alignItems: "center",
+      justifyContent: "center",
+      gap: moderateWidthScale(5),
+    },
+    disclosureSubtleText: {
+      flex: 0,
+      flexShrink: 1,
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontMedium,
+      color: theme.darkGreen,
+      lineHeight: fontSize.size13 * 1.35,
+      textAlign: "center",
+    },
     card: {
       borderRadius: moderateWidthScale(18),
       padding: moderateWidthScale(16),
@@ -204,12 +218,6 @@ const createStyles = (theme: Theme) =>
       fontSize: fontSize.size13,
       fontFamily: fonts.fontRegular,
       color: theme.lightGreen,
-    },
-    avatar: {
-      width: widthScale(40),
-      height: widthScale(40),
-      borderRadius: widthScale(20),
-      backgroundColor: theme.lightGreen07,
     },
     linkRow: {
       flexDirection: "row",
@@ -274,28 +282,44 @@ export function ShopEarnCard({
 }
 
 /**
- * Commission notice. The client gave the exact wording: shown whole, word for
- * word, in every app language. Never shorten or translate it.
+ * Commission notice, word for word from the server (never shortened or
+ * translated). `subtle` = the one small line customers see next to Buy
+ * (client 12-18: once per page, not loud).
  */
 export function DisclosureNote({
   text,
   boxed = false,
+  subtle = false,
   style,
 }: {
   text: string | null | undefined;
   boxed?: boolean;
+  subtle?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
   const { theme, styles } = useShopEarnStyles();
   if (!text) return null;
   return (
-    <View style={[styles.disclosure, boxed && styles.disclosureBox, style]}>
-      <MaterialIcons
-        name="info-outline"
-        size={moderateWidthScale(17)}
-        color={theme.orangeBrownText}
-      />
-      <Text style={styles.disclosureText}>{text}</Text>
+    <View
+      style={[
+        styles.disclosure,
+        boxed && styles.disclosureBox,
+        subtle && styles.disclosureSubtle,
+        style,
+      ]}
+    >
+      {subtle ? null : (
+        <MaterialIcons
+          name="info-outline"
+          size={moderateWidthScale(17)}
+          color={theme.orangeBrownText}
+        />
+      )}
+      <Text
+        style={[styles.disclosureText, subtle && styles.disclosureSubtleText]}
+      >
+        {text}
+      </Text>
     </View>
   );
 }
@@ -308,8 +332,11 @@ export function ProductRow({
   meta,
   right,
   style,
+  imageFit = "contain",
 }: {
   image: string | null | undefined;
+  /** "cover" for a reel thumbnail; a product photo is shown whole. */
+  imageFit?: "contain" | "cover";
   brand?: string | null;
   name: string;
   meta?: string | null;
@@ -319,7 +346,7 @@ export function ProductRow({
   const { styles } = useShopEarnStyles();
   return (
     <View style={[styles.row, style]}>
-      <AppImage uri={image} style={styles.thumb} contentFit="cover" />
+      <AppImage uri={image} style={styles.thumb} contentFit={imageFit} />
       <View style={styles.rowText}>
         {brand ? (
           <Text style={styles.brand} numberOfLines={1}>
@@ -332,35 +359,6 @@ export function ProductRow({
         {meta ? <Text style={styles.meta}>{meta}</Text> : null}
       </View>
       {right}
-    </View>
-  );
-}
-
-/** Pro's photo + name, with a small line above ("Recommended by"). */
-export function ProRow({
-  name,
-  imageUrl,
-  caption,
-}: {
-  name: string;
-  imageUrl: string | null | undefined;
-  caption?: string | null;
-}) {
-  const { styles } = useShopEarnStyles();
-  return (
-    <View style={styles.row}>
-      <AppImage
-        uri={imageUrl}
-        style={styles.avatar}
-        contentFit="cover"
-        iconSize={moderateWidthScale(18)}
-      />
-      <View style={styles.rowText}>
-        {caption ? <Text style={styles.meta}>{caption}</Text> : null}
-        <Text style={styles.name} numberOfLines={1}>
-          {name}
-        </Text>
-      </View>
     </View>
   );
 }

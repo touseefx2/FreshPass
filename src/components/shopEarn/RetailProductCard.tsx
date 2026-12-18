@@ -43,8 +43,11 @@ const createStyles = (theme: Theme) =>
       borderRadius: moderateWidthScale(16),
       overflow: "hidden",
     },
+    // Whole product always in view (client 12-18: a cropped photo may be
+    // rejected by the brand)
     imageWrap: {
-      backgroundColor: theme.surfaceRaised,
+      backgroundColor: theme.white,
+      padding: moderateWidthScale(8),
     },
     image: {
       width: "100%",
@@ -123,11 +126,11 @@ function RetailProductCard({
           .filter(Boolean)
           .join(", ")}
       >
-        <View style={[styles.imageWrap, { height: Math.round(width * 0.78) }]}>
+        <View style={[styles.imageWrap, { height: Math.round(width * 0.9) }]}>
           <AppImage
             uri={image}
             style={styles.image}
-            contentFit="cover"
+            contentFit="contain"
             recyclingKey={`retail-card-${id}`}
           />
         </View>
