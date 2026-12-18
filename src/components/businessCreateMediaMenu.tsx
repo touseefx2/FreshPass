@@ -232,6 +232,7 @@ const STAFF_MENU_ITEMS: MenuItem[] = [
     labelKey: "createReel",
     icon: "movie-open-outline",
     iconSet: "community",
+    highlighted: true,
   },
 ];
 
