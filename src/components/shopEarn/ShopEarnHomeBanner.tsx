@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React from "react";
 import {
   I18nManager,
   StyleSheet,
@@ -8,12 +8,10 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import { MaterialIcons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
+import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
-import { useTheme } from "@/src/hooks/hooks";
-import { Theme } from "@/src/theme/colors";
 import { fontSize, fonts } from "@/src/theme/fonts";
 import {
   moderateHeightScale,
@@ -22,57 +20,17 @@ import {
 } from "@/src/theme/dimensions";
 import { useShopEarnAccess } from "@/src/hooks/useShopEarnAccess";
 
-const createStyles = (theme: Theme) =>
-  StyleSheet.create({
-    // White like Orders above it, lifted a little more so it stands out
-    card: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: moderateWidthScale(12),
-      paddingVertical: moderateHeightScale(14),
-      paddingHorizontal: moderateWidthScale(14),
-      borderRadius: moderateWidthScale(16),
-      borderWidth: 1,
-      borderColor: theme.borderLight,
-      backgroundColor: theme.white,
-      shadowColor: theme.shadow,
-      shadowOffset: { width: 0, height: 5 },
-      shadowOpacity: 0.14,
-      shadowRadius: 10,
-      elevation: 5,
-    },
-    icon: {
-      width: widthScale(48),
-      height: widthScale(48),
-      borderRadius: widthScale(14),
-      alignItems: "center",
-      justifyContent: "center",
-    },
-    arrow: {
-      width: widthScale(32),
-      height: widthScale(32),
-      borderRadius: widthScale(16),
-      alignItems: "center",
-      justifyContent: "center",
-      backgroundColor: theme.darkGreen,
-    },
-    text: {
-      flex: 1,
-      minWidth: 0,
-      gap: moderateHeightScale(2),
-    },
-    title: {
-      fontSize: fontSize.size16,
-      fontFamily: fonts.fontBold,
-      color: theme.darkGreen,
-    },
-    subtitle: {
-      fontSize: fontSize.size13,
-      fontFamily: fonts.fontRegular,
-      color: theme.lightGreen,
-      lineHeight: fontSize.size13 * 1.35,
-    },
-  });
+// Same brand card colors as the Find Jobs banner (fixed in every theme)
+const C = {
+  bg: "#283618",
+  ring: "#3A4A1A",
+  cream: "#FBF3DA",
+  gold: "#F2CB5A",
+  goldDeep: "#D9A93A",
+  ink: "#283618",
+} as const;
+
+const MAX_FONT_SCALE = 1.2;
 
 /**
  * Pro home entry to the Affiliate Marketplace (client 12-18: "where do pros
@@ -86,9 +44,6 @@ export default function ShopEarnHomeBanner({
 }) {
   const { t } = useTranslation();
   const router = useRouter();
-  const { colors } = useTheme();
-  const theme = colors as Theme;
-  const styles = useMemo(() => createStyles(theme), [theme]);
   const { catalog } = useShopEarnAccess();
   if (!catalog) return null;
 
@@ -98,38 +53,112 @@ export default function ShopEarnHomeBanner({
   return (
     <TouchableOpacity
       style={[styles.card, style]}
-      activeOpacity={0.8}
+      activeOpacity={0.85}
       onPress={() => router.push("/(main)/shopEarn" as any)}
       accessibilityRole="button"
       accessibilityLabel={`${title}. ${subtitle}`}
     >
-      <LinearGradient
-        colors={[theme.buttonBack, theme.darkGreen]}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={styles.icon}
-      >
-        <MaterialIcons
-          name="storefront"
-          size={moderateWidthScale(26)}
-          color={theme.orangeBrown}
-        />
-      </LinearGradient>
-      <View style={styles.text}>
-        <Text style={styles.title} numberOfLines={1}>
-          {title}
-        </Text>
-        <Text style={styles.subtitle} numberOfLines={2}>
-          {subtitle}
-        </Text>
-      </View>
-      <View style={styles.arrow}>
-        <MaterialIcons
-          name={I18nManager.isRTL ? "arrow-back" : "arrow-forward"}
-          size={moderateWidthScale(18)}
-          color={theme.white}
-        />
+      <View style={styles.row}>
+        <View style={styles.textCol}>
+          <Text
+            style={styles.title}
+            numberOfLines={2}
+            maxFontSizeMultiplier={MAX_FONT_SCALE}
+          >
+            {title}
+          </Text>
+          <Text
+            style={styles.subtitle}
+            numberOfLines={2}
+            maxFontSizeMultiplier={MAX_FONT_SCALE}
+          >
+            {subtitle}
+          </Text>
+          <LinearGradient
+            colors={[C.gold, C.goldDeep]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.button}
+          >
+            <Text
+              style={styles.buttonText}
+              numberOfLines={1}
+              maxFontSizeMultiplier={MAX_FONT_SCALE}
+            >
+              {t("saeHomeBannerButton")}
+            </Text>
+            <MaterialCommunityIcons
+              name={I18nManager.isRTL ? "arrow-left" : "arrow-right"}
+              size={moderateWidthScale(16)}
+              color={C.ink}
+            />
+          </LinearGradient>
+        </View>
+        <View style={styles.badge} pointerEvents="none">
+          <MaterialCommunityIcons
+            name="storefront-outline"
+            size={moderateWidthScale(40)}
+            color={C.gold}
+          />
+        </View>
       </View>
     </TouchableOpacity>
   );
 }
+
+const styles = StyleSheet.create({
+  card: {
+    backgroundColor: C.bg,
+    borderRadius: moderateWidthScale(16),
+    overflow: "hidden",
+  },
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingVertical: moderateHeightScale(16),
+    paddingHorizontal: moderateWidthScale(16),
+    gap: moderateWidthScale(12),
+  },
+  textCol: {
+    flex: 1,
+    alignItems: "flex-start",
+  },
+  title: {
+    fontSize: fontSize.size18,
+    fontFamily: fonts.fontExtraBold,
+    color: C.cream,
+    lineHeight: fontSize.size18 * 1.2,
+    textAlign: "left",
+  },
+  subtitle: {
+    marginTop: moderateHeightScale(4),
+    fontSize: fontSize.size12,
+    fontFamily: fonts.fontMedium,
+    color: C.cream,
+    lineHeight: fontSize.size12 * 1.35,
+    textAlign: "left",
+  },
+  button: {
+    marginTop: moderateHeightScale(10),
+    flexDirection: "row",
+    alignItems: "center",
+    gap: moderateWidthScale(6),
+    paddingHorizontal: moderateWidthScale(16),
+    paddingVertical: moderateHeightScale(7),
+    borderRadius: moderateWidthScale(999),
+  },
+  buttonText: {
+    fontSize: fontSize.size14,
+    fontFamily: fonts.fontBold,
+    color: C.ink,
+  },
+  badge: {
+    width: widthScale(76),
+    height: widthScale(76),
+    borderRadius: widthScale(38),
+    borderWidth: 2,
+    borderColor: C.ring,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+});
