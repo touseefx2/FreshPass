@@ -34,6 +34,7 @@ import {
   signOutSuspendedAccount,
 } from "@/src/services/api";
 import { getUserMode } from "@/src/services/userModeService";
+import { requestCreateReelSheet } from "@/src/services/createReelRequest";
 import { requestAwaitingOutcomeScroll } from "@/src/services/homeScrollRequest";
 import { appointmentsEndpoints } from "@/src/services/endpoints";
 import { fetchSlotOfferDetail } from "@/src/services/slotOfferService";
@@ -89,6 +90,8 @@ export type NotificationSubType =
   | "business_reel_comment"
   | "business_reel_booking"
   | "business_reel_likes"
+  // Weekly "Get discovered on FreshPass" nudge (owner, Solo, staff; no reel_id)
+  | "business_reel_reminder"
   | "appointment_checkout_failed"
   | "order_shipped"
   | "order_shipping_details_updated"
@@ -388,7 +391,8 @@ async function openAwaitingOutcomes(fromInAppList?: boolean): Promise<void> {
  * - type "business" | "service" + model_id (customer role) → businessDetail
  * - type "follow" + sub_type follow_new_reel → reelsFeed; else → businessDetail
  * - type "business_follower" → follower's businessCustomerDetail (else Followers list)
- * - type "business_reel" + comment → reelsFeed+comments; booking → appointment; likes → reelStats
+ * - type "business_reel" + comment → reelsFeed+comments; booking → appointment; likes → reelStats;
+ *   weekly reminder → Home + "Create a Reel" sheet (same as + → Create Reel)
  * - type "order" + order_id / model_id (customer role) → shop order screen (every order_* subType)
  * - type "order" + order_id / model_id (business role: return policy seller pushes) → owner order screen
  * - type "business_order" (owner: new paid order / refunds / refund requests) → owner order screen
@@ -1758,6 +1762,18 @@ export function navigateFromNotificationData(
         Logger.log(
           "------>navigateFromNotificationData (business_reel_likes) -> reelStats",
           { reel_id: reelId },
+        );
+        return;
+      }
+    }
+
+    if (subType === "business_reel_reminder") {
+      const { userRole } = store.getState().user;
+      if (userRole === "business" || userRole === "staff") {
+        requestCreateReelSheet();
+        resetToDashboardHome();
+        Logger.log(
+          "------>navigateFromNotificationData (business_reel_reminder) -> Create a Reel sheet",
         );
         return;
       }

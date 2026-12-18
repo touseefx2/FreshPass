@@ -9,6 +9,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { useTheme } from "@/src/hooks/hooks";
@@ -23,30 +24,37 @@ import { useShopEarnAccess } from "@/src/hooks/useShopEarnAccess";
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
-    // Same white card as Orders above it
+    // White like Orders above it, lifted a little more so it stands out
     card: {
       flexDirection: "row",
       alignItems: "center",
       gap: moderateWidthScale(12),
-      paddingVertical: moderateHeightScale(12),
+      paddingVertical: moderateHeightScale(14),
       paddingHorizontal: moderateWidthScale(14),
-      borderRadius: moderateWidthScale(14),
+      borderRadius: moderateWidthScale(16),
       borderWidth: 1,
       borderColor: theme.borderLight,
       backgroundColor: theme.white,
       shadowColor: theme.shadow,
-      shadowOffset: { width: 0, height: 2 },
-      shadowOpacity: 0.06,
-      shadowRadius: 6,
-      elevation: 2,
+      shadowOffset: { width: 0, height: 5 },
+      shadowOpacity: 0.14,
+      shadowRadius: 10,
+      elevation: 5,
     },
     icon: {
-      width: widthScale(44),
-      height: widthScale(44),
-      borderRadius: widthScale(12),
+      width: widthScale(48),
+      height: widthScale(48),
+      borderRadius: widthScale(14),
       alignItems: "center",
       justifyContent: "center",
-      backgroundColor: theme.selectCard,
+    },
+    arrow: {
+      width: widthScale(32),
+      height: widthScale(32),
+      borderRadius: widthScale(16),
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: theme.darkGreen,
     },
     text: {
       flex: 1,
@@ -95,13 +103,18 @@ export default function ShopEarnHomeBanner({
       accessibilityRole="button"
       accessibilityLabel={`${title}. ${subtitle}`}
     >
-      <View style={styles.icon}>
+      <LinearGradient
+        colors={[theme.buttonBack, theme.darkGreen]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={styles.icon}
+      >
         <MaterialIcons
           name="storefront"
-          size={moderateWidthScale(24)}
-          color={theme.white}
+          size={moderateWidthScale(26)}
+          color={theme.orangeBrown}
         />
-      </View>
+      </LinearGradient>
       <View style={styles.text}>
         <Text style={styles.title} numberOfLines={1}>
           {title}
@@ -110,11 +123,13 @@ export default function ShopEarnHomeBanner({
           {subtitle}
         </Text>
       </View>
-      <MaterialIcons
-        name={I18nManager.isRTL ? "chevron-left" : "chevron-right"}
-        size={moderateWidthScale(24)}
-        color={theme.darkGreen}
-      />
+      <View style={styles.arrow}>
+        <MaterialIcons
+          name={I18nManager.isRTL ? "arrow-back" : "arrow-forward"}
+          size={moderateWidthScale(18)}
+          color={theme.white}
+        />
+      </View>
     </TouchableOpacity>
   );
 }

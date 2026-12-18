@@ -668,6 +668,7 @@
   "prefBizOrders": "Nuevos pedidos",
   "prefBizLowStock": "Alertas de stock bajo",
   "prefBizReelLikes": "Resumen diario de me gusta",
+  "prefBizReelReminders": "Recordatorio semanal de reels",
   "failedToLoadNotificationPrefs": "No se pudieron cargar las preferencias de notificación.",
   "failedToUpdateNotificationPrefs": "No se pudieron actualizar las preferencias de notificación.",
   "forYouTab": "Para ti",

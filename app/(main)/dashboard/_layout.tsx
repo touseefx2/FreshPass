@@ -1,4 +1,5 @@
 import { Tabs, useSegments } from "expo-router";
+import { useIsFocused } from "@react-navigation/native";
 import { useTheme, useAppSelector, useAppDispatch } from "@/src/hooks/hooks";
 import { useMemo, useEffect, useState, useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
@@ -24,6 +25,11 @@ import { fontSize, fonts } from "@/src/theme/fonts";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import AiChatBot from "@/src/components/AiChatBot";
 import BusinessCreateMediaMenu from "@/src/components/businessCreateMediaMenu";
+import {
+  consumeCreateReelSheetRequest,
+  hasCreateReelSheetRequest,
+  subscribeToCreateReelSheet,
+} from "@/src/services/createReelRequest";
 import GoldFrame from "@/src/components/GoldFrame";
 import { useGoldFrames } from "@/src/hooks/useGoldFrames";
 import { markGoldTapped } from "@/src/utils/goldFrames";
@@ -51,6 +57,9 @@ import {
   pickUserModeDetails,
   type UserModeDetailsFields,
 } from "@/src/services/userModeService";
+
+/** Lets the jump to Home settle before the reel sheet opens */
+const REEL_SHEET_OPEN_DELAY_MS = 300;
 
 const CHAT_MESSAGE_SENT = ".message.sent";
 /** Broadcast after every mode switch, on any of the user's devices */
@@ -153,11 +162,44 @@ export default function DashboardLayout() {
   // Gold frame on + while something inside the menu isn't done yet
   const gold = useGoldFrames();
 
-  const closeCreateMenu = useCallback(() => setCreateMenuOpen(false), []);
-  const toggleCreateMenu = useCallback(
-    () => setCreateMenuOpen((open) => !open),
-    [],
+  const [startAtReelPicker, setStartAtReelPicker] = useState(false);
+  const isFocused = useIsFocused();
+  // The sheet's plan check needs the owner's status; staff have no plan
+  const reelSheetReady = useAppSelector(
+    (state) =>
+      state.user.userRole === "staff" ||
+      (state.user.userRole === "business" && !!state.user.businessStatus),
   );
+
+  const closeCreateMenu = useCallback(() => {
+    setCreateMenuOpen(false);
+    setStartAtReelPicker(false);
+  }, []);
+  const toggleCreateMenu = useCallback(() => {
+    setStartAtReelPicker(false);
+    setCreateMenuOpen((open) => !open);
+  }, []);
+
+  // Weekly reel reminder tapped → + menu opens on "Create a Reel"
+  useEffect(() => {
+    if (!isFocused || !reelSheetReady) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = () => {
+      if (!hasCreateReelSheetRequest()) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (!consumeCreateReelSheetRequest()) return;
+        setStartAtReelPicker(true);
+        setCreateMenuOpen(true);
+      }, REEL_SHEET_OPEN_DELAY_MS);
+    };
+    check();
+    const unsubscribe = subscribeToCreateReelSheet(check);
+    return () => {
+      clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [isFocused, reelSheetReady]);
 
   useEffect(() => {
     if (!isCustomer) return;
@@ -437,9 +479,9 @@ export default function DashboardLayout() {
 
   useEffect(() => {
     if (shouldHideAiChat && createMenuOpen) {
-      setCreateMenuOpen(false);
+      closeCreateMenu();
     }
-  }, [shouldHideAiChat, createMenuOpen]);
+  }, [shouldHideAiChat, createMenuOpen, closeCreateMenu]);
 
   return (
     <>
@@ -642,6 +684,7 @@ export default function DashboardLayout() {
           visible={createMenuOpen}
           onClose={closeCreateMenu}
           tabBarHeight={tabBarHeight}
+          startAtReelPicker={startAtReelPicker}
         />
       )}
       {/* Floating AI ChatBot Button */}

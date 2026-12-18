@@ -668,6 +668,7 @@
   "prefBizOrders": "新規注文",
   "prefBizLowStock": "在庫僅少アラート",
   "prefBizReelLikes": "いいねのデイリーまとめ",
+  "prefBizReelReminders": "リール投稿の週次リマインダー",
   "failedToLoadNotificationPrefs": "通知設定を読み込めませんでした。",
   "failedToUpdateNotificationPrefs": "通知設定を更新できませんでした。",
   "forYouTab": "おすすめ",

@@ -1037,6 +1037,7 @@
   "prefBizOrders": "New orders",
   "prefBizLowStock": "Low stock alerts",
   "prefBizReelLikes": "Daily likes digest",
+  "prefBizReelReminders": "Weekly reel reminder",
   "failedToLoadNotificationPrefs": "Failed to load notification preferences.",
   "failedToUpdateNotificationPrefs": "Failed to update notification preferences.",
   "forYouTab": "For You",

@@ -668,6 +668,7 @@
   "prefBizOrders": "طلبات جديدة",
   "prefBizLowStock": "تنبيهات انخفاض المخزون",
   "prefBizReelLikes": "ملخص الإعجابات اليومي",
+  "prefBizReelReminders": "تذكير أسبوعي بنشر ريلز",
   "failedToLoadNotificationPrefs": "تعذّر تحميل تفضيلات الإشعارات.",
   "failedToUpdateNotificationPrefs": "تعذّر تحديث تفضيلات الإشعارات.",
   "forYouTab": "لك",
