@@ -1365,6 +1365,55 @@ export const marketplaceEndpoints = {
   review: (id: string | number) => `/api/products/${id}/reviews`,
 };
 
+/**
+ * Shop & Earn, customer side: products sold by outside retailers. Their ids
+ * can equal salon product ids, so they never use /api/products/{id}.
+ */
+export const retailerProductEndpoints = {
+  list: (params?: Record<string, string | number | undefined>) =>
+    `/api/products${shopEarnQuery({ seller: "retailer", ...params })}`,
+  favorites: (params?: { page?: number; per_page?: number }) =>
+    `/api/products/favorites${shopEarnQuery({ seller: "retailer", ...params })}`,
+  detail: (id: string | number, promotionId?: number | null) =>
+    `/api/retailer-products/${id}${shopEarnQuery({ promotion_id: promotionId ?? undefined })}`,
+  /** POST at every Buy tap; the answer's url is used once. */
+  shop: (id: string | number) => `/api/retailer-products/${id}/shop`,
+  favorite: (id: string | number) => `/api/retailer-products/${id}/favorite`,
+};
+
+/** Shop & Earn, pro side (pilot pros, business mode). */
+export const shopEarnEndpoints = {
+  products: (params?: Record<string, string | number | undefined>) =>
+    `/api/shop-earn/products${shopEarnQuery(params)}`,
+  product: (id: string | number) => `/api/shop-earn/products/${id}`,
+  promotions: (params?: Record<string, string | number | undefined>) =>
+    `/api/shop-earn/promotions${shopEarnQuery(params)}`,
+  /** POST creates (no id), PUT changes a recommendation. */
+  promotion: (id?: string | number) =>
+    `/api/shop-earn/promotions${id != null ? `/${id}` : ""}`,
+  withdraw: (id: string | number) => `/api/shop-earn/promotions/${id}/withdraw`,
+  earnings: (params?: Record<string, string | number | undefined>) =>
+    `/api/shop-earn/earnings${shopEarnQuery(params)}`,
+  statements: (params?: { page?: number; per_page?: number }) =>
+    `/api/shop-earn/statements${shopEarnQuery(params)}`,
+  statement: (
+    id: string | number,
+    params?: { page?: number; per_page?: number },
+  ) => `/api/shop-earn/statements/${id}${shopEarnQuery(params)}`,
+};
+
+function shopEarnQuery(
+  params?: Record<string, string | number | undefined>,
+): string {
+  const q = new URLSearchParams();
+  Object.entries(params ?? {}).forEach(([key, value]) => {
+    if (value == null || value === "") return;
+    q.append(key, String(value));
+  });
+  const query = q.toString();
+  return query ? `?${query}` : "";
+}
+
 /** Account-saved Marketplace cart (signed-in customers only). */
 export const cartEndpoints = {
   cart: `/api/cart`,

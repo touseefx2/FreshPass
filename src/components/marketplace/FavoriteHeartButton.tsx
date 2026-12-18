@@ -16,11 +16,17 @@ import {
   setProductFavorite,
   subscribeToFavoriteChanges,
 } from "@/src/services/marketplaceService";
+import {
+  retailerFavoriteKey,
+  setRetailerFavorite,
+} from "@/src/services/shopEarnService";
 import { isRequestCanceled } from "@/src/services/api";
 
 type Props = {
   productId: string;
   isFavorite: boolean;
+  /** Retailer product (Shop & Earn): its own id space and save endpoint. */
+  retailer?: boolean;
   /** Called after the optimistic flip and again on rollback. */
   onChange?: (isFavorite: boolean) => void;
   /** overlay = white round disc on photos; plain = bare icon. */
@@ -61,6 +67,7 @@ const createStyles = (theme: Theme) =>
 export default function FavoriteHeartButton({
   productId,
   isFavorite,
+  retailer = false,
   onChange,
   variant = "overlay",
   style,
@@ -81,12 +88,13 @@ export default function FavoriteHeartButton({
     setOn(isFavorite);
   }, [isFavorite]);
 
+  const channelId = retailer ? retailerFavoriteKey(productId) : productId;
   useEffect(
     () =>
       subscribeToFavoriteChanges((id, value) => {
-        if (id === productId) setOn(value);
+        if (id === channelId) setOn(value);
       }),
-    [productId],
+    [channelId],
   );
 
   const handlePress = useCallback(async () => {
@@ -100,7 +108,8 @@ export default function FavoriteHeartButton({
     setOn(next);
     onChangeRef.current?.(next);
     try {
-      await setProductFavorite(productId, next);
+      if (retailer) await setRetailerFavorite(productId, next);
+      else await setProductFavorite(productId, next);
     } catch (err: any) {
       setOn(!next);
       onChangeRef.current?.(!next);
@@ -114,7 +123,7 @@ export default function FavoriteHeartButton({
     } finally {
       busy.current = false;
     }
-  }, [dispatch, isGuest, on, productId, showBanner, t]);
+  }, [dispatch, isGuest, on, productId, retailer, showBanner, t]);
 
   const overlay = variant === "overlay";
   const iconSize = overlay ? moderateWidthScale(20) : moderateWidthScale(26);

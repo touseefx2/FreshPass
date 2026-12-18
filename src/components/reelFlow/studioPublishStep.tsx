@@ -56,6 +56,12 @@ import ProductPickerSheet, {
 import ModalizeBottomSheet from "@/src/components/modalizeBottomSheet";
 import { listMine as listMyClasses } from "@/src/services/masterClassService";
 import type { MasterClass } from "@/src/types/masterClass";
+import { getProductReel } from "@/src/services/shopEarnService";
+import {
+  DisclosureNote,
+  ProductRow,
+  ShopEarnCard,
+} from "@/src/components/shopEarn/shopEarnParts";
 import { formatClassPrice } from "@/src/utils/masterClassHelpers";
 
 /** The finished video the studio hands to its Publish step. */
@@ -191,6 +197,12 @@ const createStyles = (theme: Theme) =>
       marginTop: moderateHeightScale(8),
     },
     successAction: { flex: 1 },
+    retailerHint: {
+      fontSize: fontSize.size14,
+      fontFamily: fonts.fontRegular,
+      color: theme.lightGreen,
+      lineHeight: fontSize.size14 * 1.4,
+    },
     attachToggleRow: {
       flexDirection: "row",
       gap: moderateWidthScale(8),
@@ -262,7 +274,10 @@ export default function StudioPublishStep({
   const businessStatus = useAppSelector((s) => s.user.businessStatus);
   const userRole = useAppSelector((s) => s.user.userRole);
   // Staff have no product inventory yet — hidden until the backend supports it
-  const canLinkProduct = userRole !== "staff";
+  // Shop & Earn "Make a product Reel": the product is already chosen, and the
+  // reel can't also carry a salon product or a class
+  const [retailerProduct] = useState(() => getProductReel());
+  const canLinkProduct = userRole !== "staff" && !retailerProduct;
   const userBusinessId = useAppSelector(
     (s) => s.user.business_id ?? s.user.businessStatus?.business_id ?? null,
   );
@@ -553,12 +568,14 @@ export default function StudioPublishStep({
     ...(attachmentType === "product" && productTag.trim() ? { product_tag: productTag.trim() } : {}),
     ...(attachmentType === "product" && selectedProductId != null ? { product_id: selectedProductId, master_class_id: null } : {}),
     ...(attachmentType === "class" && selectedClassId != null ? { master_class_id: selectedClassId, product_id: null } : {}),
+    ...(retailerProduct ? { retailer_product_id: retailerProduct.id } : {}),
     ...(publish ? { publish: true } : {}),
   });
 
   const errorMessage = (error: any, fallbackKey: string) =>
     (isLinkedProductError(error) ? t("linkedProductUnavailable") : null) ||
     error?.data?.errors?.enter_challenge_id?.[0] ||
+    error?.data?.errors?.retailer_product_id?.[0] ||
     error?.data?.errors?.reel?.[0] ||
     error?.data?.errors?.caption?.[0] ||
     error?.data?.errors?.media_asset_id?.[0] ||
@@ -592,7 +609,14 @@ export default function StudioPublishStep({
       if (challengeId != null) setChallengeResult({ entered: true });
       setPublishedReel(reel);
       onPublished();
-      showBanner(t("success"), t("reelPublished"), "success", 2500);
+      showBanner(
+        t("success"),
+        reel.status === "in_review"
+          ? t("saeReelSentForReview")
+          : t("reelPublished"),
+        "success",
+        2500,
+      );
     } catch (error: any) {
       if (controller.signal.aborted || isUploadCancelled(error)) return;
       Logger.error("Studio publish failed:", error);
@@ -707,12 +731,18 @@ export default function StudioPublishStep({
             <Text style={styles.successTitle} accessibilityRole="header">
               {challengeResult?.entered
                 ? t("wcPublishedEnteredTitle")
-                : t("flowPublishedTitle")}
+                : publishedReel.status === "in_review"
+                  ? t("saeSentForReviewTitle")
+                  : t("flowPublishedTitle")}
             </Text>
             <Text style={styles.successSub}>
               {challengeResult?.entered
                 ? t("wcPublishedEnteredText")
-                : t("flowPublishedSubtitle")}
+                : publishedReel.status === "in_review"
+                  ? t("saeReelInReviewText")
+                  : retailerProduct
+                    ? t("saeReelLiveText")
+                    : t("flowPublishedSubtitle")}
             </Text>
           </View>
           {reelCard}
@@ -734,7 +764,8 @@ export default function StudioPublishStep({
               style={styles.successAction}
               compact
             />
-            {shareUrl ? (
+            {/* Retailer product reels can't be shared outside FreshPass */}
+            {shareUrl && !retailerProduct ? (
               <FlowButton
                 variant="outline"
                 icon="ios-share"
@@ -810,6 +841,18 @@ export default function StudioPublishStep({
           <Text style={styles.creditNote}>
             {t("musicCreditAutoAdded", { credit: musicCreditText })}
           </Text>
+        ) : null}
+
+        {retailerProduct ? (
+          <ShopEarnCard tone="product">
+            <ProductRow
+              image={retailerProduct.images[0]}
+              brand={retailerProduct.brand}
+              name={retailerProduct.name}
+            />
+            <DisclosureNote text={retailerProduct.disclosure} />
+            <Text style={styles.retailerHint}>{t("saeReelDisclosureHint")}</Text>
+          </ShopEarnCard>
         ) : null}
 
         {canLinkProduct ? (
@@ -939,7 +982,9 @@ export default function StudioPublishStep({
           </View>
         ) : null}
 
-        <InfoNote icon="ios-share" text={t("flowShareAfterPublish")} />
+        {retailerProduct ? null : (
+          <InfoNote icon="ios-share" text={t("flowShareAfterPublish")} />
+        )}
       </KeyboardAwareScrollView>
 
       {!keyboardOpen || busy ? (

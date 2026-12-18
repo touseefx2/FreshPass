@@ -23,6 +23,11 @@ import {
   widthScale,
 } from "@/src/theme/dimensions";
 import StackHeader from "@/src/components/StackHeader";
+import { InfoNote } from "@/src/components/reelFlow/flowParts";
+import {
+  DisclosureNote,
+  ProductRow,
+} from "@/src/components/shopEarn/shopEarnParts";
 import { useNotificationContext } from "@/src/contexts/NotificationContext";
 import { ApiService } from "@/src/services/api";
 import { fetchMyProducts } from "@/src/services/productService";
@@ -545,6 +550,13 @@ export default function PublishReelScreen() {
   const [existing, setExisting] = useState<OwnerReel | null>(null);
   const [showCategoryPicker, setShowCategoryPicker] = useState(false);
   const [loadingCategories, setLoadingCategories] = useState(false);
+  // Shop & Earn product on this reel. Only a draft can take it off.
+  const [retailerRemoved, setRetailerRemoved] = useState(false);
+  const retailerProductId = existing?.retailer_product_id ?? null;
+  const retailerProduct =
+    retailerProductId != null && !retailerRemoved
+      ? (existing?.retailer_product ?? { id: retailerProductId, name: "" })
+      : null;
   const userPickedCategoryRef = useRef(false);
 
   useEffect(() => {
@@ -859,13 +871,19 @@ export default function PublishReelScreen() {
     ...(publish ? { publish: true } : {}),
   });
 
+  // Sent only when the pro took the retailer product off a draft
+  const retailerChange =
+    retailerProductId != null && retailerRemoved
+      ? { retailer_product_id: null }
+      : {};
+
   const handleSaveDraft = async () => {
     if (!validate() || isSubmitting) return;
     setSavingDraft(true);
     setUploadProgress(0);
     try {
       if (isEdit && reelId) {
-        await updateReel(reelId, {
+        const saved = await updateReel(reelId, {
           caption: caption.trim(),
           category_id: categoryId!,
           service_id: serviceId,
@@ -874,8 +892,16 @@ export default function PublishReelScreen() {
           product_tag: attachmentType === "product" ? (productTag.trim() || null) : null,
           product_id: attachmentType === "product" ? selectedProductId : null,
           master_class_id: attachmentType === "class" ? selectedClassId : null,
+          ...retailerChange,
         });
-        showBanner(t("success"), t("reelSaved"), "success", 2500);
+        showBanner(
+          t("success"),
+          saved.status === "in_review"
+            ? t("saeReelSentForReview")
+            : t("reelSaved"),
+          "success",
+          2500,
+        );
       } else {
         const mediaId = await ensureMediaAssetId();
         await createReel(buildCreatePayload(false, mediaId));
@@ -890,6 +916,7 @@ export default function PublishReelScreen() {
       // Monthly reel limit (12 per business, shared with staff) → 422 on `reel`
       const msg =
         (isLinkedProductError(error) ? t("linkedProductUnavailable") : null) ||
+        error?.data?.errors?.retailer_product_id?.[0] ||
         error?.data?.errors?.reel?.[0] ||
         error?.data?.errors?.caption?.[0] ||
         error?.data?.errors?.media_asset_id?.[0] ||
@@ -914,7 +941,7 @@ export default function PublishReelScreen() {
     setWaitingForReady(false);
     try {
       if (isEdit && reelId) {
-        await updateReel(reelId, {
+        let saved = await updateReel(reelId, {
           caption: caption.trim(),
           category_id: categoryId!,
           service_id: serviceId,
@@ -923,11 +950,23 @@ export default function PublishReelScreen() {
           product_tag: attachmentType === "product" ? (productTag.trim() || null) : null,
           product_id: attachmentType === "product" ? selectedProductId : null,
           master_class_id: attachmentType === "class" ? selectedClassId : null,
+          ...retailerChange,
         });
-        if (existing?.status !== "published") {
-          await publishReel(reelId);
+        // Already live, or already waiting for FreshPass (Shop & Earn)
+        if (
+          existing?.status !== "published" &&
+          existing?.status !== "in_review"
+        ) {
+          saved = await publishReel(reelId);
         }
-        showBanner(t("success"), t("reelPublished"), "success", 2500);
+        showBanner(
+          t("success"),
+          saved.status === "in_review"
+            ? t("saeReelSentForReview")
+            : t("reelPublished"),
+          "success",
+          2500,
+        );
       } else {
         const mediaId = await ensureMediaAssetId();
         await ensureMediaReadyForPublish(mediaId);
@@ -942,6 +981,7 @@ export default function PublishReelScreen() {
       }
       const msg =
         (isLinkedProductError(error) ? t("linkedProductUnavailable") : null) ||
+        error?.data?.errors?.retailer_product_id?.[0] ||
         error?.data?.errors?.reel?.[0] ||
         error?.data?.errors?.media_asset_id?.[0] ||
         error?.response?.data?.errors?.media_asset_id?.[0] ||
@@ -1176,7 +1216,46 @@ export default function PublishReelScreen() {
           </View>
           */}
 
-          {canLinkProduct ? (
+          {retailerProduct ? (
+            <View style={[styles.field, { gap: moderateHeightScale(12) }]}>
+              <Text style={styles.label}>{t("reelAttachment")}</Text>
+              <ProductRow
+                image={retailerProduct.image}
+                brand={retailerProduct.brand}
+                name={retailerProduct.name}
+                right={
+                  existing?.status === "draft" ? (
+                    <TouchableOpacity
+                      onPress={() => setRetailerRemoved(true)}
+                      disabled={isSubmitting}
+                      hitSlop={12}
+                      activeOpacity={0.7}
+                      accessibilityRole="button"
+                      accessibilityLabel={t("remove")}
+                    >
+                      <MaterialIcons
+                        name="close"
+                        size={moderateWidthScale(22)}
+                        color={theme.darkGreen}
+                      />
+                    </TouchableOpacity>
+                  ) : null
+                }
+              />
+              <DisclosureNote text={existing?.review?.disclosure} boxed />
+              {existing?.status === "draft" && existing.review?.note ? (
+                <InfoNote
+                  tone="error"
+                  icon="error-outline"
+                  title={t("saeNoteFromFreshPass")}
+                  text={existing.review.note}
+                />
+              ) : null}
+            </View>
+          ) : null}
+
+          {/* A retailer product can't be combined with a product or a class */}
+          {canLinkProduct && !retailerProduct ? (
             <View style={styles.field}>
               <Text style={[styles.label, { marginBottom: moderateHeightScale(8) }]}>
                 {t("reelAttachment")}
@@ -1679,7 +1758,9 @@ export default function PublishReelScreen() {
             </TouchableOpacity>
           </View>
 
-          {isEdit && existing?.status === "published" ? (
+          {isEdit &&
+          (existing?.status === "published" ||
+            existing?.status === "in_review") ? (
             <TouchableOpacity
               style={styles.unpublishLink}
               onPress={handleUnpublish}
@@ -1689,7 +1770,11 @@ export default function PublishReelScreen() {
               {unpublishing ? (
                 <ActivityIndicator size="small" color={theme.lightGreen} />
               ) : (
-                <Text style={styles.unpublishLinkText}>{t("unpublish")}</Text>
+                <Text style={styles.unpublishLinkText}>
+                  {existing.status === "in_review"
+                    ? t("saeTakeOutOfReview")
+                    : t("unpublish")}
+                </Text>
               )}
             </TouchableOpacity>
           ) : null}

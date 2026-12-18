@@ -11,6 +11,8 @@ type Props = {
   selected: MarketplaceFilter | null;
   /** null = all products, newest first. */
   onSelect: (filter: MarketplaceFilter | null) => void;
+  /** Show only these filters (retailer products know "new" only). */
+  only?: MarketplaceFilter[];
 };
 
 const FILTERS: { value: MarketplaceFilter; labelKey: string }[] = [
@@ -51,7 +53,7 @@ const createStyles = (theme: Theme) =>
   });
 
 /** Featured / New Arrivals / Best Sellers / On Sale — tap the active one to clear. */
-function FilterPills({ selected, onSelect }: Props) {
+function FilterPills({ selected, onSelect, only }: Props) {
   const { colors } = useTheme();
   const theme = colors as Theme;
   const styles = useMemo(() => createStyles(theme), [colors]);
@@ -64,7 +66,7 @@ function FilterPills({ selected, onSelect }: Props) {
       contentContainerStyle={styles.scroll}
       keyboardShouldPersistTaps="handled"
     >
-      {FILTERS.map(({ value, labelKey }) => {
+      {FILTERS.filter((f) => !only || only.includes(f.value)).map(({ value, labelKey }) => {
         const active = selected === value;
         return (
           <TouchableOpacity

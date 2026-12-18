@@ -1,5 +1,10 @@
 import type { MediaVideo } from "@/src/types/media";
 import type { ShopProduct } from "@/src/types/shopProduct";
+import type {
+  OwnerReelRetailerProduct,
+  ReelRetailerProduct,
+  ReelRetailerReview,
+} from "@/src/types/shopEarn";
 
 /** Master class attached to a reel (subset returned by the reel endpoints). */
 export type ReelMasterClass = {
@@ -33,7 +38,8 @@ export type ReelMasterClass = {
   can_enroll: boolean;
 };
 
-export type ReelStatus = "draft" | "published" | "removed";
+/** `in_review`: a retailer product reel waiting for FreshPass (Shop & Earn). */
+export type ReelStatus = "draft" | "in_review" | "published" | "removed";
 
 export type ReelCategory = {
   id: number;
@@ -136,6 +142,11 @@ export type OwnerReel = {
   posted_by_member?: boolean;
   /** Affiliate's product reel code */
   affiliate_code?: string | null;
+  /** Shop & Earn: product of an outside retailer tagged on this reel */
+  retailer_product_id?: number | null;
+  retailer_product?: OwnerReelRetailerProduct | null;
+  /** Its promotion (status, note from FreshPass); null before the first publish */
+  review?: ReelRetailerReview | null;
 };
 
 /** Public feed reel object */
@@ -169,6 +180,8 @@ export type FeedReel = {
   posted_by_member?: boolean;
   /** Affiliate's product reel: report a click before opening the product */
   affiliate_code?: string | null;
+  /** Shop & Earn product; null when there is none or Buy doesn't work now */
+  retailer_product?: ReelRetailerProduct | null;
 };
 
 /** Member tagged on a reel (Phase 5 / Phase 9 §7.4). */
@@ -300,6 +313,8 @@ export type CreateReelPayload = {
   product_id?: number | null;
   master_class_id?: number | null;
   publish?: boolean;
+  /** Shop & Earn; never together with a product, a class or a challenge */
+  retailer_product_id?: number;
   /** Post & Enter Challenge: publish + enter in one call (needs publish) */
   enter_challenge_id?: number;
 };
@@ -314,6 +329,8 @@ export type UpdateReelPayload = {
   product_tag?: string | null;
   product_id?: number | null;
   master_class_id?: number | null;
+  /** Shop & Earn: only a draft can change it; null takes the product off */
+  retailer_product_id?: number | null;
 };
 
 export type FunnelWindow = {

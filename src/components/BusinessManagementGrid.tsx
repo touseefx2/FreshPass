@@ -15,6 +15,7 @@ import { useAppDispatch, useAppSelector, useTheme } from "@/src/hooks/hooks";
 import { useBusinessOrdersCount } from "@/src/hooks/useBusinessOrdersCount";
 import { useHiringPlanGate } from "@/src/hooks/useHiringPlanGate";
 import { useAffiliateCommerceEnabled } from "@/src/hooks/useAffiliateCommerceEnabled";
+import { useShopEarnAccess } from "@/src/hooks/useShopEarnAccess";
 import { markGoldTapped } from "@/src/state/slices/generalSlice";
 import { canShowStaffManagement } from "@/src/state/slices/userSlice";
 import { Theme } from "@/src/theme/colors";
@@ -50,6 +51,8 @@ const TILE_META = {
   weeklyChallenge: { titleKey: "wcWeeklyChallenge", icon: "emoji-events", family: "material", variant: "dark" },
   affiliateApplications: { titleKey: "afpAffiliateApplications", icon: "loyalty", family: "material", variant: "accent" },
   affiliateSales: { titleKey: "afpSalesTile", icon: "point-of-sale", family: "material", variant: "dark" },
+  shopEarn: { titleKey: "saeAffiliateMarketplace", icon: "storefront-plus-outline", family: "community", variant: "accent" },
+  shopEarnEarnings: { titleKey: "saeSalesCommissions", icon: "chart-box-outline", family: "community", variant: "dark" },
   mediaLibrary: { titleKey: "mediaLibrary", icon: "video-library", family: "material", variant: "dark" },
   aiTools: { titleKey: "aiTools", icon: "smart-toy", family: "material", variant: "dark" },
   publicProfile: { titleKey: "viewBusinessProfile", icon: "visibility", family: "material", variant: "cream" },
@@ -303,6 +306,33 @@ export function ManagementTileGrid({
   );
 }
 
+/**
+ * Shop & Earn tiles (retailer products): only for pros on the pilot list.
+ * Shared by the Business, Solo and staff Profile pages.
+ */
+export function useShopEarnTiles(): ManagementTile[] {
+  const router = useRouter();
+  const access = useShopEarnAccess();
+  return [
+    ...(access.catalog
+      ? [
+          {
+            key: "shopEarn" as const,
+            onPress: () => router.push("/(main)/shopEarn" as any),
+          },
+        ]
+      : []),
+    ...(access.earnings
+      ? [
+          {
+            key: "shopEarnEarnings" as const,
+            onPress: () => router.push("/(main)/shopEarn/earnings" as any),
+          },
+        ]
+      : []),
+  ];
+}
+
 /** Business plan owner: every Business Management item on the Profile page. */
 export default function BusinessManagementGrid({
   horizontalPadding,
@@ -312,6 +342,7 @@ export default function BusinessManagementGrid({
   const router = useRouter();
   // Affiliate tools only while the admin switch is on (QA guide Part 1)
   const affiliateCommerceOn = useAffiliateCommerceEnabled();
+  const shopEarnTiles = useShopEarnTiles();
   const businessStatus = useAppSelector((s) => s.user.businessStatus);
   const userBusinessId = useAppSelector((s) => s.user.business_id);
   const { ensureCanHire, planModals } = useHiringPlanGate();
@@ -379,6 +410,7 @@ export default function BusinessManagementGrid({
           },
         ]
       : []),
+    ...shopEarnTiles,
     {
       key: "mediaLibrary",
       onPress: () => router.push("/(main)/aiTools/toolList" as any),

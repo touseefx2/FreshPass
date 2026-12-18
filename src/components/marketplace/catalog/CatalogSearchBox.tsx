@@ -17,6 +17,7 @@ type Props = {
   value: string;
   onChangeText: (text: string) => void;
   onClear: () => void;
+  placeholder?: string;
 };
 
 const createStyles = (theme: Theme) =>
@@ -58,6 +59,7 @@ export default function CatalogSearchBox({
   value,
   onChangeText,
   onClear,
+  placeholder,
 }: Props) {
   const { colors } = useTheme();
   const theme = colors as Theme;
@@ -81,7 +83,7 @@ export default function CatalogSearchBox({
           ref={inputRef}
           value={value}
           onChangeText={onChangeText}
-          placeholder={t("mpCatSearchPlaceholder")}
+          placeholder={placeholder ?? t("mpCatSearchPlaceholder")}
           placeholderTextColor={theme.lightGreen5}
           style={styles.input}
           returnKeyType="search"
