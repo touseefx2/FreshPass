@@ -184,6 +184,10 @@ const createStyles = (theme: Theme) =>
     },
   });
 
+// JS instead of textTransform: iOS measures the untransformed text and cuts it ("Ewe...").
+const capitalizeWords = (text: string) =>
+  text.replace(/(^|\s)(\S)/g, (_, sp, ch) => sp + ch.toUpperCase());
+
 export default function HomeReelsSection({
   inView = true,
   refreshKey = 0,
@@ -371,7 +375,7 @@ export default function HomeReelsSection({
                   )}
                 </View>
                 <Text style={styles.categoryName} numberOfLines={1}>
-                  {card.name}
+                  {card.is_freshy ? card.name?.toUpperCase() : card.name}
                 </Text>
                 <View
                   style={{
@@ -384,9 +388,9 @@ export default function HomeReelsSection({
                     style={[styles.meta, { marginTop: 0, flexShrink: 1 }]}
                     numberOfLines={1}
                   >
-                    {card.cover_reel?.business?.title ||
-                      card.cover_reel?.caption ||
-                      ""}
+                    {card.cover_reel?.business?.title
+                      ? capitalizeWords(card.cover_reel.business.title)
+                      : card.cover_reel?.caption || ""}
                   </Text>
                   {card.cover_reel?.business?.is_official ? (
                     <MaterialIcons
