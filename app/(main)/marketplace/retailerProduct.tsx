@@ -32,8 +32,6 @@ import RetailerBrowser, {
 } from "@/src/components/shopEarn/RetailerBrowser";
 import {
   DisclosureNote,
-  ProRow,
-  ShopEarnCard,
   shopEarnDate,
   shopEarnErrorMessage,
   shopEarnErrorStatus,
@@ -97,22 +95,8 @@ const createStyles = (theme: Theme) =>
       color: theme.darkGreen,
       lineHeight: fontSize.size15 * 1.5,
     },
-    sectionTitle: {
-      fontSize: fontSize.size18,
-      fontFamily: fonts.fontBold,
-      color: theme.darkGreen,
-    },
     card: {
       padding: moderateWidthScale(16),
-      gap: moderateHeightScale(12),
-    },
-    note: {
-      fontSize: fontSize.size15,
-      fontFamily: fonts.fontRegular,
-      color: theme.darkGreen,
-      lineHeight: fontSize.size15 * 1.45,
-    },
-    recommendations: {
       gap: moderateHeightScale(12),
     },
     storeRow: {
@@ -168,6 +152,9 @@ const createStyles = (theme: Theme) =>
  * A retailer's product (Shop & Earn). Buy opens the retailer's own site: no
  * FreshPass cart, payment or order. Opened with `promotionId` from a pro's
  * Reel, without one from a Marketplace card or the saved list.
+ *
+ * Client 12-18: customers see the product and the brand only. No pro names,
+ * no other pros' recommendations; the pro's credit stays in the background.
  */
 export default function RetailerProductScreen() {
   const { productId, promotionId } = useLocalSearchParams<{
@@ -192,9 +179,9 @@ function RetailerProductPage() {
   }>();
   const productId = params.productId;
 
-  // Whose post the customer is buying from. Stays for as long as this page is
-  // open, also after coming back from the retailer.
-  const [promotionId, setPromotionId] = useState<number | null>(() => {
+  // Whose post the customer is buying from (never shown). Stays for as long
+  // as this page is open, also after coming back from the retailer.
+  const [promotionId] = useState<number | null>(() => {
     const id = Number(params.promotionId);
     return Number.isFinite(id) && id > 0 ? id : null;
   });
@@ -243,42 +230,35 @@ function RetailerProductPage() {
 
   // ── Buy ─────────────────────────────────────────────────────────
 
-  /** Promotion of the running tap; "page" = the main button. */
-  const [buying, setBuying] = useState<number | "page" | null>(null);
+  const [buying, setBuying] = useState(false);
   const buyingRef = useRef(false);
   const [browser, setBrowser] = useState<{
     url: string;
     domain: string | null;
   } | null>(null);
 
-  const buy = useCallback(
-    async (from: number | "page") => {
-      if (!productId || buyingRef.current) return;
-      buyingRef.current = true;
-      setBuying(from);
-      const promotion = from === "page" ? promotionId : from;
-      try {
-        // A new link for every tap, opened straight away and never kept
-        const link = await requestRetailerShopLink(productId, promotion);
-        if (link.browser === "regular") await openInPhoneBrowser(link.url);
-        else setBrowser({ url: link.url, domain: link.retailerDomain });
-        // Bought from a recommendation: the page stays with that pro
-        if (promotion !== promotionId) setPromotionId(promotion);
-      } catch (err) {
-        if (isRequestCanceled(err)) return;
-        Logger.warn("Retailer buy failed:", err);
-        showBanner(t("error"), shopEarnErrorMessage(err), "error", 4000);
-        const status = shopEarnErrorStatus(err);
-        // The post or the product ended meanwhile: show what is true now.
-        // Never sent again without the promotion.
-        if (status === 422 || status === 404) void load();
-      } finally {
-        buyingRef.current = false;
-        setBuying(null);
-      }
-    },
-    [load, productId, promotionId, showBanner, t],
-  );
+  const buy = useCallback(async () => {
+    if (!productId || buyingRef.current) return;
+    buyingRef.current = true;
+    setBuying(true);
+    try {
+      // A new link for every tap, opened straight away and never kept
+      const link = await requestRetailerShopLink(productId, promotionId);
+      if (link.browser === "regular") await openInPhoneBrowser(link.url);
+      else setBrowser({ url: link.url, domain: link.retailerDomain });
+    } catch (err) {
+      if (isRequestCanceled(err)) return;
+      Logger.warn("Retailer buy failed:", err);
+      showBanner(t("error"), shopEarnErrorMessage(err), "error", 4000);
+      const status = shopEarnErrorStatus(err);
+      // The post or the product ended meanwhile: show what is true now.
+      // Never sent again without the promotion.
+      if (status === 422 || status === 404) void load();
+    } finally {
+      buyingRef.current = false;
+      setBuying(false);
+    }
+  }, [load, productId, promotionId, showBanner, t]);
 
   const closeBrowser = useCallback(() => setBrowser(null), []);
 
@@ -331,10 +311,6 @@ function RetailerProductPage() {
   const retailerName = product.retailer.name;
   const checked =
     product.price != null ? shopEarnDate(product.priceCheckedAt) : null;
-  const { promotion } = product;
-  const recommendations = product.recommendations.filter(
-    (item) => item.id !== promotion?.id,
-  );
   const returnUrl = product.retailer.returnPolicyUrl;
   const buyLabel = retailerName
     ? t("saeBuyAt", { name: retailerName })
@@ -381,23 +357,6 @@ function RetailerProductPage() {
               </Text>
             ) : null}
           </View>
-
-          {promotion ? (
-            <ShopEarnCard tone="info">
-              <ProRow
-                name={promotion.pro.name}
-                imageUrl={promotion.pro.imageUrl}
-                caption={
-                  promotion.type === "reel"
-                    ? t("saeFromReelBy")
-                    : t("saeRecommendedBy")
-                }
-              />
-              {promotion.note ? (
-                <Text style={styles.note}>{promotion.note}</Text>
-              ) : null}
-            </ShopEarnCard>
-          ) : null}
 
           {product.description ? (
             <Text style={styles.description}>{product.description}</Text>
@@ -469,38 +428,6 @@ function RetailerProductPage() {
             ) : null}
           </FlowCard>
 
-          {recommendations.length > 0 ? (
-            <View style={styles.recommendations}>
-              <Text style={styles.sectionTitle} accessibilityRole="header">
-                {t("saeRecommendations")}
-              </Text>
-              {recommendations.map((item) => (
-                <ShopEarnCard key={item.id} tone="info">
-                  <ProRow
-                    name={item.pro.name}
-                    imageUrl={item.pro.imageUrl}
-                    caption={t("saeFreshPassPro")}
-                  />
-                  {item.note ? (
-                    <Text style={styles.note}>{item.note}</Text>
-                  ) : null}
-                  <DisclosureNote text={item.disclosure} />
-                  <FlowButton
-                    compact
-                    icon="shopping-bag"
-                    label={
-                      item.pro.name
-                        ? t("saeShopProLink", { name: item.pro.name })
-                        : buyLabel
-                    }
-                    onPress={() => void buy(item.id)}
-                    loading={buying === item.id}
-                    disabled={buying != null && buying !== item.id}
-                  />
-                </ShopEarnCard>
-              ))}
-            </View>
-          ) : null}
         </View>
       </ScrollView>
 
@@ -512,17 +439,16 @@ function RetailerProductPage() {
       >
         {product.canBuy ? (
           <>
-            <DisclosureNote text={product.disclosure} />
             <FlowButton
               compact
               singleLine
               icon="shopping-bag"
               label={buyLabel}
-              onPress={() => void buy("page")}
-              loading={buying === "page"}
-              disabled={buying != null && buying !== "page"}
+              onPress={() => void buy()}
+              loading={buying}
               accessibilityHint={t("saeBuyHint")}
             />
+            <DisclosureNote text={product.disclosure} subtle />
           </>
         ) : (
           <View style={styles.storeRow}>

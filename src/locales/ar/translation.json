@@ -8601,8 +8601,6 @@
   "saeBuy": "شراء",
   "saeBuyAt": "تسوّق من {{name}}",
   "saeBuyHint": "يفتح موقع المتجر",
-  "saeFromReelBy": "من ريل بواسطة",
-  "saeRecommendedBy": "موصى به من",
   "saeSoldByRetailer": "{{name}} يبيع هذا المنتج ويشحنه.",
   "saeReturnWindow": "الإرجاع خلال {{days}} يومًا",
   "saeReturnPolicy": "عرض سياسة الإرجاع للمتجر",
@@ -8705,8 +8703,6 @@
   "saeMarketplacePromotion": "ترويج في السوق",
   "saeTrackingLinkAuto": "يُضاف رابط التتبع تلقائيًا",
   "saeFreshPassPro": "محترف FreshPass",
-  "saeRecommendations": "التوصيات",
-  "saeShopProLink": "تسوّق عبر رابط {{name}}",
   "saeSoldBy": "يُباع من {{name}}",
   "saeRetailerSiteNote": "سترى السعر النهائي والشحن والضرائب وسياسة الإرجاع على موقع المتجر.",
   "saeReelDisclosureHint": "اذكر ذلك داخل الفيديو أيضًا، وليس بجانب الرابط فقط.",
@@ -8719,5 +8715,8 @@
   "saeSaleCommission": "عمولة المبيعات",
   "saePaymentSettled": "الدفعات المسددة",
   "saeEditInMyReels": "عدّل هذا الريل من ريلزي.",
-  "saeSearchPlaceholder": "ابحث عن منتجات أو علامات"
+  "saeSearchPlaceholder": "ابحث عن منتجات أو علامات",
+  "saeHomeBannerTitle": "سوق التسويق بالعمولة",
+  "saeHomeBannerSubtitle": "روّج لمنتجات أشهر العلامات التجارية واربح عمولة.",
+  "saeHomeBannerButton": "تصفّح المنتجات"
 }

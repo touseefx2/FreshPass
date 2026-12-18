@@ -8348,8 +8348,6 @@
   "saeBuy": "Comprar",
   "saeBuyAt": "Comprar en {{name}}",
   "saeBuyHint": "Abre el sitio web de la tienda",
-  "saeFromReelBy": "De un Reel de",
-  "saeRecommendedBy": "Recomendado por",
   "saeSoldByRetailer": "{{name}} vende y envía este artículo.",
   "saeReturnWindow": "Devoluciones en un plazo de {{days}} días",
   "saeReturnPolicy": "Ver la política de devoluciones de la tienda",
@@ -8452,8 +8450,6 @@
   "saeMarketplacePromotion": "Promoción en Marketplace",
   "saeTrackingLinkAuto": "El enlace de seguimiento se añade automáticamente",
   "saeFreshPassPro": "Profesional de FreshPass",
-  "saeRecommendations": "Recomendaciones",
-  "saeShopProLink": "Comprar con el enlace de {{name}}",
   "saeSoldBy": "Vendido por {{name}}",
   "saeRetailerSiteNote": "Verás el precio final, el envío, los impuestos y la política de devoluciones en el sitio web de la tienda.",
   "saeReelDisclosureHint": "Dilo también dentro del video, no solo junto al enlace.",
@@ -8466,5 +8462,8 @@
   "saeSaleCommission": "Comisión de ventas",
   "saePaymentSettled": "Pago realizado",
   "saeEditInMyReels": "Edita este Reel en Mis Reels.",
-  "saeSearchPlaceholder": "Busca productos o marcas"
+  "saeSearchPlaceholder": "Busca productos o marcas",
+  "saeHomeBannerTitle": "Mercado de afiliados",
+  "saeHomeBannerSubtitle": "Promociona productos de grandes marcas y gana una comisión.",
+  "saeHomeBannerButton": "Ver productos"
 }

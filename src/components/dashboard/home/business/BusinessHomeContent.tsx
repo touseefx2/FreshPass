@@ -31,6 +31,7 @@ import {
 } from "./HomeStatCards";
 import BookingProfileCard from "./BookingProfileCard";
 import HomeQuickCards from "./HomeQuickCards";
+import ShopEarnHomeBanner from "@/src/components/shopEarn/ShopEarnHomeBanner";
 import GivesBackBanner from "@/src/components/givesBack/GivesBackBanner";
 import { PeriodAppointmentsCard } from "./AppointmentRows";
 import StaffOverview, { type StaffPeriodStats } from "./StaffOverview";
@@ -56,6 +57,9 @@ const styles = StyleSheet.create({
     paddingTop: moderateHeightScale(4),
   },
   tight: {
+    marginTop: moderateHeightScale(14),
+  },
+  banner: {
     marginTop: moderateHeightScale(14),
   },
   periodTabs: {
@@ -201,6 +205,7 @@ export default function BusinessHomeContent({
     <View>
       <View style={[styles.gutter, styles.first]}>
         <HomeQuickCards />
+        <ShopEarnHomeBanner style={styles.banner} />
       </View>
 
       <View style={[styles.gutter, styles.periodTabs]}>

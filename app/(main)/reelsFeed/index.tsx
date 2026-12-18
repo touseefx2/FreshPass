@@ -714,6 +714,16 @@ const createStyles = (theme: Theme) =>
     },
     // Padding keeps the overhanging close button inside a touchable parent (Android).
     productCardWrap: { paddingTop: moderateWidthScale(4) },
+    retailerDisclosure: {
+      marginBottom: moderateHeightScale(6),
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontMedium,
+      color: theme.white,
+      lineHeight: fontSize.size12 * 1.35,
+      textShadowColor: "rgba(0, 0, 0, 0.6)",
+      textShadowOffset: { width: 0, height: 1 },
+      textShadowRadius: 4,
+    },
     productClose: {
       position: "absolute",
       top: moderateWidthScale(2),
@@ -779,16 +789,6 @@ const createStyles = (theme: Theme) =>
       fontSize: fontSize.size12,
       fontFamily: fonts.fontBold,
       color: theme.white,
-    },
-    retailerDisclosure: {
-      marginBottom: moderateHeightScale(8),
-      fontSize: fontSize.size12,
-      fontFamily: fonts.fontMedium,
-      color: theme.white,
-      lineHeight: fontSize.size12 * 1.4,
-      textShadowColor: "rgba(0, 0, 0, 0.6)",
-      textShadowOffset: { width: 0, height: 1 },
-      textShadowRadius: 4,
     },
     productOnReelPill: {
       flexDirection: "row",
@@ -2555,10 +2555,10 @@ function ReelFeedItemBase({
 
         {retailerItem ? (
           <View style={styles.productCardWrap}>
-            {/* Commission notice: on the reel itself, word for word. Stays
-                when the product card is closed. */}
+            {/* Commission notice: one short readable line on the reel,
+                word for word (client 12-18). Stays when the card is closed. */}
             {retailerItem.disclosure ? (
-              <Text style={styles.retailerDisclosure}>
+              <Text style={styles.retailerDisclosure} numberOfLines={2}>
                 {retailerItem.disclosure}
               </Text>
             ) : null}

@@ -155,6 +155,20 @@ const createStyles = (theme: Theme) =>
       color: theme.darkGreen,
       lineHeight: fontSize.size13 * 1.4,
     },
+    disclosureSubtle: {
+      alignItems: "center",
+      justifyContent: "center",
+      gap: moderateWidthScale(5),
+    },
+    disclosureSubtleText: {
+      flex: 0,
+      flexShrink: 1,
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontMedium,
+      color: theme.darkGreen,
+      lineHeight: fontSize.size13 * 1.35,
+      textAlign: "center",
+    },
     card: {
       borderRadius: moderateWidthScale(18),
       padding: moderateWidthScale(16),
@@ -274,28 +288,44 @@ export function ShopEarnCard({
 }
 
 /**
- * Commission notice. The client gave the exact wording: shown whole, word for
- * word, in every app language. Never shorten or translate it.
+ * Commission notice, word for word from the server (never shortened or
+ * translated). `subtle` = the one small line customers see next to Buy
+ * (client 12-18: once per page, not loud).
  */
 export function DisclosureNote({
   text,
   boxed = false,
+  subtle = false,
   style,
 }: {
   text: string | null | undefined;
   boxed?: boolean;
+  subtle?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
   const { theme, styles } = useShopEarnStyles();
   if (!text) return null;
   return (
-    <View style={[styles.disclosure, boxed && styles.disclosureBox, style]}>
-      <MaterialIcons
-        name="info-outline"
-        size={moderateWidthScale(17)}
-        color={theme.orangeBrownText}
-      />
-      <Text style={styles.disclosureText}>{text}</Text>
+    <View
+      style={[
+        styles.disclosure,
+        boxed && styles.disclosureBox,
+        subtle && styles.disclosureSubtle,
+        style,
+      ]}
+    >
+      {subtle ? null : (
+        <MaterialIcons
+          name="info-outline"
+          size={moderateWidthScale(17)}
+          color={theme.orangeBrownText}
+        />
+      )}
+      <Text
+        style={[styles.disclosureText, subtle && styles.disclosureSubtleText]}
+      >
+        {text}
+      </Text>
     </View>
   );
 }

@@ -8300,8 +8300,6 @@
   "saeBuy": "Buy",
   "saeBuyAt": "Shop at {{name}}",
   "saeBuyHint": "Opens the retailer's website",
-  "saeFromReelBy": "From a Reel by",
-  "saeRecommendedBy": "Recommended by",
   "saeSoldByRetailer": "{{name}} sells and ships this item.",
   "saeReturnWindow": "Returns within {{days}} days",
   "saeReturnPolicy": "View retailer return policy",
@@ -8404,8 +8402,6 @@
   "saeMarketplacePromotion": "Marketplace promotion",
   "saeTrackingLinkAuto": "Tracking link added automatically",
   "saeFreshPassPro": "FreshPass Pro",
-  "saeRecommendations": "Recommendations",
-  "saeShopProLink": "Shop {{name}}’s link",
   "saeSoldBy": "Sold by {{name}}",
   "saeRetailerSiteNote": "You’ll see the final price, shipping, taxes, and return policy on the retailer’s website.",
   "saeReelDisclosureHint": "Say it inside the video too, not only next to the link.",
@@ -8418,5 +8414,8 @@
   "saeSaleCommission": "Sale commission",
   "saePaymentSettled": "Payment settled",
   "saeEditInMyReels": "Edit this Reel in My Reels.",
-  "saeSearchPlaceholder": "Search products or brands"
+  "saeSearchPlaceholder": "Search products or brands",
+  "saeHomeBannerTitle": "Affiliate Marketplace",
+  "saeHomeBannerSubtitle": "Promote top brand products and earn a commission.",
+  "saeHomeBannerButton": "Browse products"
 }
