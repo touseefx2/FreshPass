@@ -53,11 +53,15 @@ const createStyles = (theme: Theme) =>
       overflow: "hidden",
     },
     imageWrap: {
-      backgroundColor: theme.surfaceRaised,
+      backgroundColor: theme.white,
     },
     image: {
       width: "100%",
       height: "100%",
+    },
+    backdrop: {
+      ...StyleSheet.absoluteFillObject,
+      opacity: 0.55,
     },
     // Sample's bare outline heart, on a soft disc so it shows on dark photos
     heart: {
@@ -160,7 +164,7 @@ function ProductGridCard({ product, width, onPress, onAddToCart, adding }: Props
   const { price, regular, onSale } = getUnitPrice(product);
   const outOfStock = product.inStock === false;
   const imageUrl = product.images?.[0]?.url ?? product.imageUri;
-  const imageHeight = Math.round(width * 0.64);
+  const imageHeight = Math.round(width * 0.9);
   const showAdd = !!onAddToCart && !outOfStock;
 
   return (
@@ -174,10 +178,22 @@ function ProductGridCard({ product, width, onPress, onAddToCart, adding }: Props
         accessibilityHint={outOfStock ? t("mpOutOfStock") : undefined}
       >
         <View style={[styles.imageWrap, { height: imageHeight }]}>
+          {/* The whole photo in view; a soft blur of it fills the sides */}
+          {imageUrl ? (
+            <AppImage
+              uri={imageUrl}
+              style={styles.backdrop}
+              contentFit="cover"
+              blurRadius={25}
+              fallback={<View />}
+              recyclingKey={`mp-card-bg-${product.id}`}
+              accessible={false}
+            />
+          ) : null}
           <AppImage
             uri={imageUrl}
             style={styles.image}
-            contentFit="cover"
+            contentFit="contain"
             recyclingKey={`mp-card-${product.id}`}
           />
           {onSale && !outOfStock ? (

@@ -214,6 +214,7 @@ export default function MyPromotionsTab() {
         </View>
         <ProductRow
           image={item.reel?.thumbnail_url ?? item.product.image}
+          imageFit={item.reel?.thumbnail_url ? "cover" : "contain"}
           brand={item.product.brand}
           name={item.product.name}
         />

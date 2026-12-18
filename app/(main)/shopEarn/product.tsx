@@ -60,7 +60,7 @@ const createStyles = (theme: Theme) =>
       width: "100%",
       aspectRatio: 1.2,
       borderRadius: moderateWidthScale(20),
-      backgroundColor: theme.surfaceRaised,
+      backgroundColor: theme.white,
     },
     thumbs: {
       flexDirection: "row",
@@ -73,6 +73,7 @@ const createStyles = (theme: Theme) =>
       borderWidth: 2,
       borderColor: "transparent",
       overflow: "hidden",
+      backgroundColor: theme.white,
     },
     thumbOn: {
       borderColor: theme.darkGreen,
@@ -242,7 +243,7 @@ export default function ShopEarnProductScreen() {
           <AppImage
             uri={product.images[photo] ?? product.images[0]}
             style={styles.hero}
-            contentFit="cover"
+            contentFit="contain"
           />
         </TouchableOpacity>
         {product.images.length > 1 ? (
@@ -263,7 +264,7 @@ export default function ShopEarnProductScreen() {
                 <AppImage
                   uri={url}
                   style={styles.thumbImage}
-                  contentFit="cover"
+                  contentFit="contain"
                 />
               </TouchableOpacity>
             ))}

@@ -2479,7 +2479,7 @@ function ReelFeedItemBase({
                   <AppImage
                     uri={shopProduct.imageUri}
                     style={{ width: "100%", height: "100%" }}
-                    resizeMode="cover"
+                    resizeMode="contain"
                   />
                 ) : (
                   <MaterialIcons
@@ -2570,7 +2570,7 @@ function ReelFeedItemBase({
                       <AppImage
                         uri={retailerItem.product.imageUri}
                         style={{ width: "100%", height: "100%" }}
-                        resizeMode="cover"
+                        resizeMode="contain"
                       />
                     ) : (
                       <MaterialIcons

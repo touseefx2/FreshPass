@@ -332,8 +332,11 @@ export function ProductRow({
   meta,
   right,
   style,
+  imageFit = "contain",
 }: {
   image: string | null | undefined;
+  /** "cover" for a reel thumbnail; a product photo is shown whole. */
+  imageFit?: "contain" | "cover";
   brand?: string | null;
   name: string;
   meta?: string | null;
@@ -343,7 +346,7 @@ export function ProductRow({
   const { styles } = useShopEarnStyles();
   return (
     <View style={[styles.row, style]}>
-      <AppImage uri={image} style={styles.thumb} contentFit="cover" />
+      <AppImage uri={image} style={styles.thumb} contentFit={imageFit} />
       <View style={styles.rowText}>
         {brand ? (
           <Text style={styles.brand} numberOfLines={1}>

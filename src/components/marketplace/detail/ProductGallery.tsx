@@ -41,6 +41,10 @@ const createStyles = (theme: Theme) =>
     hero: {
       backgroundColor: theme.surfaceRaised,
     },
+    // Retailer photos are shown whole, on their own white
+    whole: {
+      backgroundColor: theme.white,
+    },
     heroImage: {
       width: "100%",
       height: "100%",
@@ -150,7 +154,11 @@ export default function ProductGallery({
 
   return (
     <View>
-      <View style={[styles.hero, { height: heroHeight }]}>
+      <View style={[
+          styles.hero,
+          { height: heroHeight },
+          retailer && styles.whole,
+        ]}>
         {images.length > 0 ? (
           <FlatList
             ref={listRef}
@@ -177,7 +185,7 @@ export default function ProductGallery({
                 <AppImage
                   uri={item.url}
                   style={styles.heroImage}
-                  contentFit="cover"
+                  contentFit={retailer ? "contain" : "cover"}
                   recyclingKey={`mp-pd-${productId}-${item.url}`}
                 />
               </TouchableOpacity>
@@ -239,7 +247,7 @@ export default function ProductGallery({
                 <AppImage
                   uri={img.url}
                   style={styles.thumbImage}
-                  contentFit="cover"
+                  contentFit={retailer ? "contain" : "cover"}
                   recyclingKey={`mp-pd-thumb-${img.url}`}
                 />
               </TouchableOpacity>
