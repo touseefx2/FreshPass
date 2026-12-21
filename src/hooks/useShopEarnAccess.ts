@@ -7,10 +7,12 @@ import {
   fetchShopEarnProducts,
 } from "@/src/services/shopEarnService";
 import Logger from "@/src/services/logger";
+import { SHOP_EARN_COMING_SOON } from "@/src/constant/shopEarn";
 
 type Access = { catalog: boolean; earnings: boolean };
 
 const NONE: Access = { catalog: false, earnings: false };
+const ALL: Access = { catalog: true, earnings: true };
 
 /** Last answer per account, so the tiles don't blink on every visit. */
 const cache: { userId: number | string | null; access: Access } = {
@@ -58,7 +60,8 @@ export function useShopEarnAccess(): Access {
 
   useFocusEffect(
     useCallback(() => {
-      if (userId == null || !isPro) return;
+      // Live app: no server check, every pro gets the Coming soon entries
+      if (SHOP_EARN_COMING_SOON || userId == null || !isPro) return;
       let active = true;
       void Promise.all([
         probe(() => fetchShopEarnProducts({ perPage: 1 })),
@@ -79,6 +82,7 @@ export function useShopEarnAccess(): Access {
     }, [isPro, userId]),
   );
 
+  if (SHOP_EARN_COMING_SOON) return isPro && userId != null ? ALL : NONE;
   return isPro && userId != null && state.userId === userId
     ? state.access
     : NONE;

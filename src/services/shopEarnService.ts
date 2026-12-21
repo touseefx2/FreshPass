@@ -6,6 +6,7 @@ import {
   publishFavoriteChange,
 } from "./marketplaceService";
 import type { MarketplaceListMeta } from "@/src/types/marketplace";
+import { SHOP_EARN_COMING_SOON } from "@/src/constant/shopEarn";
 import type {
   OwnerReelRetailerProduct,
   ReelRetailerProduct,
@@ -224,6 +225,8 @@ export async function setRetailerFavorite(
 export function normalizeReelRetailerProduct(
   value: unknown,
 ): ReelRetailerProduct | null {
+  // Live app: no retailer card on Reels while Shop & Earn is Coming soon
+  if (SHOP_EARN_COMING_SOON) return null;
   const raw = rec(value);
   const product = rec(raw.product);
   if (numOrNull(product.id) == null) return null;
