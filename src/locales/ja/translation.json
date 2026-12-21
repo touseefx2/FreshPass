@@ -3734,6 +3734,8 @@
   "stripeCardInReview": "Stripe審査中",
   "stripeCardConnected": "Stripe接続済み",
   "stripeCardConnectedA11y": "Stripe接続済み。売上と入金を見る",
+  "homeCheckIn": "チェックイン",
+  "bhStripeEarnings": "Stripeの収益",
   "ordersNeedActionA11y_one": "注文、対応が必要な注文{{count}}件",
   "ordersNeedActionA11y_other": "注文、対応が必要な注文{{count}}件",
   "policyInactiveTitle": "まだ有効ではありません",

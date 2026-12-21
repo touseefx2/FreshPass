@@ -3,6 +3,7 @@ import { StyleSheet, View } from "react-native";
 import { useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { useAppSelector } from "@/src/hooks/hooks";
+import { useStripeCardState } from "@/src/hooks/useStripeCardState";
 import {
   moderateHeightScale,
   moderateWidthScale,
@@ -106,6 +107,9 @@ export default function BusinessHomeContent({
   // Solo = the owner is the only provider: every staff section is hidden
   const isSolo = businessStatus?.subscription_is_single === true;
   const isPro = !isSolo;
+  // Stripe status lives in the Total revenue card (client 12-21)
+  const stripe = useStripeCardState();
+  const showStripe = businessStatus?.onboarding_completed === true;
 
   const [period, setPeriod] = useState<DashboardPeriod>(() => buildPeriod("today"));
   const [rangeVisible, setRangeVisible] = useState(false);
@@ -224,6 +228,7 @@ export default function BusinessHomeContent({
           ratingLoading={data.stats == null}
           onRevenuePress={() => openTransactions()}
           onRatingPress={() => router.push("/(main)/userReviews")}
+          stripe={showStripe ? stripe : null}
         />
         <UnpaidVisitsBanner
           count={overview?.unpaidVisits?.count ?? 0}

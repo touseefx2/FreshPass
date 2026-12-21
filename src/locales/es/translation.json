@@ -3750,6 +3750,8 @@
   "stripeCardInReview": "Stripe en revisión",
   "stripeCardConnected": "Stripe conectado",
   "stripeCardConnectedA11y": "Stripe conectado. Ver ganancias y pagos",
+  "homeCheckIn": "Registrar llegada",
+  "bhStripeEarnings": "Ganancias de Stripe",
   "ordersNeedActionA11y_one": "Pedidos, {{count}} pedido por atender",
   "ordersNeedActionA11y_other": "Pedidos, {{count}} pedidos por atender",
   "policyInactiveTitle": "Aún no está activa",
