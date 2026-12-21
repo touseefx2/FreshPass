@@ -67,6 +67,7 @@ import {
   retailerFavoriteKey,
 } from "@/src/services/shopEarnService";
 import type { RetailerProduct } from "@/src/types/shopEarn";
+import { SHOP_EARN_COMING_SOON } from "@/src/constant/shopEarn";
 import { SegmentTabs } from "@/src/components/ambassador/parts";
 
 const PER_PAGE = 20;
@@ -299,6 +300,8 @@ export default function MarketplaceCatalogScreen() {
   // feature is switched off, so customers then see the Marketplace as before.
   const [hasRetailers, setHasRetailers] = useState(false);
   const checkRetailers = useCallback(async () => {
+    // Live app: Brand stores stay hidden while Shop & Earn is Coming soon
+    if (SHOP_EARN_COMING_SOON) return;
     try {
       const { products: rows } = await fetchRetailerProducts({ perPage: 1 });
       setHasRetailers(rows.length > 0);
