@@ -70,6 +70,7 @@ import {
   type OwnerBookingStaff,
 } from "@/src/services/ownerBookingService";
 import { fetchOwnStaffId } from "@/src/services/checkInService";
+import { useAppointmentPlanGate } from "@/src/hooks/useAppointmentPlanGate";
 import { resolveStaffBusinessId } from "@/src/services/staffBusinessService";
 
 /**
@@ -206,6 +207,7 @@ export default function AddAppointmentScreen() {
   const styles = useMemo(() => createStyles(theme), [theme]);
   const storeBusinessId = useAppSelector((state) => state.user.business_id);
   const isStaff = useAppSelector((state) => state.user.userRole) === "staff";
+  const { showPlanPrompt, planModal } = useAppointmentPlanGate();
   // Staff may not have the business id in the store; resolved on load.
   const [businessId, setBusinessId] = useState(storeBusinessId);
   const steps = isStaff ? STEPS.filter((s) => s !== "barber") : STEPS;
@@ -694,6 +696,10 @@ export default function AddAppointmentScreen() {
       } else if (err.has("service_ids")) {
         setServiceError(err.first("service_ids") || err.message);
         setStep("services");
+      } else if (err.has("business_id")) {
+        // No active plan (backend 12-21): owner gets the plan popup, staff
+        // the server message.
+        if (!showPlanPrompt()) setSubmitError(err.first("business_id") || err.message);
       } else {
         setSubmitError(err.message);
       }
@@ -1271,6 +1277,7 @@ export default function AddAppointmentScreen() {
         backIcon={previousStep() ? "back" : "close"}
       />
       {body}
+      {planModal}
     </View>
   );
 }

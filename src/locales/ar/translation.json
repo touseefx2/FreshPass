@@ -3780,6 +3780,8 @@
   "buyPlanBeforeAffiliation": "يتطلب الانتساب خطة FreshPass. مع Solo تربط نفسك بالصالون الذي تعمل فيه، ومع Business يمكن للمحترفين طلب الانضمام إلى صالونك.",
   "buyPlanDealsSubtitle": "ابدأ بنشر العروض",
   "buyPlanBeforeDeals": "تحتاج عروض اللحظة الأخيرة إلى خطة FreshPass. اختر خطة لنشر العروض وملء أوقاتك الفارغة.",
+  "buyPlanApptSubtitle": "ابدأ بحجز المواعيد",
+  "buyPlanBeforeAppt": "تحتاج المواعيد الجديدة إلى خطة FreshPass. اختر خطة لحجز عملائك.",
   "soloDealsSub": "انشر عروض اللحظة الأخيرة للأوقات الفارغة",
   "managePlanCta": "إدارة",
   "getPaidFromCustomers": "استلم المدفوعات من العملاء",
