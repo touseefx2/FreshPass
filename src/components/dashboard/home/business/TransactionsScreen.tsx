@@ -10,10 +10,11 @@ import {
 } from "react-native";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
-import { Feather, Ionicons } from "@expo/vector-icons";
+import { Feather, Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useTranslation } from "react-i18next";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAppSelector, useTheme } from "@/src/hooks/hooks";
+import { useStripeCardState } from "@/src/hooks/useStripeCardState";
 import { Theme } from "@/src/theme/colors";
 import { fontSize, fonts } from "@/src/theme/fonts";
 import {
@@ -126,6 +127,29 @@ const createStyles = (theme: Theme) =>
     },
     chartCol: {
       flex: 1,
+      gap: moderateHeightScale(10),
+    },
+    // Client 12-21: the old home Stripe pill now opens Earnings from here
+    stripePill: {
+      alignSelf: "stretch",
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: moderateWidthScale(6),
+      minHeight: moderateHeightScale(38),
+      paddingHorizontal: moderateWidthScale(10),
+      // Rounded box like the Today / This Week tabs (client 12-21)
+      borderRadius: moderateWidthScale(12),
+      backgroundColor: theme.mintTintStrong,
+    },
+    stripePillPending: {
+      backgroundColor: theme.goldenBuy,
+    },
+    stripePillText: {
+      flexShrink: 1,
+      fontSize: fontSize.size14,
+      fontFamily: fonts.fontMedium,
+      color: theme.darkGreen,
     },
     section: {
       marginTop: moderateHeightScale(24),
@@ -170,6 +194,9 @@ export default function TransactionsScreen() {
   const businessStatus = useAppSelector((state) => state.user.businessStatus);
   // Staff see their own gross work only (no fees, payouts, products, staff rows)
   const isStaff = userRole === "staff";
+  const stripe = useStripeCardState();
+  const showStripePill =
+    !isStaff && businessStatus?.onboarding_completed === true;
   const allowed = userRole === "business" || isStaff;
   const isSolo = businessStatus?.subscription_is_single === true;
   const isPro = !isSolo && !isStaff;
@@ -347,6 +374,41 @@ export default function TransactionsScreen() {
             </View>
             <View style={styles.chartDivider} />
             <View style={styles.chartCol}>
+              {showStripePill ? (
+                <TouchableOpacity
+                  style={[
+                    styles.stripePill,
+                    !stripe.isConnected && styles.stripePillPending,
+                  ]}
+                  onPress={stripe.onPress}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    stripe.isConnected
+                      ? t("stripeCardConnectedA11y")
+                      : `${stripe.label}. ${stripe.a11y}`
+                  }
+                >
+                  <MaterialCommunityIcons
+                    name={stripe.icon}
+                    size={iconScale(18)}
+                    color={theme.darkGreen}
+                  />
+                  <Text
+                    style={styles.stripePillText}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                  >
+                    {stripe.isConnected ? t("bhStripeEarnings") : stripe.label}
+                  </Text>
+                  <Feather
+                    name="chevron-right"
+                    size={iconScale(16)}
+                    color={theme.darkGreen}
+                  />
+                </TouchableOpacity>
+              ) : null}
               <RevenueBarChart chart={data.report?.chart} height={CHART_HEIGHT} />
             </View>
           </LinearGradient>

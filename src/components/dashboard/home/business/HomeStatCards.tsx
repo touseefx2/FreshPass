@@ -25,6 +25,16 @@ import {
   formatAmountCompact,
   formatAmountShort,
 } from "./shared";
+import type { StripeCardIcon } from "@/src/hooks/useStripeCardState";
+
+/** Owner only: Stripe status line inside the Total revenue card */
+export interface RevenueStripeStatus {
+  isConnected: boolean;
+  label: string;
+  a11y: string;
+  icon: StripeCardIcon;
+  onPress: () => void;
+}
 
 export interface DashboardAppointmentCounts {
   total?: number;
@@ -97,6 +107,37 @@ const createStyles = (theme: Theme) =>
       fontSize: fontSize.size14,
       fontFamily: fonts.fontMedium,
       color: theme.white85,
+    },
+    // Client 12-21: Stripe status moved from the top pill into this card
+    stripeLine: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(6),
+      marginTop: moderateHeightScale(6),
+    },
+    stripeLineText: {
+      flexShrink: 1,
+      fontSize: fontSize.size13,
+      fontFamily: fonts.fontMedium,
+      color: theme.mintTintStrong,
+    },
+    // Not connected yet: a tappable honey pill (opens the connect flow)
+    stripePill: {
+      alignSelf: "flex-start",
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(5),
+      marginTop: moderateHeightScale(8),
+      paddingHorizontal: moderateWidthScale(10),
+      minHeight: moderateHeightScale(30),
+      borderRadius: moderateHeightScale(15),
+      backgroundColor: theme.goldenBuy,
+    },
+    stripePillText: {
+      flexShrink: 1,
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontBold,
+      color: theme.darkGreen,
     },
     heroLabelDark: {
       flex: 1,
@@ -243,6 +284,7 @@ export function RevenueRatingCards({
   ratingLoading,
   onRevenuePress,
   onRatingPress,
+  stripe,
 }: {
   /** null = not available (shown as a dash) */
   totalRevenue: number | null;
@@ -251,6 +293,8 @@ export function RevenueRatingCards({
   ratingLoading: boolean;
   onRevenuePress: () => void;
   onRatingPress: () => void;
+  /** Owner home only; staff and others leave it out */
+  stripe?: RevenueStripeStatus | null;
 }) {
   const { colors } = useTheme();
   const theme = colors as Theme;
@@ -266,7 +310,7 @@ export function RevenueRatingCards({
         accessibilityRole="button"
         accessibilityLabel={`${t("totalRevenue")} ${
           totalRevenue == null ? "" : formatAmount(totalRevenue)
-        }`}
+        }${stripe?.isConnected ? `. ${stripe.label}` : ""}`}
       >
         <LinearGradient
           colors={[theme.darkGreen, theme.darkGreenDeep]}
@@ -293,6 +337,41 @@ export function RevenueRatingCards({
               color={theme.white}
             />
           </View>
+          {stripe?.isConnected ? (
+            <View style={styles.stripeLine}>
+              <MaterialCommunityIcons
+                name="check-circle"
+                size={iconScale(18)}
+                color={theme.green}
+              />
+              <Text style={styles.stripeLineText} numberOfLines={1}>
+                {stripe.label}
+              </Text>
+            </View>
+          ) : stripe ? (
+            <TouchableOpacity
+              style={styles.stripePill}
+              onPress={stripe.onPress}
+              activeOpacity={0.8}
+              hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+              accessibilityRole="button"
+              accessibilityLabel={`${stripe.label}. ${stripe.a11y}`}
+            >
+              <MaterialCommunityIcons
+                name={stripe.icon}
+                size={iconScale(15)}
+                color={theme.darkGreen}
+              />
+              <Text
+                style={styles.stripePillText}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
+              >
+                {stripe.label}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
           <View style={styles.heroBottom}>
             <Text style={styles.heroLabelLight} numberOfLines={1}>
               {t("totalRevenue")}

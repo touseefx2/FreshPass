@@ -3750,6 +3750,8 @@
   "stripeCardInReview": "Stripe en vérification",
   "stripeCardConnected": "Stripe connecté",
   "stripeCardConnectedA11y": "Stripe connecté. Voir les revenus et les virements",
+  "homeCheckIn": "Enregistrer",
+  "bhStripeEarnings": "Revenus Stripe",
   "ordersNeedActionA11y_one": "Commandes, {{count}} commande à traiter",
   "ordersNeedActionA11y_other": "Commandes, {{count}} commandes à traiter",
   "policyInactiveTitle": "Pas encore active",

@@ -3752,6 +3752,8 @@
   "stripeCardInReview": "Stripe in review",
   "stripeCardConnected": "Stripe connected",
   "stripeCardConnectedA11y": "Stripe connected. View earnings and payouts",
+  "homeCheckIn": "Check In",
+  "bhStripeEarnings": "Stripe Earnings",
   "ordersNeedActionA11y_one": "Orders, {{count}} order needs action",
   "ordersNeedActionA11y_other": "Orders, {{count}} orders need action",
   "policyInactiveTitle": "Not active yet",
