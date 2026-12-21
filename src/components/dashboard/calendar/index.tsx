@@ -78,6 +78,7 @@ import {
   subscribeOpenCheckedInRequest,
 } from "@/src/services/checkInService";
 import { useDealsPlanGate } from "@/src/hooks/useDealsPlanGate";
+import { useAppointmentPlanGate } from "@/src/hooks/useAppointmentPlanGate";
 import {
   fetchOwnerBusinessHours,
   type OwnerBusinessHours,
@@ -1561,6 +1562,7 @@ export default function CalendarScreen({ fullscreen = false }: CalendarScreenPro
   const canManageLeaves = userRole === "staff" || userRole === "business";
   const isOwner = userRole === "business";
   const { ensureCanPostDeals, planModal: dealsPlanModal } = useDealsPlanGate();
+  const { ensureCanBook, planModal: apptPlanModal } = useAppointmentPlanGate();
   const ownerBusinessId = useAppSelector(
     (state: any) => getOwnBusinessIds(state.user)[0] ?? 0,
   );
@@ -2767,6 +2769,8 @@ export default function CalendarScreen({ fullscreen = false }: CalendarScreenPro
     if (!slotMenu) return;
     const { day, minutes } = slotMenu;
     setSlotMenu(null);
+    // No plan: the server refuses new appointments (422), say so up front.
+    if (!ensureCanBook()) return;
     refreshAppointmentsOnReturn.current = true;
     router.push({
       pathname: "/(main)/addAppointment" as any,
@@ -4359,6 +4363,7 @@ export default function CalendarScreen({ fullscreen = false }: CalendarScreenPro
       )}
 
       {dealsPlanModal}
+      {apptPlanModal}
       <DealSlotBlockedModal
         block={dealBlock}
         onClose={() => setDealBlock(null)}

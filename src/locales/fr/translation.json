@@ -3741,6 +3741,8 @@
   "buyPlanBeforeAffiliation": "L'affiliation nécessite un forfait FreshPass. Avec Solo, vous vous liez au salon où vous travaillez ; avec Business, les professionnels peuvent demander à rejoindre votre salon.",
   "buyPlanDealsSubtitle": "Commencez à publier des offres",
   "buyPlanBeforeDeals": "Les offres de dernière minute nécessitent un forfait FreshPass. Choisissez-en un pour publier des offres et remplir vos créneaux libres.",
+  "buyPlanApptSubtitle": "Commencez à réserver des rendez-vous",
+  "buyPlanBeforeAppt": "Les nouveaux rendez-vous nécessitent un forfait FreshPass. Choisissez-en un pour réserver vos clients.",
   "soloDealsSub": "Publiez des offres de dernière minute pour vos créneaux libres",
   "managePlanCta": "Gérer",
   "getPaidFromCustomers": "Faites-vous payer par vos clients",

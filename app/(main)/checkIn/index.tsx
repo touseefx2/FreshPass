@@ -11,12 +11,15 @@ import {
 import FlowHeader from "@/src/components/reelFlow/flowHeader";
 import { FlowTitle } from "@/src/components/reelFlow/flowParts";
 import { ChoiceRow } from "@/src/components/checkIn/checkInParts";
+import { useAppointmentPlanGate } from "@/src/hooks/useAppointmentPlanGate";
 
 /**
  * + → Appointment: how the customer arrived (client "Final Screens" 02).
  * Walk-In (no booking), Booked (check in today's booking) or New Appointment
  * (client 12-14: the calendar's New appointment flow, no slot picked, so
  * date/time/barber are chosen in its steps).
+ * No plan: Walk-In and Booked still work, New Appointment shows the plan
+ * popup (backend 12-21).
  */
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
@@ -36,6 +39,7 @@ export default function CheckInChooserScreen() {
   const { colors } = useTheme();
   const theme = colors as Theme;
   const styles = useMemo(() => createStyles(theme), [theme]);
+  const { ensureCanBook, planModal } = useAppointmentPlanGate();
 
   const close = () => {
     if (router.canGoBack()) router.back();
@@ -64,15 +68,17 @@ export default function CheckInChooserScreen() {
           <ChoiceRow
             title={t("newAppointment")}
             subtitle={t("ciNewApptSub")}
-            onPress={() =>
+            onPress={() => {
+              if (!ensureCanBook()) return;
               router.push({
                 pathname: "/(main)/addAppointment" as any,
                 params: { from: "menu" },
-              })
-            }
+              });
+            }}
           />
         </View>
       </ScrollView>
+      {planModal}
     </View>
   );
 }

@@ -59,6 +59,7 @@ import {
 } from "@/src/components/afterVisit/promotionBreakdown";
 import { promotionConflictText } from "@/src/services/promotionService";
 import { ApiService } from "@/src/services/api";
+import { useAppointmentPlanGate } from "@/src/hooks/useAppointmentPlanGate";
 import { appointmentsEndpoints } from "@/src/services/endpoints";
 import { getStripeModeHeaders } from "@/src/services/stripeService";
 import {
@@ -262,6 +263,7 @@ export default function AppointmentOutcomeScreen() {
   const theme = colors as Theme;
   const styles = useMemo(() => createStyles(theme), [theme]);
   const userRole = useAppSelector((state) => state.user.userRole);
+  const { ensureCanBook, planModal } = useAppointmentPlanGate();
   const params = useLocalSearchParams<{
     bookingId?: string;
     /** completed → straight to Complete & Checkout; no_show → Update status. */
@@ -700,6 +702,7 @@ export default function AppointmentOutcomeScreen() {
     });
   // Same customer, services and barber; the owner only picks the new time.
   const openBookNext = () => {
+    if (!ensureCanBook()) return;
     const serviceIds = (appt?.services ?? []).map((s) => s.id).join(",");
     router.replace({
       pathname: "/(main)/addAppointment" as any,
@@ -1375,6 +1378,7 @@ export default function AppointmentOutcomeScreen() {
         backIcon={isEndScreen || !canStepBack ? "close" : "back"}
       />
       {body}
+      {planModal}
     </View>
   );
 }

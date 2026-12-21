@@ -3725,6 +3725,8 @@
   "buyPlanBeforeAffiliation": "所属にはFreshPassプランが必要です。Soloでは勤務先のショップと連携でき、Businessではプロがあなたのショップへの参加を申請できます。",
   "buyPlanDealsSubtitle": "ディールを投稿する",
   "buyPlanBeforeDeals": "直前ディールにはFreshPassプランが必要です。プランを選んでディールを投稿し、空き枠を埋めましょう。",
+  "buyPlanApptSubtitle": "予約を受け付ける",
+  "buyPlanBeforeAppt": "新しい予約にはFreshPassプランが必要です。プランを選んでお客様を予約しましょう。",
   "soloDealsSub": "空き枠に直前ディールを投稿",
   "managePlanCta": "管理",
   "getPaidFromCustomers": "お客様からの支払いを受け取る",

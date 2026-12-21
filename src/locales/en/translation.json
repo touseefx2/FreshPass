@@ -3743,6 +3743,8 @@
   "buyPlanBeforeAffiliation": "Affiliation needs a FreshPass plan. With Solo you link yourself to the shop you work at; with Business, professionals can ask to join your shop.",
   "buyPlanDealsSubtitle": "Start posting deals",
   "buyPlanBeforeDeals": "Last-minute deals need a FreshPass plan. Choose one to post deals and fill your empty slots.",
+  "buyPlanApptSubtitle": "Start booking appointments",
+  "buyPlanBeforeAppt": "New appointments need a FreshPass plan. Choose one to book your customers.",
   "soloDealsSub": "Post last-minute deals for empty slots",
   "managePlanCta": "Manage",
   "getPaidFromCustomers": "Get paid from customers",

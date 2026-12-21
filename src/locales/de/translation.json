@@ -3728,6 +3728,8 @@
   "buyPlanBeforeAffiliation": "Die Zugehörigkeit benötigt einen FreshPass-Plan. Mit Solo verknüpfst du dich mit deinem Shop; mit Business können Profis anfragen, deinem Shop beizutreten.",
   "buyPlanDealsSubtitle": "Angebote veröffentlichen",
   "buyPlanBeforeDeals": "Last-Minute-Angebote benötigen einen FreshPass-Plan. Wähle einen, um Angebote zu veröffentlichen und freie Termine zu füllen.",
+  "buyPlanApptSubtitle": "Termine buchen",
+  "buyPlanBeforeAppt": "Neue Termine benötigen einen FreshPass-Plan. Wähle einen, um deine Kunden zu buchen.",
   "soloDealsSub": "Last-Minute-Angebote für freie Termine posten",
   "managePlanCta": "Verwalten",
   "getPaidFromCustomers": "Zahlungen von Kunden erhalten",
