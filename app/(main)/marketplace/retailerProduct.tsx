@@ -44,8 +44,17 @@ import {
   fetchRetailerProduct,
   requestRetailerShopLink,
 } from "@/src/services/shopEarnService";
-import type { RetailerProductDetail } from "@/src/types/shopEarn";
+import {
+  ProChooser,
+  ProNoteModal,
+} from "@/src/components/shopEarn/ProChooser";
+import type {
+  RetailerProEntry,
+  RetailerProductDetail,
+} from "@/src/types/shopEarn";
 import { resetToDashboardHome } from "@/src/utils/navigation";
+
+const BODY_PADDING = moderateWidthScale(20);
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
@@ -58,7 +67,7 @@ const createStyles = (theme: Theme) =>
       justifyContent: "center",
     },
     body: {
-      paddingHorizontal: moderateWidthScale(20),
+      paddingHorizontal: BODY_PADDING,
       paddingTop: moderateHeightScale(18),
       paddingBottom: moderateHeightScale(28),
       gap: moderateHeightScale(18),
@@ -139,6 +148,12 @@ const createStyles = (theme: Theme) =>
       borderTopWidth: 1,
       borderTopColor: theme.borderLight,
     },
+    pickedText: {
+      fontSize: fontSize.size16,
+      fontFamily: fonts.fontBold,
+      color: theme.darkGreen,
+      textAlign: "center",
+    },
     blockedText: {
       flex: 1,
       fontSize: fontSize.size15,
@@ -153,8 +168,9 @@ const createStyles = (theme: Theme) =>
  * FreshPass cart, payment or order. Opened with `promotionId` from a pro's
  * Reel, without one from a Marketplace card or the saved list.
  *
- * Client 12-18: customers see the product and the brand only. No pro names,
- * no other pros' recommendations; the pro's credit stays in the background.
+ * Client 12-22 ("Recommended by"): when pros promote the product the customer
+ * picks one, and that pro gets the commission. Opened from a pro's Reel, that
+ * pro is already picked. Shop stays off until a pro is picked.
  */
 export default function RetailerProductScreen() {
   const { productId, promotionId } = useLocalSearchParams<{
@@ -179,14 +195,17 @@ function RetailerProductPage() {
   }>();
   const productId = params.productId;
 
-  // Whose post the customer is buying from (never shown). Stays for as long
-  // as this page is open, also after coming back from the retailer.
+  // The post the page was opened from (a pro's Reel). Only asks the server to
+  // put that pro first; Shop sends the picked pro.
   const [promotionId] = useState<number | null>(() => {
     const id = Number(params.promotionId);
     return Number.isFinite(id) && id > 0 ? id : null;
   });
 
   const [product, setProduct] = useState<RetailerProductDetail | null>(null);
+  /** The pro the customer picked (an entry's promotionId). */
+  const [pickedId, setPickedId] = useState<number | null>(null);
+  const [noteEntry, setNoteEntry] = useState<RetailerProEntry | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [refreshing, setRefreshing] = useState(false);
   const requestRef = useRef(0);
@@ -203,7 +222,15 @@ function RetailerProductPage() {
         throw missing;
       }
       const fresh = await fetchRetailerProduct(productId, promotionId);
-      if (request === requestRef.current) setProduct(fresh);
+      if (request !== requestRef.current) return;
+      setProduct(fresh);
+      // Keep the pick while that pro is still listed; else the pro the page
+      // was opened from (selected), else nobody: the customer picks again
+      setPickedId((prev) =>
+        prev != null && fresh.pros.some((p) => p.promotionId === prev)
+          ? prev
+          : (fresh.pros.find((p) => p.selected)?.promotionId ?? null),
+      );
     } catch (err) {
       if (request !== requestRef.current || isRequestCanceled(err)) return;
       Logger.warn("Retailer product load failed:", err);
@@ -237,13 +264,28 @@ function RetailerProductPage() {
     domain: string | null;
   } | null>(null);
 
+  const picked = useMemo(
+    () => product?.pros.find((p) => p.promotionId === pickedId) ?? null,
+    [pickedId, product],
+  );
+  const needsPick = product?.needsPro === true && picked == null;
+
   const buy = useCallback(async () => {
     if (!productId || buyingRef.current) return;
+    if (needsPick) {
+      showBanner(t("error"), t("saeChooseProToShop"), "error", 3000);
+      return;
+    }
     buyingRef.current = true;
     setBuying(true);
     try {
       // A new link for every tap, opened straight away and never kept
-      const link = await requestRetailerShopLink(productId, promotionId);
+      // The picked pro's entry id, never reel / recommendation ids. No pros
+      // on the product: nothing is sent and FreshPass keeps the commission.
+      const link = await requestRetailerShopLink(
+        productId,
+        product?.needsPro ? (picked?.promotionId ?? null) : null,
+      );
       if (link.browser === "regular") await openInPhoneBrowser(link.url);
       else setBrowser({ url: link.url, domain: link.retailerDomain });
     } catch (err) {
@@ -251,14 +293,30 @@ function RetailerProductPage() {
       Logger.warn("Retailer buy failed:", err);
       showBanner(t("error"), shopEarnErrorMessage(err), "error", 4000);
       const status = shopEarnErrorStatus(err);
-      // The post or the product ended meanwhile: show what is true now.
-      // Never sent again without the promotion.
+      // The picked post or the product ended meanwhile: reload, and the
+      // customer picks again if that pro is gone
       if (status === 422 || status === 404) void load();
     } finally {
       buyingRef.current = false;
       setBuying(false);
     }
-  }, [load, productId, promotionId, showBanner, t]);
+  }, [load, needsPick, picked, product?.needsPro, productId, showBanner, t]);
+
+  const pick = useCallback((entry: RetailerProEntry) => {
+    setPickedId(entry.promotionId);
+  }, []);
+
+  const watchReel = useCallback(
+    (entry: RetailerProEntry) => {
+      if (!entry.reel) return;
+      router.push({
+        pathname: "/(main)/reelsFeed",
+        params: { first_reel_id: String(entry.reel.reelId) },
+      } as any);
+    },
+    [router],
+  );
+  const closeNote = useCallback(() => setNoteEntry(null), []);
 
   const closeBrowser = useCallback(() => setBrowser(null), []);
 
@@ -358,6 +416,17 @@ function RetailerProductPage() {
             ) : null}
           </View>
 
+          {product.pros.length > 0 ? (
+            <ProChooser
+              pros={product.pros}
+              pickedId={pickedId}
+              onPick={pick}
+              onWatchReel={watchReel}
+              onReadNote={setNoteEntry}
+              horizontalPadding={BODY_PADDING}
+            />
+          ) : null}
+
           {product.description ? (
             <Text style={styles.description}>{product.description}</Text>
           ) : null}
@@ -439,6 +508,11 @@ function RetailerProductPage() {
       >
         {product.canBuy ? (
           <>
+            {picked ? (
+              <Text style={styles.pickedText} numberOfLines={1}>
+                {t("saeRecommendedByName", { name: picked.pro.name })}
+              </Text>
+            ) : null}
             <FlowButton
               compact
               singleLine
@@ -446,9 +520,17 @@ function RetailerProductPage() {
               label={buyLabel}
               onPress={() => void buy()}
               loading={buying}
-              accessibilityHint={t("saeBuyHint")}
+              disabled={needsPick}
+              accessibilityHint={
+                needsPick ? t("saeChooseProToShop") : t("saeBuyHint")
+              }
             />
-            <DisclosureNote text={product.disclosure} subtle />
+            {needsPick ? null : (
+              <DisclosureNote
+                text={picked?.disclosure || product.disclosure}
+                subtle
+              />
+            )}
           </>
         ) : (
           <View style={styles.storeRow}>
@@ -463,6 +545,8 @@ function RetailerProductPage() {
           </View>
         )}
       </View>
+
+      <ProNoteModal entry={noteEntry} onClose={closeNote} onPick={pick} />
 
       <RetailerBrowser
         url={browser?.url ?? null}

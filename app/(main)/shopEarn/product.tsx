@@ -21,12 +21,14 @@ import {
 import AppImage from "@/src/components/AppImage";
 import BuyBusinessPlanModal from "@/src/components/BuyBusinessPlanModal";
 import StackHeader from "@/src/components/StackHeader";
+import { StatusPill } from "@/src/components/ambassador/parts";
 import FlowFooter from "@/src/components/reelFlow/flowFooter";
 import { InfoNote } from "@/src/components/reelFlow/flowParts";
 import {
   DisclosureNote,
   ShopEarnCard,
   ShopEarnScreenState,
+  promotionLook,
   shopEarnDate,
   shopEarnMoney,
 } from "@/src/components/shopEarn/shopEarnParts";
@@ -35,13 +37,14 @@ import Logger from "@/src/services/logger";
 import {
   clearProductReel,
   fetchShopEarnProduct,
+  fetchShopEarnPromotions,
   startProductReel,
 } from "@/src/services/shopEarnService";
 import {
   openFullImageModal,
   setBusinessPlansModalVisible,
 } from "@/src/state/slices/generalSlice";
-import type { ShopEarnProduct } from "@/src/types/shopEarn";
+import type { ShopEarnProduct, ShopEarnPromotion } from "@/src/types/shopEarn";
 import { getReelUploadGate } from "@/src/utils/reelUploadGate";
 
 const createStyles = (theme: Theme) =>
@@ -121,6 +124,12 @@ const createStyles = (theme: Theme) =>
       fontFamily: fonts.fontBold,
       color: theme.darkGreen,
     },
+    currentRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: moderateWidthScale(10),
+    },
   });
 
 /** One retailer product for the pro: terms, and how it can be promoted. */
@@ -137,6 +146,8 @@ export default function ShopEarnProductScreen() {
   const userRole = useAppSelector((s) => s.user.userRole);
 
   const [product, setProduct] = useState<ShopEarnProduct | null>(null);
+  /** The pro's live / in-review recommendation: only one at a time. */
+  const [current, setCurrent] = useState<ShopEarnPromotion | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [photo, setPhoto] = useState(0);
@@ -148,9 +159,17 @@ export default function ShopEarnProductScreen() {
     const request = ++requestRef.current;
     setError(null);
     try {
-      const fresh = await fetchShopEarnProduct(id);
+      const [fresh, mine] = await Promise.all([
+        fetchShopEarnProduct(id),
+        fetchShopEarnPromotions({ productId: id, placement: "marketplace" }),
+      ]);
       if (request !== requestRef.current) return;
       setProduct(fresh);
+      setCurrent(
+        mine.promotions.find(
+          (p) => p.status === "live" || p.status === "in_review",
+        ) ?? null,
+      );
     } catch (err) {
       if (request !== requestRef.current || isRequestCanceled(err)) return;
       Logger.warn("Shop & Earn product load failed:", err);
@@ -158,7 +177,7 @@ export default function ShopEarnProductScreen() {
     }
   }, [id]);
 
-  // Fresh on every visit.
+  // Fresh on every visit: the recommendation may have just been posted.
   // Back from Reel Studio: its product mark is no longer needed.
   useFocusEffect(
     useCallback(() => {
@@ -173,6 +192,17 @@ export default function ShopEarnProductScreen() {
     await load();
     setRefreshing(false);
   }, [load]);
+
+  const openRecommend = useCallback(() => {
+    if (!product) return;
+    router.push({
+      pathname: "/(main)/shopEarn/recommend",
+      params: {
+        productId: String(product.id),
+        ...(current && { promotionId: String(current.id) }),
+      },
+    } as any);
+  }, [current, product, router]);
 
   const makeReel = useCallback(() => {
     if (!product) return;
@@ -196,10 +226,27 @@ export default function ShopEarnProductScreen() {
     );
   }
 
-  // Reels are the only way to promote (client 12-18: no written recommendations)
+  const canRecommend = product.available && product.placements.marketplace;
   const canReel = product.available && product.placements.reels;
+  const placementsText =
+    canRecommend && canReel
+      ? t("saePlacementsBoth")
+      : canRecommend
+        ? t("saePlacementMarketplace")
+        : canReel
+          ? t("saePlacementReels")
+          : null;
   const checked =
     product.price != null ? shopEarnDate(product.price_checked_at) : null;
+  const look = current
+    ? promotionLook(current.status, current.is_showing)
+    : null;
+
+  const recommendAction = {
+    label: current ? t("saeEditRecommendation") : t("saePromoteInMarketplace"),
+    onPress: openRecommend,
+    icon: current ? ("edit" as const) : ("storefront" as const),
+  };
   const reelAction = {
     label: t("saeMakeReel"),
     onPress: makeReel,
@@ -212,9 +259,10 @@ export default function ShopEarnProductScreen() {
       <ScrollView
         contentContainerStyle={[
           styles.content,
-          !canReel && {
-            paddingBottom: insets.bottom + moderateHeightScale(28),
-          },
+          !canRecommend &&
+            !canReel && {
+              paddingBottom: insets.bottom + moderateHeightScale(28),
+            },
         ]}
         showsVerticalScrollIndicator={false}
         refreshControl={
@@ -299,8 +347,34 @@ export default function ShopEarnProductScreen() {
           />
         ) : null}
 
+        {current && look ? (
+          <ShopEarnCard tone="info">
+            <View style={styles.currentRow}>
+              <Text style={styles.cardTitle}>{t("saeYourRecommendation")}</Text>
+              <StatusPill
+                label={current.status_label}
+                tone={look.tone}
+                icon={look.icon}
+              />
+            </View>
+            {current.note ? (
+              <Text style={styles.body}>{current.note}</Text>
+            ) : null}
+            {current.hidden_reason ? (
+              <Text style={styles.small}>{current.hidden_reason}</Text>
+            ) : null}
+          </ShopEarnCard>
+        ) : null}
+
         {product.description ? (
           <Text style={styles.body}>{product.description}</Text>
+        ) : null}
+
+        {placementsText ? (
+          <ShopEarnCard tone="info">
+            <Text style={styles.cardTitle}>{t("saePromotionOptions")}</Text>
+            <Text style={styles.body}>{placementsText}</Text>
+          </ShopEarnCard>
         ) : null}
 
         {product.pro_terms ? (
@@ -319,7 +393,14 @@ export default function ShopEarnProductScreen() {
         <DisclosureNote text={product.disclosure} boxed />
       </ScrollView>
 
-      {canReel ? <FlowFooter primary={reelAction} /> : null}
+      {canReel ? (
+        <FlowFooter
+          secondary={canRecommend ? recommendAction : null}
+          primary={reelAction}
+        />
+      ) : canRecommend ? (
+        <FlowFooter primary={recommendAction} />
+      ) : null}
 
       <BuyBusinessPlanModal
         visible={planModalVisible}

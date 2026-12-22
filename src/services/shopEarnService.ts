@@ -11,6 +11,7 @@ import type {
   OwnerReelRetailerProduct,
   ReelRetailerProduct,
   ReelRetailerReview,
+  RetailerProEntry,
   RetailerProduct,
   RetailerProductDetail,
   RetailerPromotion,
@@ -89,6 +90,32 @@ export function normalizeRetailerProduct(value: unknown): RetailerProduct {
       returnWindowDays: numOrNull(retailer.returnWindowDays),
     },
     isFavorite: raw.isFavorite === true,
+    recommendedByCount: Math.max(0, num(raw.recommendedByCount)),
+  };
+}
+
+function normalizeProEntry(value: unknown): RetailerProEntry | null {
+  const raw = rec(value);
+  const promotionId = numOrNull(raw.promotionId);
+  if (promotionId == null) return null;
+  const pro = rec(raw.pro);
+  const reel = rec(raw.reel);
+  const reelId = numOrNull(reel.reelId);
+  const recommendation = rec(raw.recommendation);
+  const note = text(recommendation.note);
+  return {
+    promotionId,
+    selected: raw.selected === true,
+    pro: { name: text(pro.name) ?? "", imageUrl: text(pro.imageUrl) },
+    reel:
+      reelId != null
+        ? { promotionId: numOrNull(reel.promotionId), reelId }
+        : null,
+    recommendation:
+      note != null
+        ? { promotionId: numOrNull(recommendation.promotionId), note }
+        : null,
+    disclosure: text(raw.disclosure) ?? "",
   };
 }
 
@@ -173,6 +200,10 @@ export async function fetchRetailerProduct(
     recommendations: list(raw.recommendations)
       .map(normalizeRetailerPromotion)
       .filter((p): p is RetailerPromotion => p != null),
+    needsPro: raw.needsPro === true,
+    pros: list(raw.pros)
+      .map(normalizeProEntry)
+      .filter((p): p is RetailerProEntry => p != null),
   };
 }
 
@@ -396,6 +427,26 @@ export async function fetchShopEarnPromotions(params: {
     promotions,
     pagination: toPagination(data.pagination, promotions.length),
   };
+}
+
+/** Posts a new recommendation, or changes the one given by `promotionId`. */
+export async function saveRecommendation(params: {
+  productId: number | string;
+  promotionId?: number | null;
+  note: string;
+}): Promise<ShopEarnPromotion> {
+  const note = params.note.trim();
+  const response =
+    params.promotionId != null
+      ? await ApiService.put<ApiEnvelope<unknown>>(
+          shopEarnEndpoints.promotion(params.promotionId),
+          { note },
+        )
+      : await ApiService.post<ApiEnvelope<unknown>>(
+          shopEarnEndpoints.promotion(),
+          { product_id: Number(params.productId), note },
+        );
+  return normalizePromotion(unwrap(response).promotion);
 }
 
 export async function withdrawPromotion(

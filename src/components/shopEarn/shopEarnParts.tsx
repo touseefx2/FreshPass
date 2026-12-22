@@ -219,6 +219,12 @@ const createStyles = (theme: Theme) =>
       fontFamily: fonts.fontRegular,
       color: theme.lightGreen,
     },
+    avatar: {
+      width: widthScale(40),
+      height: widthScale(40),
+      borderRadius: widthScale(20),
+      backgroundColor: theme.lightGreen07,
+    },
     linkRow: {
       flexDirection: "row",
       alignItems: "center",
@@ -359,6 +365,35 @@ export function ProductRow({
         {meta ? <Text style={styles.meta}>{meta}</Text> : null}
       </View>
       {right}
+    </View>
+  );
+}
+
+/** Pro's photo + name, with a small line above ("Recommended by"). */
+export function ProRow({
+  name,
+  imageUrl,
+  caption,
+}: {
+  name: string;
+  imageUrl: string | null | undefined;
+  caption?: string | null;
+}) {
+  const { styles } = useShopEarnStyles();
+  return (
+    <View style={styles.row}>
+      <AppImage
+        uri={imageUrl}
+        style={styles.avatar}
+        contentFit="cover"
+        iconSize={moderateWidthScale(18)}
+      />
+      <View style={styles.rowText}>
+        {caption ? <Text style={styles.meta}>{caption}</Text> : null}
+        <Text style={styles.name} numberOfLines={1}>
+          {name}
+        </Text>
+      </View>
     </View>
   );
 }
