@@ -12,7 +12,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { Audio, type AVPlaybackStatus } from "expo-av";
+import { useMusicPreview } from "@/src/hooks/useMusicPreview";
 import { MaterialIcons } from "@expo/vector-icons";
 import { useTranslation } from "react-i18next";
 import { useTheme } from "@/src/hooks/hooks";
@@ -26,7 +26,7 @@ import MusicLibrarySheet from "@/src/components/videoEditor/musicLibrarySheet";
 import { OptionRow, SectionLabel } from "@/src/components/reelFlow/flowParts";
 import type { LibraryTrack } from "@/src/services/musicLibraryService";
 import type { AutoReelMusic } from "@/src/types/reels";
-import Logger from "@/src/services/logger";
+import { getDownloadedTracks } from "@/src/services/musicLibraryService";
 
 /**
  * Silent design (`has_sound: false`): the user must pick a library track or
@@ -295,91 +295,24 @@ export default function DesignMusicField({
   }
 
   // ── Preview of the picked track ───────────────────────────────────
-  const soundRef = useRef<Audio.Sound | null>(null);
-  const mountedRef = useRef(true);
-  const finishedRef = useRef(false);
-  // Track the preview player holds (rows can preview their own track)
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [previewLoading, setPreviewLoading] = useState(false);
-  const [previewPlaying, setPreviewPlaying] = useState(false);
+  const { id: previewUrl, loading: previewLoading, playing: previewPlaying,
+    toggle, stopPreview } = useMusicPreview();
+  const localTracks = useRef(new Map<string, string>());
 
-  const stopPreview = useCallback(async () => {
-    const sound = soundRef.current;
-    soundRef.current = null;
-    finishedRef.current = false;
-    setPreviewUrl(null);
-    setPreviewPlaying(false);
-    setPreviewLoading(false);
-    if (sound) {
-      try {
-        await sound.unloadAsync();
-      } catch {}
-    }
-  }, []);
-
-  const onPreviewStatus = useCallback((status: AVPlaybackStatus) => {
-    if (!mountedRef.current || !status.isLoaded) return;
-    setPreviewPlaying(status.isPlaying);
-    if (status.didJustFinish) {
-      finishedRef.current = true;
-      setPreviewPlaying(false);
-    }
-  }, []);
-
-  const togglePreview = useCallback(
-    async (url: string) => {
-      // One track loads at a time
-      if (previewLoading) return;
-      if (soundRef.current && previewUrl !== url) await stopPreview();
-      if (soundRef.current) {
-        try {
-          if (previewPlaying) await soundRef.current.pauseAsync();
-          else if (finishedRef.current) await soundRef.current.replayAsync();
-          else await soundRef.current.playAsync();
-          finishedRef.current = false;
-        } catch {}
-        return;
-      }
-      setPreviewUrl(url);
-      setPreviewLoading(true);
-      try {
-        await Audio.setAudioModeAsync({
-          playsInSilentModeIOS: true,
-          staysActiveInBackground: false,
-        });
-        const { sound } = await Audio.Sound.createAsync(
-          { uri: url },
-          { shouldPlay: true },
-          onPreviewStatus,
-        );
-        if (!mountedRef.current) {
-          await sound.unloadAsync();
-          return;
-        }
-        soundRef.current = sound;
-      } catch (error) {
-        Logger.error("Music preview failed:", error);
-        setPreviewUrl(null);
-      } finally {
-        if (mountedRef.current) setPreviewLoading(false);
-      }
-    },
-    [onPreviewStatus, previewLoading, previewPlaying, previewUrl, stopPreview],
-  );
-
-  // New choice / no music / sheet open → stop the old preview
   useEffect(() => {
-    stopPreview();
+    void stopPreview();
+    if (!valueUrl || sheetOpen) return;
+    let active = true;
+    void getDownloadedTracks().then((tracks) => {
+      if (active) localTracks.current = new Map(tracks.map((track) => [track.streamUrl, track.localUri]));
+    }).catch(() => {});
+    return () => { active = false; };
   }, [valueUrl, sheetOpen, stopPreview]);
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      soundRef.current?.unloadAsync().catch(() => {});
-      soundRef.current = null;
-    };
-  }, []);
+  const togglePreview = useCallback(
+    (url: string) => toggle(url, url, localTracks.current.get(url)),
+    [toggle],
+  );
 
   // Previews here and the library sheet take the sound from the screen's music
   const audioBusy = previewUrl != null || sheetOpen;
@@ -425,6 +358,7 @@ export default function DesignMusicField({
       visible={sheetOpen}
       onClose={() => setSheetOpen(false)}
       onSelect={(track) => {
+        localTracks.current.set(track.streamUrl, track.localUri);
         onChange(trackToAutoReelMusic(track));
         setSheetOpen(false);
       }}
