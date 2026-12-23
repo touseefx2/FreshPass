@@ -30,6 +30,26 @@ export interface RetailerProduct {
     returnWindowDays: number | null;
   };
   isFavorite: boolean;
+  /** How many pros promote it. 0 = show nothing. */
+  recommendedByCount: number;
+}
+
+/**
+ * One pro the customer can buy through (client 12-22 "Recommended by").
+ * A pro with both a Reel and a recommendation is one entry.
+ */
+export interface RetailerProEntry {
+  /** Send as `promotion_id` with Shop when this pro is picked. */
+  promotionId: number;
+  /** Opened from this pro's post: always the first entry. */
+  selected: boolean;
+  pro: { name: string; imageUrl: string | null };
+  /** "Watch Reel". null = no Reel for this product. */
+  reel: { promotionId: number | null; reelId: number } | null;
+  /** "Read recommendation". null = no written recommendation. */
+  recommendation: { promotionId: number | null; note: string } | null;
+  /** Commission notice for this pro, word for word. */
+  disclosure: string;
 }
 
 /** One pro's live post for a product (a Reel or a recommendation). */
@@ -49,6 +69,10 @@ export interface RetailerProductDetail extends RetailerProduct {
   disclosure: string;
   promotion: RetailerPromotion | null;
   recommendations: RetailerPromotion[];
+  /** Pros promote it: Shop stays off until the customer picks one. */
+  needsPro: boolean;
+  /** Already in the order to show (the server rotates it). At most 50. */
+  pros: RetailerProEntry[];
 }
 
 /** POST /shop answer. `url` is for this tap only: never keep or reuse it. */

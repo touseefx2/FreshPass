@@ -629,6 +629,7 @@ export default function MarketplaceCatalogScreen() {
             priceCheckedAt={product.priceCheckedAt}
             width={cardWidth}
             favorite={product.isFavorite}
+            recommendedByCount={product.recommendedByCount}
             onPress={() => openRetailerProduct(product)}
           />
         );
@@ -829,7 +830,7 @@ export default function MarketplaceCatalogScreen() {
         <CatalogSearchBox
           value={searchText}
           onChangeText={setSearchText}
-          placeholder={retailerOn ? t("saeSearchPlaceholder") : undefined}
+          // Brand stores search also finds the pros who promote a product
           onClear={() => {
             setSearchText("");
             setSearch("");

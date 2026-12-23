@@ -264,8 +264,10 @@ export default function SavedProductsScreen() {
         priceCheckedAt={item.priceCheckedAt}
         width={cardWidth}
         favorite={item.isFavorite}
+        recommendedByCount={item.recommendedByCount}
         onPress={() =>
-          // Saved products belong to no pro: no promotion is sent
+          // From Saved no pro is picked yet: the product page lets the
+          // customer choose one
           router.push({
             pathname: "/(main)/marketplace/retailerProduct",
             params: { productId: String(item.id) },

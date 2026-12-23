@@ -1388,6 +1388,9 @@ export const shopEarnEndpoints = {
   product: (id: string | number) => `/api/shop-earn/products/${id}`,
   promotions: (params?: Record<string, string | number | undefined>) =>
     `/api/shop-earn/promotions${shopEarnQuery(params)}`,
+  /** POST creates (no id), PUT changes a recommendation. */
+  promotion: (id?: string | number) =>
+    `/api/shop-earn/promotions${id != null ? `/${id}` : ""}`,
   withdraw: (id: string | number) => `/api/shop-earn/promotions/${id}/withdraw`,
   earnings: (params?: Record<string, string | number | undefined>) =>
     `/api/shop-earn/earnings${shopEarnQuery(params)}`,

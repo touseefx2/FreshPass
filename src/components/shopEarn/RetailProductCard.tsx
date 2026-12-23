@@ -1,5 +1,6 @@
 import React, { memo, useMemo } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { MaterialIcons } from "@expo/vector-icons";
 import { useTranslation } from "react-i18next";
 import AppImage from "@/src/components/AppImage";
 import FavoriteHeartButton from "@/src/components/marketplace/FavoriteHeartButton";
@@ -10,6 +11,7 @@ import {
   moderateHeightScale,
   moderateWidthScale,
 } from "@/src/theme/dimensions";
+import { rtlMirror } from "@/src/constant/rtl";
 import { shopEarnDate, shopEarnMoney } from "./shopEarnParts";
 
 type Props = {
@@ -25,6 +27,8 @@ type Props = {
   onPress: () => void;
   /** Customer cards only: the save heart. */
   favorite?: boolean;
+  /** Customer cards only: how many pros promote it (0 = nothing shown). */
+  recommendedByCount?: number;
 };
 
 const createStyles = (theme: Theme) =>
@@ -86,6 +90,18 @@ const createStyles = (theme: Theme) =>
       fontFamily: fonts.fontBold,
       color: theme.darkGreen,
     },
+    recommended: {
+      marginTop: moderateHeightScale(4),
+      flexDirection: "row",
+      alignItems: "center",
+      gap: moderateWidthScale(2),
+    },
+    recommendedText: {
+      flexShrink: 1,
+      fontSize: fontSize.size12,
+      fontFamily: fonts.fontMedium,
+      color: theme.darkGreen,
+    },
     checked: {
       fontSize: fontSize.size11,
       fontFamily: fonts.fontRegular,
@@ -104,6 +120,7 @@ function RetailProductCard({
   width,
   onPress,
   favorite,
+  recommendedByCount = 0,
 }: Props) {
   const { colors } = useTheme();
   const theme = colors as Theme;
@@ -122,6 +139,9 @@ function RetailProductCard({
           brand,
           name,
           price != null ? shopEarnMoney(price) : null,
+          recommendedByCount > 0
+            ? t("saeRecommendedByCount", { count: recommendedByCount })
+            : null,
         ]
           .filter(Boolean)
           .join(", ")}
@@ -150,6 +170,19 @@ function RetailProductCard({
             <Text style={styles.checked} numberOfLines={2}>
               {t("saePriceChecked", { date: checked })}
             </Text>
+          ) : null}
+          {recommendedByCount > 0 ? (
+            <View style={styles.recommended}>
+              <Text style={styles.recommendedText} numberOfLines={1}>
+                {t("saeRecommendedByCount", { count: recommendedByCount })}
+              </Text>
+              <MaterialIcons
+                name="chevron-right"
+                size={moderateWidthScale(16)}
+                color={theme.darkGreen}
+                style={rtlMirror()}
+              />
+            </View>
           ) : null}
         </View>
       </TouchableOpacity>
