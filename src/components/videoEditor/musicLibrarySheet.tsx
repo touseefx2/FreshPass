@@ -15,7 +15,7 @@ import {
   View,
 } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
-import { Audio, type AVPlaybackStatus } from "expo-av";
+import { useMusicPreview } from "@/src/hooks/useMusicPreview";
 import NetInfo from "@react-native-community/netinfo";
 import { useTranslation } from "react-i18next";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -288,12 +288,9 @@ export default function MusicLibrarySheet({
   const [progress, setProgress] = useState<Record<string, number>>({});
   /** Track that should be applied once its download finishes. */
   const [applyingId, setApplyingId] = useState<string | null>(null);
-  const [previewId, setPreviewId] = useState<string | null>(null);
-  const [previewLoading, setPreviewLoading] = useState(false);
-  const [previewPlaying, setPreviewPlaying] = useState(false);
-  const [previewRatio, setPreviewRatio] = useState(0);
+  const { id: previewId, playing: previewPlaying, loading: previewLoading,
+    ratio: previewRatio, toggle, stopPreview } = useMusicPreview();
 
-  const soundRef = useRef<Audio.Sound | null>(null);
   const requestIdRef = useRef(0);
   const mountedRef = useRef(true);
   const searchInputRef = useRef<TextInput>(null);
@@ -317,83 +314,14 @@ export default function MusicLibrarySheet({
 
   // ── Preview player ────────────────────────────────────────────────
 
-  const stopPreview = useCallback(async () => {
-    const sound = soundRef.current;
-    soundRef.current = null;
-    setPreviewId(null);
-    setPreviewPlaying(false);
-    setPreviewLoading(false);
-    setPreviewRatio(0);
-    if (sound) {
-      try {
-        await sound.unloadAsync();
-      } catch {}
-    }
-  }, []);
-
-  const onPreviewStatus = useCallback((status: AVPlaybackStatus) => {
-    if (!mountedRef.current || !status.isLoaded) return;
-    setPreviewPlaying(status.isPlaying);
-    if (status.durationMillis) {
-      setPreviewRatio(status.positionMillis / status.durationMillis);
-    }
-    if (status.didJustFinish) {
-      setPreviewPlaying(false);
-      setPreviewRatio(0);
-    }
-  }, []);
-
   const togglePreview = useCallback(
-    async (track: LibraryTrack) => {
-      if (previewId === track.id && soundRef.current) {
-        try {
-          if (previewPlaying) await soundRef.current.pauseAsync();
-          else await soundRef.current.playAsync();
-        } catch {}
-        return;
-      }
-      await stopPreview();
-      const local = downloadsById.get(track.id)?.localUri;
-      if (!local && offline) return;
-      setPreviewId(track.id);
-      setPreviewLoading(true);
-      try {
-        await Audio.setAudioModeAsync({
-          playsInSilentModeIOS: true,
-          staysActiveInBackground: false,
-        });
-        const { sound } = await Audio.Sound.createAsync(
-          { uri: local ?? track.streamUrl },
-          { shouldPlay: true, progressUpdateIntervalMillis: 250 },
-          onPreviewStatus,
-        );
-        if (!mountedRef.current) {
-          await sound.unloadAsync();
-          return;
-        }
-        soundRef.current = sound;
-      } catch (error) {
-        Logger.error("Music preview failed:", error);
-        setPreviewId(null);
-        Alert.alert(t("error"), t("musicPreviewFailed"));
-      } finally {
-        if (mountedRef.current) setPreviewLoading(false);
-      }
-    },
-    [downloadsById, offline, onPreviewStatus, previewId, previewPlaying, stopPreview, t],
+    (track: LibraryTrack) => toggle(track.id, track.streamUrl, downloadsById.get(track.id)?.localUri, offline),
+    [downloadsById, offline, toggle],
   );
 
-  // Stop audio whenever the sheet hides or unmounts.
   useEffect(() => {
     if (!visible) void stopPreview();
   }, [stopPreview, visible]);
-  useEffect(
-    () => () => {
-      void soundRef.current?.unloadAsync();
-      soundRef.current = null;
-    },
-    [],
-  );
 
   // ── Connectivity + downloads ──────────────────────────────────────
 
