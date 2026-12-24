@@ -45,6 +45,7 @@ import {
   retailerFavoriteKey,
 } from "@/src/services/shopEarnService";
 import type { RetailerProduct } from "@/src/types/shopEarn";
+import { SHOP_EARN_COMING_SOON } from "@/src/constant/shopEarn";
 
 const PAGE_SIZE = 20;
 const GUTTER = moderateWidthScale(20);
@@ -236,6 +237,8 @@ export default function SavedProductsScreen() {
   const retailerList = usePagedList({
     fetchPage: fetchSavedRetailerPage,
     getKey: retailerKey,
+    // Live app: customers see nothing of Shop & Earn while it is Coming soon
+    enabled: !SHOP_EARN_COMING_SOON,
     logLabel: "Saved retailer products",
   });
   const [retailerTab, setRetailerTab] = useState(false);
