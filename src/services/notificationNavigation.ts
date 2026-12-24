@@ -92,6 +92,9 @@ export type NotificationSubType =
   | "business_reel_likes"
   // Weekly "Get discovered on FreshPass" nudge (owner, Solo, staff; no reel_id)
   | "business_reel_reminder"
+  // Admin added / updated a Photo Reel or AI auto reel template (owner, Solo, staff)
+  | "reel_template_added"
+  | "reel_template_updated"
   | "appointment_checkout_failed"
   | "order_shipped"
   | "order_shipping_details_updated"
@@ -1220,6 +1223,37 @@ export function navigateFromNotificationData(
       reel_id: reelId,
       status,
     });
+    return;
+  }
+
+  // New / updated template from admin → open that template. template_kind
+  // matters: Photo Reel and AI auto reel templates have separate ids. Both
+  // screens fall back to their template list when the template is gone.
+  if (type === "reel_template") {
+    const userRole = store.getState().user.userRole;
+    const templateId = pickNumber(data, "template_id", "model_id");
+
+    if ((userRole !== "business" && userRole !== "staff") || templateId == null) {
+      Logger.log(
+        "------>navigateFromNotificationData (reel_template) -> skipped",
+        { userRole, templateId },
+      );
+      return;
+    }
+
+    const isAutoReel = data.template_kind === "auto_reel";
+    router.push({
+      pathname: (isAutoReel
+        ? "/(main)/reelTemplates"
+        : "/(main)/templateReels") as any,
+      params: { templateId: String(templateId) },
+    });
+    Logger.log(
+      `------>navigateFromNotificationData (reel_template) -> ${
+        isAutoReel ? "reelTemplates" : "templateReels"
+      }`,
+      { template_id: templateId, template_kind: data.template_kind },
+    );
     return;
   }
 
