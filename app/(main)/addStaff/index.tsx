@@ -1896,6 +1896,7 @@ export default function AddStaffScreen() {
       />
 
       <BuyBusinessPlanModal
+        forStaff
         visible={buyPlanModalVisible}
         onClose={() => setBuyPlanModalVisible(false)}
         onViewPlans={() => {

@@ -195,6 +195,12 @@ export default function ShopEarnProductScreen() {
 
   const openRecommend = useCallback(() => {
     if (!product) return;
+    // New recommendation: same plan rule as a reel. Editing one already posted
+    // stays open
+    if (!current && getReelUploadGate(businessStatus, userRole) === "plan") {
+      setPlanModalVisible(true);
+      return;
+    }
     router.push({
       pathname: "/(main)/shopEarn/recommend",
       params: {
@@ -202,7 +208,7 @@ export default function ShopEarnProductScreen() {
         ...(current && { promotionId: String(current.id) }),
       },
     } as any);
-  }, [current, product, router]);
+  }, [businessStatus, current, product, router, userRole]);
 
   const makeReel = useCallback(() => {
     if (!product) return;

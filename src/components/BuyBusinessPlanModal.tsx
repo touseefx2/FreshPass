@@ -125,7 +125,9 @@ interface BuyBusinessPlanModalProps {
   visible: boolean;
   onClose: () => void;
   onViewPlans: () => void;
-  /** Override the staff wording (e.g. Hiring) */
+  /** Opened from adding / enabling staff: staff wording, not the general one */
+  forStaff?: boolean;
+  /** Override the wording (e.g. Hiring) */
   subtitle?: string;
   message?: string;
 }
@@ -134,6 +136,7 @@ export default function BuyBusinessPlanModal({
   visible,
   onClose,
   onViewPlans,
+  forStaff = false,
   subtitle,
   message,
 }: BuyBusinessPlanModalProps) {
@@ -233,11 +236,19 @@ export default function BuyBusinessPlanModal({
           <Text style={styles.title}>{t("pleaseBuyBusinessPlan")}</Text>
 
           <Text style={styles.subtitle}>
-            {subtitle ?? t("buyBusinessPlanModalSubtitle")}
+            {subtitle ??
+              t(
+                forStaff ? "buyBusinessPlanModalSubtitle" : "planNeededSubtitle",
+              )}
           </Text>
 
           <Text style={styles.message}>
-            {message ?? t("buyBusinessPlanBeforeAddingStaff")}
+            {message ??
+              t(
+                forStaff
+                  ? "buyBusinessPlanBeforeAddingStaff"
+                  : "planNeededMessage",
+              )}
           </Text>
 
           <View style={styles.buttonContainer}>

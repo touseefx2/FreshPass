@@ -721,6 +721,8 @@
   "pleaseCompleteStripe": "支払い設定",
   "pleaseBuyBusinessPlan": "プランを選択",
   "setupPayoutsCta": "設定する",
+  "planNeededSubtitle": "FreshPassプランに加入",
+  "planNeededMessage": "この機能を使うには、FreshPassのSoloまたはBusinessプランが必要です。",
   "buyBusinessPlanModalSubtitle": "チームをアンロック",
   "buyBusinessPlanBeforeAddingStaff": "スタッフ管理を有効にするにはビジネスプランを選択してください。プランによってチームメンバーを追加できるかが決まります。",
   "buyBusinessPlanHiringSubtitle": "採用を始める",

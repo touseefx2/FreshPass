@@ -1106,6 +1106,8 @@
   "pleaseCompleteStripe": "Set up payouts",
   "pleaseBuyBusinessPlan": "Choose a plan",
   "setupPayoutsCta": "Set up",
+  "planNeededSubtitle": "Get a FreshPass plan",
+  "planNeededMessage": "You need a FreshPass Solo or Business plan to use this feature.",
   "buyBusinessPlanModalSubtitle": "Unlock your team",
   "buyBusinessPlanBeforeAddingStaff": "Choose a business plan to enable staff management. Your plan determines whether you can add team members.",
   "buyBusinessPlanHiringSubtitle": "Start hiring",

@@ -721,6 +721,8 @@
   "pleaseCompleteStripe": "إعداد المدفوعات",
   "pleaseBuyBusinessPlan": "اختر خطة",
   "setupPayoutsCta": "إعداد",
+  "planNeededSubtitle": "احصل على خطة FreshPass",
+  "planNeededMessage": "تحتاج إلى خطة FreshPass Solo أو Business لاستخدام هذه الميزة.",
   "buyBusinessPlanModalSubtitle": "افتح فريقك",
   "buyBusinessPlanBeforeAddingStaff": "اختر خطة أعمال لتمكين إدارة الموظفين. خطتك تحدد ما إذا كان يمكنك إضافة أعضاء الفريق.",
   "buyBusinessPlanHiringSubtitle": "ابدأ التوظيف",

@@ -412,6 +412,7 @@ export default function StaffOverview({ staff, statsFor, onStaffChanged }: Props
       {renderBody()}
 
       <BuyBusinessPlanModal
+        forStaff
         visible={buyPlanVisible}
         onClose={() => setBuyPlanVisible(false)}
         onViewPlans={() => {

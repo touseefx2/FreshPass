@@ -721,6 +721,8 @@
   "pleaseCompleteStripe": "Auszahlungen einrichten",
   "pleaseBuyBusinessPlan": "Plan wählen",
   "setupPayoutsCta": "Einrichten",
+  "planNeededSubtitle": "Hol dir einen FreshPass-Plan",
+  "planNeededMessage": "Du brauchst einen FreshPass Solo- oder Business-Plan, um diese Funktion zu nutzen.",
   "buyBusinessPlanModalSubtitle": "Team freischalten",
   "buyBusinessPlanBeforeAddingStaff": "Wählen Sie einen Business-Plan, um Personal zu verwalten. Ihr Plan bestimmt, ob Sie Teammitglieder hinzufügen können.",
   "buyBusinessPlanHiringSubtitle": "Jetzt einstellen",

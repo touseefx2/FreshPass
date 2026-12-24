@@ -1005,6 +1005,7 @@ export default function StaffOnDuty({ data, callApi }: StaffOnDutyProps) {
       )}
 
       <BuyBusinessPlanModal
+        forStaff
         visible={buyPlanModalVisible}
         onClose={() => setBuyPlanModalVisible(false)}
         onViewPlans={handleViewPlans}

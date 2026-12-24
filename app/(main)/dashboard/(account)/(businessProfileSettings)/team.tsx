@@ -1029,6 +1029,7 @@ export default function ManageTeamScreen() {
       </ScrollView>
 
       <BuyBusinessPlanModal
+        forStaff
         visible={buyPlanModalVisible}
         onClose={() => setBuyPlanModalVisible(false)}
         onViewPlans={() => {

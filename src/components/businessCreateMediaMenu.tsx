@@ -375,6 +375,8 @@ export default function BusinessCreateMediaMenu({
   const menuItems = userRole === "staff" ? STAFF_MENU_ITEMS : MENU_ITEMS;
 
   const [buyPlanModalVisible, setBuyPlanModalVisible] = useState(false);
+  /** Popup opened from Add Employee (staff wording) or from a reel */
+  const [planForStaff, setPlanForStaff] = useState(false);
   const [upgradeModalVisible, setUpgradeModalVisible] = useState(false);
   const [reelPickerVisible, setReelPickerVisible] = useState(false);
   const canAddStaff = canAddStaffMembers(businessStatus);
@@ -417,6 +419,7 @@ export default function BusinessCreateMediaMenu({
     const gate = getReelUploadGate(businessStatus, userRole);
     if (gate === "plan") {
       closeAll();
+      setPlanForStaff(false);
       setBuyPlanModalVisible(true);
       return false;
     }
@@ -442,6 +445,7 @@ export default function BusinessCreateMediaMenu({
       return;
     }
     if (!canAddStaff) {
+      setPlanForStaff(true);
       setBuyPlanModalVisible(true);
       return;
     }
@@ -478,6 +482,7 @@ export default function BusinessCreateMediaMenu({
     const gate = getReelUploadGate(businessStatus, userRole);
     if (gate === "plan") {
       closeAll();
+      setPlanForStaff(false);
       setBuyPlanModalVisible(true);
       return;
     }
@@ -647,6 +652,7 @@ export default function BusinessCreateMediaMenu({
       />
 
       <BuyBusinessPlanModal
+        forStaff={planForStaff}
         visible={buyPlanModalVisible}
         onClose={() => setBuyPlanModalVisible(false)}
         onViewPlans={handleViewPlans}

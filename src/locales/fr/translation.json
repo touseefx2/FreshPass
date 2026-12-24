@@ -721,6 +721,8 @@
   "pleaseCompleteStripe": "Configurer les paiements",
   "pleaseBuyBusinessPlan": "Choisir un forfait",
   "setupPayoutsCta": "Configurer",
+  "planNeededSubtitle": "Obtenez un forfait FreshPass",
+  "planNeededMessage": "Vous avez besoin d'un forfait FreshPass Solo ou Business pour utiliser cette fonctionnalité.",
   "buyBusinessPlanModalSubtitle": "Débloquez votre équipe",
   "buyBusinessPlanBeforeAddingStaff": "Choisissez un forfait entreprise pour gérer le personnel. Votre forfait détermine si vous pouvez ajouter des membres.",
   "buyBusinessPlanHiringSubtitle": "Commencez à recruter",
