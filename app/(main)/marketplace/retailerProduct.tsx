@@ -27,9 +27,10 @@ import ProductGallery from "@/src/components/marketplace/detail/ProductGallery";
 import FlowButton from "@/src/components/reelFlow/flowButton";
 import { flowFooterBottomPad } from "@/src/components/reelFlow/flowFooter";
 import { FlowCard } from "@/src/components/reelFlow/flowParts";
-import RetailerBrowser, {
+import {
+  openInAppBrowser,
   openInPhoneBrowser,
-} from "@/src/components/shopEarn/RetailerBrowser";
+} from "@/src/components/shopEarn/openRetailerLink";
 import {
   DisclosureNote,
   shopEarnDate,
@@ -259,10 +260,6 @@ function RetailerProductPage() {
 
   const [buying, setBuying] = useState(false);
   const buyingRef = useRef(false);
-  const [browser, setBrowser] = useState<{
-    url: string;
-    domain: string | null;
-  } | null>(null);
 
   const picked = useMemo(
     () => product?.pros.find((p) => p.promotionId === pickedId) ?? null,
@@ -286,8 +283,14 @@ function RetailerProductPage() {
         productId,
         product?.needsPro ? (picked?.promotionId ?? null) : null,
       );
+      // "in_app" = Safari View Controller / Chrome Custom Tabs, never a
+      // WebView. Closing it shows this same page again.
       if (link.browser === "regular") await openInPhoneBrowser(link.url);
-      else setBrowser({ url: link.url, domain: link.retailerDomain });
+      else
+        await openInAppBrowser(link.url, {
+          toolbar: theme.darkGreen,
+          controls: theme.darkGreen,
+        });
     } catch (err) {
       if (isRequestCanceled(err)) return;
       Logger.warn("Retailer buy failed:", err);
@@ -300,7 +303,16 @@ function RetailerProductPage() {
       buyingRef.current = false;
       setBuying(false);
     }
-  }, [load, needsPick, picked, product?.needsPro, productId, showBanner, t]);
+  }, [
+    load,
+    needsPick,
+    picked,
+    product?.needsPro,
+    productId,
+    showBanner,
+    t,
+    theme.darkGreen,
+  ]);
 
   const pick = useCallback((entry: RetailerProEntry) => {
     setPickedId(entry.promotionId);
@@ -317,8 +329,6 @@ function RetailerProductPage() {
     [router],
   );
   const closeNote = useCallback(() => setNoteEntry(null), []);
-
-  const closeBrowser = useCallback(() => setBrowser(null), []);
 
   const gallery = useMemo(() => {
     const urls = product?.images.length
@@ -547,12 +557,6 @@ function RetailerProductPage() {
       </View>
 
       <ProNoteModal entry={noteEntry} onClose={closeNote} onPick={pick} />
-
-      <RetailerBrowser
-        url={browser?.url ?? null}
-        domain={browser?.domain ?? null}
-        onClose={closeBrowser}
-      />
     </View>
   );
 }
